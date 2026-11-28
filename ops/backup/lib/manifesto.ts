@@ -124,9 +124,56 @@ export function montarManifesto(dados: Omit<Manifesto, "formato" | "estado" | "p
   };
 }
 
+/**
+ * Fase 8 (P3-1) — lista positiva da política ANTERIOR à Fase 6 (29 coleções), copiada do commit `e33e1af` e congelada
+ * como fato histórico. Serve SÓ para explicar a recusa de um archive antigo; nunca para aceitar nada.
+ */
+const INCLUIDAS_POLITICA_ANTERIOR_FASE6: readonly string[] = [
+  "adquirentes", "caixas", "campanhas", "clientes", "colecoes", "configuracoes", "eventos_adquirente", "eventos_auth",
+  "eventos_caixa", "eventos_campanha", "eventos_cliente", "eventos_colecao", "eventos_configuracao", "eventos_fornecedor",
+  "eventos_pdv_auth", "eventos_produto", "eventos_venda", "eventos_vendedor", "fornecedores", "mensagens_whatsapp",
+  "movimentacoes_estoque", "movimentos_caixa", "produtos", "sequencias", "uploads_midia", "usuarios", "vendas",
+  "vendedores", "whatsapp_bloqueios",
+];
+/** As 2 coleções que a política anterior incluía e a atual exclui. */
+const EXTRAS_POLITICA_ANTERIOR_FASE6: readonly string[] = ["mensagens_whatsapp", "whatsapp_bloqueios"];
+
+export const ID_DIAGNOSTICO_POLITICA_ANTERIOR = "archive.politica_anterior_fase6";
+export const MENSAGEM_POLITICA_ANTERIOR_FASE6 =
+  "Este backup foi produzido pela política anterior à Fase 6 (29 coleções). As ferramentas atuais não aceitam este formato " +
+  "para restauração. Utilize uma versão compatível das ferramentas de backup (commit e33e1af, em git worktree separado; " +
+  "ver docs/backup-mongodb.md, \"Archives e destinos da política anterior\").";
+
+/**
+ * Fase 8 (P3-1) — DIAGNÓSTICO, nunca autorização: devolve uma verificação a mais, SEMPRE reprovada, quando o archive é
+ * reconhecido com segurança como da política anterior à Fase 6. Exige TODAS as condições; qualquer dúvida → `null`
+ * (fica só a recusa genérica de `archive.colecoes_exatas`):
+ *   - o manifesto declara exatamente as 29 coleções da política anterior;
+ *   - o archive é de um único banco, `BANCO_ORIGEM`, e tem exatamente essas 29 coleções, sem repetição;
+ *   - contra a política ATUAL, não falta nenhuma coleção e sobram exatamente as 2 históricas.
+ * Não lê nem altera o manifesto além dos campos citados, não altera o archive e não toca no destino.
+ */
+export function diagnosticarPoliticaAnterior(archive: ArchiveLido, manifesto: Pick<Manifesto, "politica">): Verificacao | null {
+  const anteriorOrd = [...INCLUIDAS_POLITICA_ANTERIOR_FASE6].sort();
+  const declaradas = (manifesto as { politica?: { colecoesIncluidas?: unknown } }).politica?.colecoesIncluidas;
+  if (!Array.isArray(declaradas) || !declaradas.every((c) => typeof c === "string")) return null;
+  if (!iguaisJson([...(declaradas as string[])].sort(), anteriorOrd)) return null;
+  if (!archive.colecoes.every((c) => c.db === BANCO_ORIGEM)) return null;
+  const nomes = archive.colecoes.map((c) => c.colecao).sort();
+  if (!iguaisJson(nomes, anteriorOrd)) return null;
+  const atuais = COLECOES_BACKUP as readonly string[];
+  const faltando = atuais.filter((c) => !nomes.includes(c));
+  const sobrando = nomes.filter((c) => !atuais.includes(c));
+  if (faltando.length > 0 || !iguaisJson(sobrando, [...EXTRAS_POLITICA_ANTERIOR_FASE6].sort())) return null;
+  return { id: ID_DIAGNOSTICO_POLITICA_ANTERIOR, ok: false, detalhe: MENSAGEM_POLITICA_ANTERIOR_FASE6 };
+}
+
 /** Antes de restaurar: o archive confere com o manifesto (política, contagens, versão). */
 export function validarArchiveParaRestore(archive: ArchiveLido, manifesto: Manifesto): Verificacao[] {
   const v = verificarArchiveContraPolitica(archive, BANCO_ORIGEM, COLECOES_BACKUP);
+  // Fase 8 — só acrescenta uma explicação (reprovada) a uma recusa que já existe; nunca remove nem aprova nada.
+  const diagnostico = diagnosticarPoliticaAnterior(archive, manifesto);
+  if (diagnostico) v.push(diagnostico);
   v.push({ id: "manifesto.estado", ok: manifesto.estado === "VALIDO_LOCAL" && manifesto.formato === FORMATO_MANIFESTO, detalhe: `estado=${manifesto.estado}` });
   const divergentes = COLECOES_BACKUP.filter((c) => (archive.documentos[`${BANCO_ORIGEM}.${c}`] ?? 0) !== (manifesto.archive?.documentosPorColecao[c] ?? -1));
   v.push({ id: "archive.contagens_iguais_manifesto", ok: divergentes.length === 0, detalhe: divergentes.length ? `divergem: ${divergentes.join(", ")}` : `${COLECOES_BACKUP.length} contagens iguais ao manifesto` });

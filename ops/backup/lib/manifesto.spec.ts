@@ -1,7 +1,16 @@
 import { describe, expect, it } from "bun:test";
 import { lerArchive, type IndiceNormalizado } from "./archive.js";
 import type { Assinatura } from "./janela.js";
-import { montarManifesto, validarArchiveParaRestore, validarBackup, verificarVersaoDestino, type PreBackup } from "./manifesto.js";
+import {
+  diagnosticarPoliticaAnterior,
+  ID_DIAGNOSTICO_POLITICA_ANTERIOR,
+  MENSAGEM_POLITICA_ANTERIOR_FASE6,
+  montarManifesto,
+  validarArchiveParaRestore,
+  validarBackup,
+  verificarVersaoDestino,
+  type PreBackup,
+} from "./manifesto.js";
 import { BANCO_ORIGEM, COLECOES_BACKUP } from "./politica.js";
 import { montarArchive } from "./teste-archive.util.js";
 
@@ -105,5 +114,70 @@ describe("restore: archive × manifesto e versão do destino", () => {
     expect(verificarVersaoDestino("8.0.37", "8.0.36").detalhe).toContain("correção diferente");
     expect(verificarVersaoDestino("8.0.37", "8.2.1").ok).toBe(false);
     expect(verificarVersaoDestino(null, "8.0.37").ok).toBe(false);
+  });
+});
+
+describe("Fase 8 (P3-1) — diagnóstico de archive da política anterior à Fase 6 (só explica; a recusa continua)", () => {
+  const EXTRAS = ["mensagens_whatsapp", "whatsapp_bloqueios"];
+  const ANTIGAS_29 = [...COLECOES_BACKUP, ...EXTRAS].sort();
+  const archiveDe = (nomes: readonly string[], db = BANCO_ORIGEM) =>
+    lerArchive(montarArchive({ colecoes: nomes.map((c) => ({ db, colecao: c, docs: c === "produtos" ? [{ i: 0 }, { i: 1 }] : [] })) }));
+  /** Manifesto VALIDO_LOCAL como o gerado pela política anterior: declara as 29 e as contagens de cada uma. */
+  const manifestoDe = (incluidas: unknown) => {
+    const m = manifesto(validarBackup(pre(), assinatura(), archive()).validacoes);
+    return { ...m, politica: { ...m.politica, colecoesIncluidas: incluidas as string[] }, archive: { ...m.archive!, documentosPorColecao: Object.fromEntries(ANTIGAS_29.map((c) => [c, c === "produtos" ? 2 : 0])) } };
+  };
+  const diag = <T extends { id: string }>(vs: T[]): T[] => vs.filter((v) => v.id === ID_DIAGNOSTICO_POLITICA_ANTERIOR);
+  const falhas = (vs: { id: string; ok: boolean }[]) => vs.filter((v) => !v.ok).map((v) => v.id).sort();
+
+  it("archive + manifesto de 29: recusa intacta (colecoes_exatas) + mensagem explicativa, também reprovada", () => {
+    const v = validarArchiveParaRestore(archiveDe(ANTIGAS_29), manifestoDe(ANTIGAS_29));
+    expect(v.every((x) => x.ok)).toBe(false);
+    expect(falhas(v)).toEqual(["archive.colecoes_exatas", ID_DIAGNOSTICO_POLITICA_ANTERIOR].sort());
+    expect(diag(v)).toEqual([{ id: ID_DIAGNOSTICO_POLITICA_ANTERIOR, ok: false, detalhe: MENSAGEM_POLITICA_ANTERIOR_FASE6 }]);
+    expect(MENSAGEM_POLITICA_ANTERIOR_FASE6).toContain("política anterior à Fase 6 (29 coleções)");
+    expect(MENSAGEM_POLITICA_ANTERIOR_FASE6).toContain("e33e1af");
+  });
+
+  it("a ordem das coleções no manifesto não importa (comparação por conjunto ordenado)", () => {
+    expect(diag(validarArchiveParaRestore(archiveDe(ANTIGAS_29), manifestoDe([...ANTIGAS_29].reverse())))).toHaveLength(1);
+  });
+
+  it("sem identificação confiável → só a recusa genérica (nenhuma mensagem)", () => {
+    const casos: [string, readonly string[], unknown, string?][] = [
+      ["manifesto sem política", ANTIGAS_29, undefined],
+      ["manifesto com lista inválida", ANTIGAS_29, [1, 2, 3]],
+      ["manifesto da política atual (27)", ANTIGAS_29, [...COLECOES_BACKUP]],
+      ["manifesto de 29 com outro nome no lugar", ANTIGAS_29, [...COLECOES_BACKUP, "mensagens_whatsapp", "outra"]],
+      ["archive com só 1 das históricas", [...COLECOES_BACKUP, "mensagens_whatsapp"], ANTIGAS_29],
+      ["archive de 29 + coleção desconhecida", [...ANTIGAS_29, "colecao_nova"], ANTIGAS_29],
+      ["archive com coleção funcional faltando", ANTIGAS_29.filter((c) => c !== "vendas"), ANTIGAS_29],
+      ["archive com a whatsapp_janelas (excluída também na política anterior)", [...ANTIGAS_29, "whatsapp_janelas"], ANTIGAS_29],
+      ["archive de outro banco", ANTIGAS_29, ANTIGAS_29, "outroDB"],
+    ];
+    for (const [nome, nomesArchive, incluidas, db] of casos) {
+      const m = incluidas === undefined ? (({ politica: _p, ...resto }) => resto)(manifestoDe(ANTIGAS_29)) : manifestoDe(incluidas);
+      const v = validarArchiveParaRestore(archiveDe(nomesArchive, db), m as Parameters<typeof validarArchiveParaRestore>[1]);
+      expect({ nome, diagnostico: diag(v).length, recusado: !v.every((x) => x.ok) }).toEqual({ nome, diagnostico: 0, recusado: true });
+    }
+  });
+
+  it("archive da política atual: aprovado como antes, sem diagnóstico (mesmo com manifesto adulterado para 29)", () => {
+    const m = manifesto(validarBackup(pre(), assinatura(), archive()).validacoes);
+    expect(validarArchiveParaRestore(archive(), m).every((v) => v.ok)).toBe(true);
+    expect(diag(validarArchiveParaRestore(archive(), m))).toEqual([]);
+    expect(diagnosticarPoliticaAnterior(archive(), { politica: { ...m.politica, colecoesIncluidas: ANTIGAS_29 } })).toBeNull();
+  });
+
+  it("o diagnóstico nunca aprova e não altera o manifesto nem o archive lido", () => {
+    const a = archiveDe(ANTIGAS_29);
+    const m = manifestoDe(ANTIGAS_29);
+    const antesA = JSON.stringify(a);
+    const antesM = JSON.stringify(m);
+    const d = diagnosticarPoliticaAnterior(a, m);
+    expect(d?.ok).toBe(false);
+    validarArchiveParaRestore(a, m);
+    expect(JSON.stringify(a)).toBe(antesA);
+    expect(JSON.stringify(m)).toBe(antesM);
   });
 });

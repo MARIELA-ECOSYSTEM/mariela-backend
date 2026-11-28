@@ -36,8 +36,8 @@ Fonte de verdade dos parâmetros: [`ops/backup/lib/politica.ts`](../ops/backup/l
   duas voltaram a ficar fora do backup, agora como excluídas.
 - **Backups futuros × antigos:** backups feitos a partir da Fase 6 **não contêm** o conteúdo das 3 coleções históricas
   (ele continua só no banco, enquanto ninguém o apagar). Backups antigos (política de 29) **não são alterados** nem
-  apagados por esta mudança, mas **não conferem** com a política atual: o `restore-test.ps1` atual os recusa (coleções
-  a mais no archive). Para restaurá-los, use as ferramentas da versão anterior do repositório (commit `e33e1af`).
+  apagados por esta mudança, mas **não conferem** com a política atual. Ver "Archives e destinos da política anterior
+  (29 coleções)".
 - **Lista positiva aplicada:** o `mongodump` 100.17.0 **não tem `--nsInclude`**. Por isso o backup (1) recusa a origem
   (BLOQUEADO) se ela tiver coleção fora de 27+5 ou se faltar alguma das 27, (2) passa `--excludeCollection` só para as 5
   excluídas e (3) confere no archive que os namespaces são **exatamente** os 27 de `marielaDB`. Um teste unitário
@@ -50,6 +50,31 @@ Fonte de verdade dos parâmetros: [`ops/backup/lib/politica.ts`](../ops/backup/l
 - **Cifra:** 7-Zip, AES-256, cabeçalho cifrado. **Segunda cópia:** Google Drive (estados verificados).
 - **Mídia** (imagens/vídeos) fica no **Cloudflare R2**, **fora** do `mongodump`: o backup preserva só as referências
   (`uploads_midia`, URLs). Proteção do R2 = fase própria.
+
+## Archives e destinos da política anterior (29 coleções)
+
+Até o commit `e33e1af` a lista positiva tinha 29 coleções (com `mensagens_whatsapp` e `whatsapp_bloqueios`). As
+ferramentas atuais (27 coleções) **não restauram nem gerem** artefatos dessa época, e isso é intencional: aceitar
+coleções a mais afrouxaria a detecção de dados alheios. Nada abaixo muda a validação.
+
+- **Archive antigo:** o `restore-test.ps1` atual o recusa **antes de qualquer escrita** (`archive.colecoes_exatas`).
+  Quando o manifesto declara exatamente as 29 coleções antigas e o archive tem exatamente essas 29, o relatório do
+  restore traz também a verificação `archive.politica_anterior_fase6` (sempre reprovada), explicando a causa. Sem essa
+  identificação segura, fica só a recusa genérica.
+- **Para restaurar um archive antigo**, use as ferramentas do commit `e33e1af`, num `git worktree` **separado** (ex.:
+  `git worktree add ..\mariela-backend-e33e1af e33e1af`, depois `bun install --frozen-lockfile` dentro dele) e rode os
+  scripts a partir dessa pasta. **Nunca** faça checkout de `e33e1af` na pasta de trabalho principal.
+  - A instância isolada (`127.0.0.1:27118`), a raiz `%USERPROFILE%\mariela-restore-isolado`, as credenciais DPAPI e o
+    registro de evidências são **os mesmos** nas duas versões: trocar de versão não troca o ambiente.
+  - Antes de restaurar, confira o destino como em qualquer restore: instância isolada, banco
+    `mariela_restore_yyyyMMdd_HHmmss` inexistente, archive e manifesto corretos (SHA-256). Nunca `marielaDB`.
+- **Destino de restore antigo** (banco `mariela_restore_*` criado na 27118 pelas ferramentas anteriores, com 29
+  coleções): as ferramentas atuais podem não conseguir geri-lo. As coleções a mais aparecem como alheias e
+  Verificar/Liberar/Remover/Descartar/recuperação são recusados (`COLECOES_ALHEIAS`), sem apagar nada. **Não force** a
+  validação nem remova à mão: identifique o destino com segurança (`gerir-restore.ps1 -Acao Inspecionar`) e faça a
+  gestão com as ferramentas de `e33e1af`, a versão que o criou.
+- **Retenção:** ver "Retenção". Backups antigos continuam válidos para ela, mas isso não os torna restauráveis pelas
+  ferramentas atuais.
 
 ## Componentes
 
@@ -224,6 +249,11 @@ piso de **2** válidos. Classe vem do **manifesto**; nome e manifesto divergente
 fora do padrão, pastas e o **legado** de 21/09 nunca são tocados. Só apaga artefatos conhecidos da base
 (`.archive.gz`, `.sha256`, `.manifest.json`, `.7z`, `.7z.sha256`, `.segunda-copia.json`). A retenção **não considera** o
 estado da nuvem (upload não verificado nunca libera nem apaga cópia local).
+
+**Backups da política anterior (29 coleções):** a classe vem do manifesto (`VALIDO_LOCAL` + tipo), não da política
+atual. Por isso continuam **válidos para a retenção**: ocupam vagas e saem só pelo rodízio normal, e **podem cumprir o
+piso de 2 válidos** até existirem backups válidos da política atual. Isso **não** significa que as ferramentas atuais
+os restaurem (ver "Archives e destinos da política anterior"). A regra de retenção e o piso não mudaram.
 
 ## Cifra (7-Zip AES-256)
 
