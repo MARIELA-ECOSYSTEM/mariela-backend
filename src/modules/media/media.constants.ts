@@ -1,4 +1,4 @@
-/** Token de injeção da abstração de presigner — permite trocar o Cloudflare R2 por outro storage S3-compatível (ou um fake nos testes) sem tocar `MediaService` (mesmo padrão de `WHATSAPP_PROVIDER`). */
+/** Token de injeção da abstração de presigner — permite trocar o Cloudflare R2 por outro storage S3-compatível (ou um fake nos testes) sem tocar `MediaService`. */
 export const MEDIA_PRESIGNER = Symbol("MEDIA_PRESIGNER");
 
 export const TIPOS_DE_MIDIA = ["image", "video"] as const;

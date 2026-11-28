@@ -33,7 +33,7 @@ jobs:
     # Etapa 25 — TODOS os valores abaixo são fictícios, existem só para
     # satisfazer `validateEnv` (src/config/env.validation.ts) dentro do
     # sandbox efêmero do runner. NUNCA correspondem a nenhum segredo real
-    # (JWT/Evolution API/MongoDB) de nenhum ambiente. `NODE_ENV=test` evita a
+    # (JWT/MongoDB) de nenhum ambiente. `NODE_ENV=test` evita a
     # exigência de 32+ caracteres que só se aplica em produção
     # (`validarSegredosDeProducao`). Nenhum destes valores é lido de
     # `secrets.*` do GitHub — não há segredo real algum nesta etapa.

@@ -24,7 +24,7 @@ import { AppThrottlerGuard } from "./app-throttler.guard.js";
  * desacoplado da configuração real do teste.
  *
  * Esta é a ÚNICA suíte que espera o fim de uma janela de verdade — as de
- * `/auth/login`, `/pdv/auth/login` e `/integracoes/whatsapp/mensagens` (que
+ * `/auth/login` e `/pdv/auth/login` (que
  * usam os limites REAIS de produção, com janelas de 10s) não repetem o
  * cenário de reset: o mecanismo já é comprovado aqui, e esperar 10s+ em cada
  * uma delas só deixaria a suíte inteira mais lenta sem provar nada de novo.

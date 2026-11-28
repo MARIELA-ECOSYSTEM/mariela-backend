@@ -1,9 +1,4 @@
 import { TRANSPORTE_R2_PADRAO } from "../modules/media/media.constants.js";
-import {
-  META_GRAPH_API_VERSION_PADRAO,
-  META_TIMEOUT_MS_PADRAO,
-  PROVEDOR_ENVIO_PADRAO,
-} from "../modules/whatsapp/providers/meta/meta-cloud-api.constants.js";
 import { RECONCILIACAO_ESTOQUE_PADRAO } from "../modules/vendas/vendas.constants.js";
 import { lerOrigensCors } from "./cors.config.js";
 
@@ -44,53 +39,6 @@ export interface CorsConfig {
 }
 
 /**
- * Etapa Pré-22 — WhatsApp via Evolution API/Baileys. `ownerPhone` é o número
- * da loja (identidade da instância, não um segredo); `evolution.*` é
- * credencial/infraestrutura técnica. Nenhum dos dois é lido fora deste
- * namespace (ver `WhatsappModule`). Tudo opcional: ausência de
- * `evolution.apiUrl`/`apiKey` só desabilita a integração (`WhatsappService`
- * responde `WHATSAPP_NOT_CONFIGURED`), nunca impede o boot da API.
- */
-export interface WhatsappConfig {
-  ownerPhone: string;
-  evolution: {
-    apiUrl: string;
-    apiKey: string;
-    instanceName: string;
-    timeoutMs: number;
-  };
-  /**
-   * Fase 22.8.9.10.4 — provedor do envio por TEMPLATE. Só `"meta-cloud-api"` explícito seleciona a Cloud API da Meta;
-   * ausente/vazio = `"desativado"` (padrão em QUALQUER ambiente). Mesmo selecionada, a Meta só é usada com a
-   * configuração `meta` completa e válida (`lerConfiguracaoMeta`); senão o envio fica desativado.
-   * Opcional no TIPO (como `storage.transporte`): contextos que montam só a Evolution não precisam dele; ausente =
-   * desativado. `configuration()` sempre o preenche.
-   */
-  provedorEnvio?: string;
-  meta?: MetaWhatsappConfig;
-  /**
-   * Fase 22.8.9.10.5 — webhook da Cloud API. `verifyToken` (verificação GET) e `appSecret` (HMAC do POST) são
-   * credenciais: nunca logados, devolvidos nem incluídos em erro. Incompletos = webhook desativado. Opcional no tipo
-   * pelo mesmo motivo de `meta`.
-   */
-  metaWebhook?: MetaWebhookWhatsappConfig;
-}
-
-export interface MetaWebhookWhatsappConfig {
-  verifyToken: string;
-  appSecret: string;
-}
-
-/** Fase 22.8.9.10.4 — Cloud API da Meta. `accessToken` é credencial: nunca logado, devolvido nem incluído em erro. */
-export interface MetaWhatsappConfig {
-  graphApiVersion: string;
-  phoneNumberId: string;
-  businessAccountId: string;
-  accessToken: string;
-  timeoutMs: number;
-}
-
-/**
  * Fase 40 — storage de mídia (imagens/vídeos do catálogo) no Cloudflare R2
  * (API compatível com S3). `secretAccessKey`/`accessKeyId` são credenciais:
  * nunca lidas fora deste namespace, nunca logadas nem devolvidas por API.
@@ -123,8 +71,8 @@ export interface StorageConfig {
 /**
  * Etapa 24 — só o piso GLOBAL/moderado (aplicado a toda rota via `APP_GUARD`)
  * é configurável por ambiente. Os limites específicos de login (`/auth/login`,
- * `/pdv/auth/login`) e de envio de WhatsApp são constantes de segurança fixas
- * (ver `auth.constants.ts`, `pdv-auth.constants.ts`, `whatsapp.constants.ts`),
+ * `/pdv/auth/login`) são constantes de segurança fixas
+ * (ver `auth.constants.ts`, `pdv-auth.constants.ts`),
  * não pertencem a este namespace.
  */
 export interface RateLimitConfig {
@@ -168,7 +116,6 @@ export interface Configuration {
   recuperacaoRefresh: RecuperacaoRefreshConfig;
   pdvJwt: PdvJwtConfig;
   cors: CorsConfig;
-  whatsapp: WhatsappConfig;
   storage: StorageConfig;
   rateLimit: RateLimitConfig;
   reconciliacaoEstoque: ReconciliacaoEstoqueConfig;
@@ -207,27 +154,6 @@ export default (): Configuration => {
     },
     cors: {
       origins: lerOrigensCors(process.env["CORS_ORIGINS"]),
-    },
-    whatsapp: {
-      ownerPhone: process.env["WHATSAPP_OWNER_PHONE"] ?? "",
-      evolution: {
-        apiUrl: process.env["EVOLUTION_API_URL"] ?? "",
-        apiKey: process.env["EVOLUTION_API_KEY"] ?? "",
-        instanceName: process.env["EVOLUTION_INSTANCE_NAME"] ?? "mariela-whatsapp",
-        timeoutMs: Number(process.env["EVOLUTION_TIMEOUT_MS"] ?? 10000),
-      },
-      provedorEnvio: (process.env["WHATSAPP_PROVEDOR_ENVIO"] ?? "").trim() || PROVEDOR_ENVIO_PADRAO,
-      meta: {
-        graphApiVersion: (process.env["META_WHATSAPP_GRAPH_API_VERSION"] ?? "").trim() || META_GRAPH_API_VERSION_PADRAO,
-        phoneNumberId: (process.env["META_WHATSAPP_PHONE_NUMBER_ID"] ?? "").trim(),
-        businessAccountId: (process.env["META_WHATSAPP_BUSINESS_ACCOUNT_ID"] ?? "").trim(),
-        accessToken: (process.env["META_WHATSAPP_ACCESS_TOKEN"] ?? "").trim(),
-        timeoutMs: Number(process.env["META_WHATSAPP_TIMEOUT_MS"] || META_TIMEOUT_MS_PADRAO),
-      },
-      metaWebhook: {
-        verifyToken: (process.env["META_WHATSAPP_WEBHOOK_VERIFY_TOKEN"] ?? "").trim(),
-        appSecret: (process.env["META_WHATSAPP_APP_SECRET"] ?? "").trim(),
-      },
     },
     storage: {
       r2: {

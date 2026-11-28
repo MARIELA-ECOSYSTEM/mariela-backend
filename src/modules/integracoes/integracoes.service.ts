@@ -3,7 +3,7 @@ import type { Integracao } from "./integracoes.types.js";
 
 /**
  * Catálogo ESTÁTICO das integrações do ecossistema MARIELA — nenhuma delas
- * (fora o WhatsApp, já implementado em `WhatsappModule`) executa qualquer
+ * executa qualquer
  * chamada real; é só a vitrine consumida por `GET /integracoes`, mesmo
  * conteúdo hoje mantido em `src/services/mock/integracoes.mock.ts` do
  * Backoffice (a especificação de fato do contrato).
@@ -12,7 +12,7 @@ import type { Integracao } from "./integracoes.types.js";
  * Fase 60.4.3.4.12 (F11) — o catálogo é exibido no Backoffice como estado das integrações; ele precisa refletir o que
  * existe de fato no backend, nunca uma proteção ou integração inexistente. Estado verificado no código nesta fase:
  *   - PDV: as rotas `/pdv/*` existem e são a API consumida pelo MARIELA PDV → "disponivel";
- *   - WhatsApp: módulo implementado, ativo só com a Evolution API configurada → "disponivel" (inalterado);
+ *   - WhatsApp: removido do catálogo na Fase 4 — o backend não envia mais WhatsApp (o Backoffice abre links `wa.me`);
  *   - Loja online e Instagram Shopping: nenhum módulo, rota ou integração no backend → "planejada";
  *   - NF-e: nenhuma implementação → "planejada" (inalterado);
  *   - Backup: existe só como script operacional manual (`ops/backup`), sem agendamento automático e sem restauração
@@ -27,14 +27,6 @@ const CATALOGO: Integracao[] = [
     descricao: "Sincronização de vendas e caixa com o PDV da loja física.",
     status: "disponivel",
     observacao: "Sistema separado que consome as rotas /pdv desta API (autenticação própria de vendedor).",
-  },
-  {
-    id: "int_whatsapp",
-    nome: "WhatsApp Business",
-    categoria: "Atendimento",
-    descricao: "Envio de novidades e confirmação de reservas para clientes.",
-    status: "disponivel",
-    observacao: "Depende de número verificado e template aprovado.",
   },
   {
     id: "int_ecommerce",

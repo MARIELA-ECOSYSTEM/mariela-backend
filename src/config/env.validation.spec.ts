@@ -18,35 +18,24 @@ function baseEnv(overrides: Record<string, string> = {}): Record<string, string>
   };
 }
 
-describe("validateEnv — provedor do envio de WhatsApp por template (Fase 22.8.9.10.4)", () => {
-  it("ausente, vazio, 'desativado' ou 'meta-cloud-api' são aceitos", () => {
-    for (const valor of ["", "desativado", "meta-cloud-api"]) {
-      expect(() => validateEnv(baseEnv({ WHATSAPP_PROVEDOR_ENVIO: valor }))).not.toThrow();
-    }
-    expect(() => validateEnv(baseEnv())).not.toThrow();
-  });
-
-  it("nome desconhecido impede o boot (erro de digitação nunca vira outro provedor)", () => {
-    expect(() => validateEnv(baseEnv({ WHATSAPP_PROVEDOR_ENVIO: "meta" }))).toThrow(/WHATSAPP_PROVEDOR_ENVIO/);
-    expect(() => validateEnv(baseEnv({ WHATSAPP_PROVEDOR_ENVIO: "evolution" }))).toThrow(/WHATSAPP_PROVEDOR_ENVIO/);
-  });
-
-  it("META_WHATSAPP_* incompletas ou malformadas NÃO impedem o boot (só desativam o envio em tempo de execução)", () => {
-    expect(() =>
-      validateEnv(
-        baseEnv({
-          WHATSAPP_PROVEDOR_ENVIO: "meta-cloud-api",
-          META_WHATSAPP_GRAPH_API_VERSION: "invalida",
-          META_WHATSAPP_PHONE_NUMBER_ID: "",
-          META_WHATSAPP_ACCESS_TOKEN: "",
-          META_WHATSAPP_TIMEOUT_MS: "abc",
-        }),
-      ),
-    ).not.toThrow();
-  });
-
-  it("META_WHATSAPP_WEBHOOK_VERIFY_TOKEN / META_WHATSAPP_APP_SECRET ausentes ou curtas NÃO impedem o boot (Fase 22.8.9.10.5)", () => {
-    expect(() => validateEnv(baseEnv({ META_WHATSAPP_WEBHOOK_VERIFY_TOKEN: "curto", META_WHATSAPP_APP_SECRET: "" }))).not.toThrow();
+describe("validateEnv — variáveis antigas do envio de WhatsApp (Fase 4: envio removido do backend)", () => {
+  it("variáveis da Evolution e da Meta esquecidas no ambiente são ignoradas e não impedem o boot", () => {
+    const antigas = {
+      WHATSAPP_OWNER_PHONE: "+5500000000000",
+      EVOLUTION_API_URL: "http://localhost:8081",
+      EVOLUTION_API_KEY: "CHAVE-FICTICIA",
+      EVOLUTION_INSTANCE_NAME: "mariela-whatsapp",
+      EVOLUTION_TIMEOUT_MS: "abc",
+      WHATSAPP_PROVEDOR_ENVIO: "valor-que-antes-impedia-o-boot",
+      META_WHATSAPP_GRAPH_API_VERSION: "invalida",
+      META_WHATSAPP_PHONE_NUMBER_ID: "100000000000001",
+      META_WHATSAPP_BUSINESS_ACCOUNT_ID: "200000000000002",
+      META_WHATSAPP_ACCESS_TOKEN: "TOKEN-FICTICIO",
+      META_WHATSAPP_TIMEOUT_MS: "abc",
+      META_WHATSAPP_WEBHOOK_VERIFY_TOKEN: "curto",
+      META_WHATSAPP_APP_SECRET: "",
+    };
+    expect(() => validateEnv(baseEnv(antigas))).not.toThrow();
   });
 });
 

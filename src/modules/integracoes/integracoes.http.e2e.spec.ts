@@ -10,5 +10,7 @@ descreverBarreiraAdmin({
     expect(Array.isArray(data)).toBe(true);
     const ids = (data as { id: string }[]).map((integracao) => integracao.id);
     expect(ids).toContain("int_pdv");
+    // Fase 4 — o backend não tem mais integração de envio de WhatsApp.
+    expect(ids).not.toContain("int_whatsapp");
   },
 });

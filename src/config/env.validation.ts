@@ -1,7 +1,6 @@
 import { Transform, Type, plainToInstance, type TransformFnParams } from "class-transformer";
 import { IsIn, IsInt, IsOptional, IsString, Matches, Max, Min, ValidateIf, validateSync } from "class-validator";
 import { LIMITES_TRANSPORTE_R2 } from "../modules/media/media.constants.js";
-import { PROVEDORES_ENVIO_WHATSAPP } from "../modules/whatsapp/providers/meta/meta-cloud-api.constants.js";
 import { lerOrigensCors, motivoOrigemCorsInvalida } from "./cors.config.js";
 
 enum Ambiente {
@@ -133,81 +132,8 @@ class EnvironmentVariables {
   SWAGGER_ENABLED?: string;
 
   /**
-   * Etapa Pré-22 — WhatsApp via Evolution API/Baileys. Deliberadamente
-   * OPCIONAIS (nenhum `@IsNotEmpty`/obrigatoriedade): ausentes, a integração
-   * fica desabilitada (`WhatsappService` responde `WHATSAPP_NOT_CONFIGURED`)
-   * em vez de impedir o boot da API — mesmo racional de outras etapas ainda
-   * não ativadas neste ambiente (dev/test nunca precisam da Evolution rodando).
-   */
-  @IsOptional()
-  @IsString()
-  WHATSAPP_OWNER_PHONE = "";
-
-  @IsOptional()
-  @IsString()
-  EVOLUTION_API_URL = "";
-
-  @IsOptional()
-  @IsString()
-  EVOLUTION_API_KEY = "";
-
-  @IsOptional()
-  @IsString()
-  EVOLUTION_INSTANCE_NAME = "mariela-whatsapp";
-
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  @Min(1000)
-  EVOLUTION_TIMEOUT_MS = 10000;
-
-  /**
-   * Fase 22.8.9.10.4 — provedor do envio por template. Nome desconhecido impede o boot (erro de digitação nunca vira
-   * "outro provedor" em silêncio); ausente/vazio = desativado. As variáveis `META_WHATSAPP_*` são OPCIONAIS e
-   * validadas em tempo de execução (`lerConfiguracaoMeta`): incompletas ou malformadas só DESATIVAM o envio — nunca
-   * impedem o boot da API nem ativam a Meta parcialmente. Nenhuma mensagem de erro inclui os valores.
-   */
-  @IsOptional()
-  @IsIn([...PROVEDORES_ENVIO_WHATSAPP, ""], {
-    message: `WHATSAPP_PROVEDOR_ENVIO deve ser ${PROVEDORES_ENVIO_WHATSAPP.map((p) => `"${p}"`).join(" ou ")} (ou vazia = desativado).`,
-  })
-  WHATSAPP_PROVEDOR_ENVIO?: string;
-
-  @IsOptional()
-  @IsString()
-  META_WHATSAPP_GRAPH_API_VERSION?: string;
-
-  @IsOptional()
-  @IsString()
-  META_WHATSAPP_PHONE_NUMBER_ID?: string;
-
-  @IsOptional()
-  @IsString()
-  META_WHATSAPP_BUSINESS_ACCOUNT_ID?: string;
-
-  @IsOptional()
-  @IsString()
-  META_WHATSAPP_ACCESS_TOKEN?: string;
-
-  @IsOptional()
-  @IsString()
-  META_WHATSAPP_TIMEOUT_MS?: string;
-
-  /**
-   * Fase 22.8.9.10.5 — webhook da Cloud API. Opcionais e validados em tempo de execução
-   * (`lerConfiguracaoWebhookMeta`): ausentes ou malformados só DESATIVAM o webhook, nunca impedem o boot.
-   */
-  @IsOptional()
-  @IsString()
-  META_WHATSAPP_WEBHOOK_VERIFY_TOKEN?: string;
-
-  @IsOptional()
-  @IsString()
-  META_WHATSAPP_APP_SECRET?: string;
-
-  /**
-   * Fase 40 — storage de mídia (Cloudflare R2). Deliberadamente OPCIONAIS,
-   * como o WhatsApp: ausentes, o upload responde `STORAGE_NOT_CONFIGURED` em
+   * Fase 40 — storage de mídia (Cloudflare R2). Deliberadamente OPCIONAIS:
+   * ausentes, o upload responde `STORAGE_NOT_CONFIGURED` em
    * vez de impedir o boot. Só o formato de `R2_PUBLIC_BASE_URL` é validado
    * (quando informada), porque ela é montada em URLs devolvidas ao cliente.
    */
@@ -264,9 +190,9 @@ class EnvironmentVariables {
   /**
    * Etapa 24 — rate limiting GLOBAL/moderado (`@nestjs/throttler`, aplicado a
    * TODAS as rotas via `APP_GUARD`), configurável por ambiente porque é o
-   * único dos três níveis de throttle (global/login/WhatsApp) que faz sentido
+   * único nível de throttle (global/login) que faz sentido
    * ajustar sem redeploy, conforme o tráfego real observado em produção. Os
-   * limites de login/WhatsApp permanecem constantes fixas (mesmo padrão já
+   * limites de login permanecem constantes fixas (mesmo padrão já
    * usado por `LOGIN_THROTTLE_MAX_TENTATIVAS`), pois são valores de segurança
    * calibrados deliberadamente, não parâmetros operacionais.
    */

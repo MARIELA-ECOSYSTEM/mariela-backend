@@ -18,14 +18,6 @@ const VARIAVEIS_ISOLADAS = [
   "RECONCILIACAO_ESTOQUE_MAX_TENTATIVAS",
   "RECONCILIACAO_ESTOQUE_BACKOFF_BASE_MS",
   "RECONCILIACAO_ESTOQUE_BACKOFF_MAX_MS",
-  "WHATSAPP_PROVEDOR_ENVIO",
-  "META_WHATSAPP_GRAPH_API_VERSION",
-  "META_WHATSAPP_PHONE_NUMBER_ID",
-  "META_WHATSAPP_BUSINESS_ACCOUNT_ID",
-  "META_WHATSAPP_ACCESS_TOKEN",
-  "META_WHATSAPP_TIMEOUT_MS",
-  "META_WHATSAPP_WEBHOOK_VERIFY_TOKEN",
-  "META_WHATSAPP_APP_SECRET",
 ] as const;
 const originais = Object.fromEntries(VARIAVEIS_ISOLADAS.map((nome) => [nome, process.env[nome]]));
 
@@ -36,46 +28,9 @@ afterEach(() => {
   }
 });
 
-describe("configuration — whatsapp: provedor do envio por template (Fase 22.8.9.10.4)", () => {
-  it("sem variáveis: provedor desativado, versão padrão v26.0, timeout 10 s, IDs e token vazios", () => {
-    for (const nome of VARIAVEIS_ISOLADAS) delete process.env[nome];
-    const w = configuration().whatsapp;
-    expect(w.provedorEnvio).toBe("desativado");
-    expect(w.meta).toEqual({ graphApiVersion: "v26.0", phoneNumberId: "", businessAccountId: "", accessToken: "", timeoutMs: 10_000 });
-  });
-
-  it("lê as variáveis aparando espaços; vazias valem o padrão", () => {
-    process.env["WHATSAPP_PROVEDOR_ENVIO"] = " meta-cloud-api ";
-    process.env["META_WHATSAPP_GRAPH_API_VERSION"] = " v25.0 ";
-    process.env["META_WHATSAPP_PHONE_NUMBER_ID"] = " 100000000000001 ";
-    process.env["META_WHATSAPP_BUSINESS_ACCOUNT_ID"] = "200000000000002";
-    process.env["META_WHATSAPP_ACCESS_TOKEN"] = " TOKEN-FICTICIO-DE-TESTE ";
-    process.env["META_WHATSAPP_TIMEOUT_MS"] = "8000";
-    expect(configuration().whatsapp.meta).toEqual({
-      graphApiVersion: "v25.0",
-      phoneNumberId: "100000000000001",
-      businessAccountId: "200000000000002",
-      accessToken: "TOKEN-FICTICIO-DE-TESTE",
-      timeoutMs: 8000,
-    });
-    expect(configuration().whatsapp.provedorEnvio).toBe("meta-cloud-api");
-    process.env["WHATSAPP_PROVEDOR_ENVIO"] = "  ";
-    process.env["META_WHATSAPP_TIMEOUT_MS"] = "";
-    expect(configuration().whatsapp.provedorEnvio).toBe("desativado");
-    expect(configuration().whatsapp.meta?.timeoutMs).toBe(10_000);
-  });
-});
-
-describe("configuration — whatsapp: webhook da Meta (Fase 22.8.9.10.5)", () => {
-  it("sem variáveis: verify token e App Secret vazios (webhook desativado)", () => {
-    for (const nome of VARIAVEIS_ISOLADAS) delete process.env[nome];
-    expect(configuration().whatsapp.metaWebhook).toEqual({ verifyToken: "", appSecret: "" });
-  });
-
-  it("lê as duas variáveis aparando espaços", () => {
-    process.env["META_WHATSAPP_WEBHOOK_VERIFY_TOKEN"] = " VERIFY-TOKEN-FICTICIO-DE-TESTE ";
-    process.env["META_WHATSAPP_APP_SECRET"] = " SEGREDO-FICTICIO-DE-TESTE-WEBHOOK ";
-    expect(configuration().whatsapp.metaWebhook).toEqual({ verifyToken: "VERIFY-TOKEN-FICTICIO-DE-TESTE", appSecret: "SEGREDO-FICTICIO-DE-TESTE-WEBHOOK" });
+describe("configuration — sem namespace de WhatsApp (Fase 4: envio removido do backend)", () => {
+  it("não expõe configuração de provedor de WhatsApp", () => {
+    expect(Object.keys(configuration())).not.toContain("whatsapp");
   });
 });
 

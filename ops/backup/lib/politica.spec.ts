@@ -49,6 +49,13 @@ function colecoesDosSchemas(): string[] {
   return [...nomes].sort();
 }
 
+/**
+ * Fase 4 (envio de WhatsApp removido do backend) — estas coleções continuam no banco e na política (a política NÃO foi
+ * alterada; será revista em fase própria), mas o código que as declarava saiu. São as ÚNICAS coleções da política
+ * aceitas sem schema em `src/`; qualquer outra coleção sem schema continua reprovando.
+ */
+const COLECOES_HISTORICAS_SEM_SCHEMA = ["mensagens_whatsapp", "whatsapp_bloqueios", "whatsapp_janelas"] as const;
+
 describe("política de backup", () => {
   it("29 incluídas + 3 excluídas = exatamente as coleções declaradas nos schemas, sem sobreposição", () => {
     expect(COLECOES_BACKUP).toHaveLength(29);
@@ -57,7 +64,10 @@ describe("política de backup", () => {
     expect(COLECOES_EXCLUIDAS).toEqual(["refresh_tokens", "vendedor_refresh_tokens", "whatsapp_janelas"]);
     expect(COLECOES_BACKUP.filter((c) => (COLECOES_EXCLUIDAS as readonly string[]).includes(c))).toEqual([]);
     const declaradas: string[] = [...COLECOES_BACKUP, ...COLECOES_EXCLUIDAS].sort();
-    expect(declaradas).toEqual(colecoesDosSchemas());
+    const schemas = colecoesDosSchemas();
+    // Se um schema dessas coleções voltar ao código, ela deixa de ser "histórica sem schema" (a lista fica obsoleta).
+    expect(schemas.filter((c) => (COLECOES_HISTORICAS_SEM_SCHEMA as readonly string[]).includes(c))).toEqual([]);
+    expect(declaradas).toEqual([...schemas, ...COLECOES_HISTORICAS_SEM_SCHEMA].sort());
   });
 
   it("retenção aprovada", () => {
@@ -80,6 +90,12 @@ describe("política de backup", () => {
     expect(Object.keys(ASSINATURA_POR_COLECAO).sort()).toEqual([...COLECOES_BACKUP].sort());
     const schemas = opcoesTimestampPorColecao();
     for (const [colecao, regra] of Object.entries(ASSINATURA_POR_COLECAO)) {
+      // Fase 4 — coleção histórica sem schema no código: a estratégia `conteudo` (verificada no teste acima) é a
+      // única que não depende do schema (assina o conteúdo inteiro).
+      if ((COLECOES_HISTORICAS_SEM_SCHEMA as readonly string[]).includes(colecao)) {
+        expect({ colecao, estrategia: regra.estrategia }).toEqual({ colecao, estrategia: "conteudo" });
+        continue;
+      }
       const ts = schemas[colecao];
       expect({ colecao, schemaEncontrado: ts !== undefined }).toEqual({ colecao, schemaEncontrado: true });
       // `timestamp` só se o schema mantém atualizadoEm; `insercao` só se o schema tem criadoEm e updatedAt false.

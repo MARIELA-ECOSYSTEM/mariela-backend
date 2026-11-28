@@ -8,7 +8,7 @@ import { LimitarUploadMidia } from "./limite-upload-midia.js";
 import { MediaService } from "./media.service.js";
 
 /**
- * Controller fino (mesmo padrão de `WhatsappController`). Só o Backoffice (`JwtAuthGuard` + `ADMIN`): o token do
+ * Controller fino. Só o Backoffice (`JwtAuthGuard` + `ADMIN`): o token do
  * PDV é assinado com outro segredo e nunca é aceito aqui.
  */
 @ApiTags("Mídia")

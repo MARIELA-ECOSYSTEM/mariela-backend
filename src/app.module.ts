@@ -30,7 +30,6 @@ import { RelatoriosModule } from "./modules/relatorios/relatorios.module.js";
 import { SaudeModule } from "./modules/saude/saude.module.js";
 import { VendasModule } from "./modules/vendas/vendas.module.js";
 import { VendedoresModule } from "./modules/vendedores/vendedores.module.js";
-import { WhatsappModule } from "./modules/whatsapp/whatsapp.module.js";
 
 @Module({
   imports: [
@@ -60,7 +59,7 @@ import { WhatsappModule } from "./modules/whatsapp/whatsapp.module.js";
      * (300 req/60s por IP = 5 req/s sustentado): existe só como barreira
      * contra abuso/DoS grosseiro, nunca deve ser percebido em uso normal de
      * dashboard/CRUDs/sincronização do PDV. Endpoints críticos (`/auth/login`,
-     * `/pdv/auth/login`, `/integracoes/whatsapp/mensagens`) sobrescrevem este
+     * `/pdv/auth/login`) sobrescrevem este
      * mesmo throttler "default" com limites bem mais restritos via `@Throttle`
      * no próprio controller — não precisam de um throttler nomeado à parte.
      */
@@ -99,7 +98,6 @@ import { WhatsappModule } from "./modules/whatsapp/whatsapp.module.js";
     PdvPagamentosModule,
     PdvProdutosModule,
     PdvVendasModule,
-    WhatsappModule,
     MediaModule,
   ],
   providers: [
