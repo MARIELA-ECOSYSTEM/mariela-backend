@@ -255,7 +255,7 @@ export async function congelarDestino(db: Db): Promise<{ ok: boolean; detalhe: s
 const sha = (t: string) => createHash("sha256").update(t).digest("hex");
 
 /**
- * Verificação INTEGRAL do destino: posse desta execução/banco/instância; coleções EXATAMENTE as 29 + controle (nenhuma
+ * Verificação INTEGRAL do destino: posse desta execução/banco/instância; coleções EXATAMENTE as 27 + controle (nenhuma
  * `system.*`); todas congeladas por completo; conteúdo byte a byte igual ao archive; índices (especificação completa) e
  * opções de coleção iguais ao archive.
  */

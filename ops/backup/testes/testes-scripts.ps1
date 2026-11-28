@@ -91,7 +91,7 @@ function Invoke-CliBackup {
     "retencao" { '{"ok":true,"resultado":{"apagados":[]}}' }
     "validar-para-restore" { if ($c.validarArchiveOk -eq $false) { '{"ok":true,"resultado":{"ok":false,"verificacoes":[{"id":"archive.legivel","ok":false,"detalhe":"GZIP_INVALIDO"}]}}' } else { '{"ok":true,"resultado":{"ok":true,"verificacoes":[]}}' } }
     "preparar-restore" { '{"ok":true,"resultado":' + ($c.preparar | ConvertTo-Json -Compress -Depth 5) + '}' }
-    "politica" { '{"ok":true,"resultado":{"colecoesIncluidas":[' + ((1..29 | ForEach-Object { '"c' + $_ + '"' }) -join ",") + ']}}' }
+    "politica" { '{"ok":true,"resultado":{"colecoesIncluidas":[' + ((1..27 | ForEach-Object { '"c' + $_ + '"' }) -join ",") + ']}}' }
     "validar-restaurado" { if ($c.validarRestauradoOk -eq $false) { '{"ok":true,"resultado":{"ok":false,"verificacoes":[{"id":"restaurado.contagens","ok":false,"detalhe":"x"}]}}' } else { '{"ok":true,"resultado":{"ok":true,"verificacoes":[]}}' } }
     "adquirir-posse" { if ($c.posseFalha) { '{"ok":true,"resultado":{"ok":false,"adquirida":false,"motivo":"' + $c.posseFalha + '","colecoesAlheias":["x"],"controleRemovido":true}}' } else { '{"ok":true,"resultado":{"ok":true,"adquirida":true}}' } }
     "marcar-estado" { if ($c.marcarFalha -eq $o["para"]) { '{"ok":true,"resultado":{"ok":false,"de":"PREPARANDO","detalhe":"transição recusada"}}' } else { '{"ok":true,"resultado":{"ok":true,"de":"X","detalhe":"ok"}}' } }

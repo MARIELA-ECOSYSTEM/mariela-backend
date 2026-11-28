@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { gzipSync } from "node:zlib";
 import { ArchiveInvalidoErro, descompactar, lerArchive, normalizarIndice, partesDaVersao, verificarArchiveContraPolitica } from "./archive.js";
-import { BANCO_ORIGEM, COLECOES_BACKUP } from "./politica.js";
+import { BANCO_ORIGEM, COLECOES_BACKUP, COLECOES_HISTORICAS_WHATSAPP } from "./politica.js";
 import { montarArchive, montarArchiveGzip, type ColecaoSintetica } from "./teste-archive.util.js";
 
 /** Fase 60.4.3.4.21.2 — leitura estrutural do archive do mongodump (sem restaurar, sem desserializar dados). */
@@ -19,17 +19,24 @@ function codigoDoErro(fn: () => unknown): string {
 }
 
 describe("lerArchive", () => {
-  it("archive conforme: 29 coleções, contagens, versões e todas com bloco de fim", () => {
+  it("archive conforme: 27 coleções, contagens, versões e todas com bloco de fim", () => {
     const lido = lerArchive(montarArchive({ colecoes: conformes() }));
     expect(lido.versaoServidor).toBe("8.0.37");
     expect(lido.versaoFerramenta).toBe("100.17.0");
-    expect(lido.colecoes).toHaveLength(29);
+    expect(lido.colecoes).toHaveLength(27);
     expect(lido.documentos[`${BANCO_ORIGEM}.produtos`]).toBe(2);
     expect(lido.documentos[`${BANCO_ORIGEM}.vendas`]).toBe(0);
-    expect(lido.documentos[`${BANCO_ORIGEM}.mensagens_whatsapp`]).toBe(0);
-    expect(lido.documentos[`${BANCO_ORIGEM}.whatsapp_bloqueios`]).toBe(0);
-    expect(lido.comFim).toHaveLength(29);
+    expect(lido.comFim).toHaveLength(27);
     expect(verificarArchiveContraPolitica(lido, BANCO_ORIGEM, COLECOES_BACKUP).every((v) => v.ok)).toBe(true);
+  });
+
+  it("Fase 6: archive com uma coleção histórica do WhatsApp (ex.: gerado pela política de 29) não confere com a política atual", () => {
+    for (const historica of COLECOES_HISTORICAS_WHATSAPP) {
+      const lido = lerArchive(montarArchive({ colecoes: [...conformes(), { db: BANCO_ORIGEM, colecao: historica, docs: [{ a: 1 }] }] }));
+      const exatas = verificarArchiveContraPolitica(lido, BANCO_ORIGEM, COLECOES_BACKUP).find((v) => v.id === "archive.colecoes_exatas");
+      expect(exatas?.ok).toBe(false);
+      expect(exatas?.detalhe).toContain(`sobrando=["${historica}"]`);
+    }
   });
 
   it("índices do prelude são normalizados (unique/partial/sparse/ttl)", () => {
