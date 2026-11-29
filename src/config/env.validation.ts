@@ -1,5 +1,5 @@
 import { Transform, Type, plainToInstance, type TransformFnParams } from "class-transformer";
-import { IsIn, IsInt, IsOptional, IsString, Matches, Max, Min, ValidateIf, validateSync } from "class-validator";
+import { IsIn, IsInt, IsIP, IsOptional, IsString, Matches, Max, Min, ValidateIf, validateSync } from "class-validator";
 import { LIMITES_TRANSPORTE_R2 } from "../modules/media/media.constants.js";
 import { lerOrigensCors, motivoOrigemCorsInvalida } from "./cors.config.js";
 
@@ -44,6 +44,17 @@ class EnvironmentVariables {
   @Min(1)
   @Max(65535)
   PORT = 3000;
+
+  /**
+   * Fase F.2D — endereço de escuta HTTP. OPCIONAL: ausente ou vazio (após `trim`) = comportamento anterior, todas as
+   * interfaces (o Render exige `0.0.0.0`). Quando definido, precisa ser um IP literal (IPv4 ou IPv6) — ex.:
+   * `127.0.0.1` restringe a API ao loopback. Nomes (`localhost`) são recusados: no Windows podem resolver para `::1`.
+   */
+  @IsOptional()
+  @Transform(({ value }: TransformFnParams) => (typeof value === "string" ? value.trim() : value))
+  @ValidateIf((env: EnvironmentVariables) => Boolean(env.HOST))
+  @IsIP(undefined, { message: "HOST deve ser um endereço IP literal (ex.: 127.0.0.1) ou ficar vazio (todas as interfaces)." })
+  HOST?: string;
 
   @IsOptional()
   @IsString()

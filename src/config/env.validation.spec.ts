@@ -46,6 +46,26 @@ describe("validateEnv", () => {
     expect(validado.JWT_ACCESS_SECRET).toBe(SEGREDO_VALIDO_CURTO);
   });
 
+  describe("Fase F.2D — HOST (endereço de escuta)", () => {
+    it("ausente ou vazio: aceito (todas as interfaces, padrão)", () => {
+      expect(() => validateEnv(baseEnv())).not.toThrow();
+      expect(() => validateEnv(baseEnv({ HOST: "" }))).not.toThrow();
+      expect(() => validateEnv(baseEnv({ HOST: "   " }))).not.toThrow();
+    });
+
+    it("aceita IP literal: 127.0.0.1, 0.0.0.0, ::1, ::", () => {
+      for (const host of ["127.0.0.1", " 127.0.0.1 ", "0.0.0.0", "::1", "::"]) {
+        expect(() => validateEnv(baseEnv({ HOST: host }))).not.toThrow();
+      }
+    });
+
+    it("recusa nome ou valor inválido, com mensagem clara", () => {
+      for (const host of ["localhost", "minha-maquina", "127.0.0.1:3000", "999.0.0.1", "http://127.0.0.1"]) {
+        expect(() => validateEnv(baseEnv({ HOST: host }))).toThrow(/HOST deve ser um endereço IP literal/);
+      }
+    });
+  });
+
   it("rejeita MONGODB_URI ausente", () => {
     const env = baseEnv();
     delete (env as Record<string, string | undefined>)["MONGODB_URI"];

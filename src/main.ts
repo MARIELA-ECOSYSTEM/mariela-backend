@@ -10,6 +10,7 @@ import { AppModule } from "./app.module.js";
 import type { Configuration } from "./config/configuration.js";
 import { montarOpcoesCors } from "./config/cors.config.js";
 import { ERROR_CODES } from "./common/constants/error-codes.constant.js";
+import { escutarHttp } from "./common/http/escutar-http.js";
 import { HttpExceptionFilter } from "./common/filters/http-exception.filter.js";
 import { ResponseInterceptor } from "./common/interceptors/response.interceptor.js";
 import { StructuredLoggerService } from "./common/logger/structured-logger.service.js";
@@ -49,7 +50,7 @@ async function bootstrap(): Promise<void> {
   app.set("trust proxy", 1);
 
   const configService = app.get(ConfigService<Configuration>);
-  const { port, apiPrefix, swaggerEnabled } = configService.get("app", { infer: true })!;
+  const { port, host, apiPrefix, swaggerEnabled } = configService.get("app", { infer: true })!;
   const { origins } = configService.get("cors", { infer: true })!;
 
   app.use(helmet());
@@ -111,9 +112,11 @@ async function bootstrap(): Promise<void> {
   // fechar a conexão do Mongoose) quando o processo recebe SIGINT/SIGTERM.
   app.enableShutdownHooks();
 
-  await app.listen(port);
+  // Fase F.2D — `HOST` definido restringe a escuta a esse IP; ausente = todas as interfaces (Render).
+  await escutarHttp(app, port, host);
 
   const logger = new Logger("Bootstrap");
+  logger.log(`Escutando em ${host ?? "todas as interfaces"}, porta ${port}.`);
   logger.log(`API disponível em http://localhost:${port}/${apiPrefix}`);
   logger.log(`Health check em http://localhost:${port}/health`);
   logger.log(

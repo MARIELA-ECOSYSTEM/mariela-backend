@@ -10,6 +10,8 @@ import { lerOrigensCors } from "./cors.config.js";
 export interface AppConfig {
   nodeEnv: string;
   port: number;
+  /** Fase F.2D — IP de escuta (`HOST`). `null` = todas as interfaces (padrão; exigido pelo Render). */
+  host: string | null;
   apiPrefix: string;
   /** Etapa 18.23 — `/docs`+`/docs-json` (ver `main.ts`). Fora de produção, sempre `true`; em produção, só `true` com `SWAGGER_ENABLED=true` explícito. */
   swaggerEnabled: boolean;
@@ -130,6 +132,7 @@ export default (): Configuration => {
     app: {
       nodeEnv,
       port: Number(process.env["PORT"] ?? 3000),
+      host: process.env["HOST"]?.trim() || null,
       apiPrefix: process.env["API_PREFIX"] ?? "api/v1",
       swaggerEnabled: nodeEnv !== "production" || swaggerEnabledRaw === "true",
     },

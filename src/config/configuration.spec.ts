@@ -11,6 +11,7 @@ const VARIAVEIS_ISOLADAS = [
   "R2_REQUEST_TIMEOUT_MS",
   "R2_MAX_ATTEMPTS",
   "NODE_ENV",
+  "HOST",
   "RECONCILIACAO_ESTOQUE_HABILITADA",
   "RECONCILIACAO_ESTOQUE_INTERVALO_MS",
   "RECONCILIACAO_ESTOQUE_LOTE",
@@ -31,6 +32,25 @@ afterEach(() => {
 describe("configuration — sem namespace de WhatsApp (Fase 4: envio removido do backend)", () => {
   it("não expõe configuração de provedor de WhatsApp", () => {
     expect(Object.keys(configuration())).not.toContain("whatsapp");
+  });
+});
+
+describe("configuration — app.host (Fase F.2D)", () => {
+  it("sem HOST: null (todas as interfaces — padrão anterior, exigido pelo Render)", () => {
+    delete process.env["HOST"];
+    expect(configuration().app.host).toBeNull();
+  });
+
+  it("HOST vazio ou só espaços: null", () => {
+    for (const valor of ["", "   "]) {
+      process.env["HOST"] = valor;
+      expect(configuration().app.host).toBeNull();
+    }
+  });
+
+  it("HOST=127.0.0.1 (com espaços nas pontas): o IP aparado", () => {
+    process.env["HOST"] = " 127.0.0.1 ";
+    expect(configuration().app.host).toBe("127.0.0.1");
   });
 });
 
