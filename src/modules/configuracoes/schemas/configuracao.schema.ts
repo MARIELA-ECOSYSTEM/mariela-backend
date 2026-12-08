@@ -1,6 +1,7 @@
 import { Prop, Schema, SchemaFactory } from "@nestjs/mongoose";
 import type { HydratedDocument, Schema as MongooseSchema } from "mongoose";
 import { CAMPOS_LISTA, LIMITES_MENSAGEM_WHATSAPP, type CampoLista } from "../configuracoes.constants.js";
+import { FORMAS_PAGAMENTO_RECEBIMENTO } from "../../vendas/formas-pagamento.js";
 
 /** Subdocumento embutido — nunca uma collection própria (`_id: false`, mesmo padrão de `TarifaAplicada` em Vendas). */
 @Schema({ _id: false })
@@ -127,6 +128,10 @@ export const MensagemWhatsappPadraoSchema = SchemaFactory.createForClass(Mensage
  * `MovimentoCaixa.formaPagamento` — nunca contra `modalidade` (classificação
  * técnica fechada, independente desta configuração; ver
  * `docs/configuracoes-cores-tamanhos.md`).
+ *
+ * Fase 5.1 — `formasPagamento` deixou de ser lista editável (códigos fechados,
+ * `modules/vendas/formas-pagamento.ts`): o campo continua no documento só como
+ * histórico, sem enforcement e sem exposição (ver `docs/formas-pagamento.md`).
  */
 @Schema({ collection: "configuracoes", versionKey: false, timestamps: { createdAt: "criadoEm", updatedAt: "atualizadoEm" } })
 export class Configuracao {
@@ -170,6 +175,11 @@ export class Configuracao {
   @Prop({ type: [String], default: [] })
   coresNormalizadas!: string[];
 
+  /**
+   * Fase 5.1 — campo HISTÓRICO: a antiga lista editável de formas (Fase 55.2). Mantido no documento, nunca apagado e
+   * sem uso — as formas agora são códigos fechados (`modules/vendas/formas-pagamento.ts`) e a API não expõe mais este
+   * valor (ver `aplicarSerializacaoDeConfiguracao`).
+   */
   @Prop({ type: [String], default: [] })
   formasPagamento!: string[];
 
@@ -229,7 +239,10 @@ function aplicarSerializacaoDeConfiguracao(schema: MongooseSchema): void {
       categorias: ret["categorias"],
       tamanhos: ret["tamanhos"],
       cores: ret["cores"],
-      formasPagamento: ret["formasPagamento"],
+      // Fase 5.1 — as formas aceitas fora da venda (recebimento, baixa, caixa) são os códigos fechados de
+      // `formas-pagamento.ts`, nunca mais a lista gravada (que continua no documento, sem uso). FIADO não entra: só
+      // existe na criação da venda. Lista completa, com rótulos e regras: `GET /configuracoes/formas-pagamento`.
+      formasPagamento: [...FORMAS_PAGAMENTO_RECEBIMENTO],
       // Fase 22.8.9.10.7.3 — só os campos públicos de cada mensagem.
       mensagensWhatsapp: ((ret["mensagensWhatsapp"] as MensagemWhatsappPadrao[] | undefined) ?? []).map((m) => ({
         id: m.id,

@@ -76,7 +76,6 @@ describe("HTTP — Vendedores (integração — servidor real)", () => {
     await garantirItemConfiguracao(app.get(ConfiguracoesService), "cores", "Azul");
     // Fase 55.1 — pré-requisito para `produtosService.criar` (categoria passou a ser validada).
     await garantirItemConfiguracao(app.get(ConfiguracoesService), "categorias", "Vestidos");
-    await garantirItemConfiguracao(app.get(ConfiguracoesService), "formasPagamento", "Dinheiro");
   });
 
   afterAll(async () => {
@@ -113,7 +112,7 @@ describe("HTTP — Vendedores (integração — servidor real)", () => {
         vendedorId,
         caixaId: caixaAtual.id,
         itens: [{ produtoId: produto.id, varianteId: String(variante._id), tamanhoId, quantidade: 1 }],
-        pagamentos: [{ forma: "Dinheiro", valor: 100 }],
+        pagamentos: [{ forma: "DINHEIRO", valor: 100 }],
       },
       null,
     );
@@ -411,7 +410,7 @@ describe("HTTP — Vendedores (integração — servidor real)", () => {
         "id", "codigo", "numero", "dataVenda", "clienteId", "clienteNome", "vendedorId", "vendedorNome",
         "caixaId", "caixaCodigo", "totalItens", "valorBruto", "descontoPromocional", "descontoVenda",
         "descontoTotal", "valorFinal", "valorPago", "valorPendente", "valorDevolvido", "temPromocao",
-        "temDesconto", "formaPagamento", "totalParcelas", "parcelasPagas", "status",
+        "temDesconto", "formaPagamento", "formaPagamentoAntiga", "totalParcelas", "parcelasPagas", "status",
       ].sort();
       expect(Object.keys(corpo.data[0]!).sort()).toEqual(CAMPOS_ESPERADOS);
       expect(corpo.data[0]!["vendedorId"]).toBe(vendedorId);

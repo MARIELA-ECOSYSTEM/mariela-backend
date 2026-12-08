@@ -49,6 +49,10 @@ export interface VendaResumoDoVendedor {
   temPromocao: boolean;
   temDesconto: boolean;
   formaPagamento: string;
+
+  /** Fase 5.1 — `true` = texto histórico desconhecido em `formaPagamento` (ver `modules/vendas/formas-pagamento.ts`). */
+
+  formaPagamentoAntiga: boolean;
   totalParcelas: number;
   parcelasPagas: number;
   status: StatusVenda;

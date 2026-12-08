@@ -13,6 +13,7 @@ import {
   type TipoEventoVenda,
 } from "../vendas.constants.js";
 import { resumoRestauracao, type ResumoRestauracaoVenda } from "../restauracao-estoque.util.js";
+import { aplicarApresentacaoDeForma } from "../formas-pagamento.js";
 
 /**
  * Item vendido — SNAPSHOT histórico: preços, nome e categoria são copiados no
@@ -169,6 +170,8 @@ export class PagamentoVenda {
 }
 export const PagamentoVendaSchema = SchemaFactory.createForClass(PagamentoVenda);
 aplicarSerializacaoPadrao(PagamentoVendaSchema);
+// Fase 5.1 — camada de leitura: texto histórico conhecido sai como código; desconhecido sai como está, com `formaAntiga`.
+aplicarApresentacaoDeForma(PagamentoVendaSchema, "forma", "formaAntiga");
 
 @Schema({ _id: true })
 export class ParcelaVenda {
@@ -193,6 +196,7 @@ export class ParcelaVenda {
 }
 export const ParcelaVendaSchema = SchemaFactory.createForClass(ParcelaVenda);
 aplicarSerializacaoPadrao(ParcelaVendaSchema);
+aplicarApresentacaoDeForma(ParcelaVendaSchema, "formaPagamento", "formaPagamentoAntiga");
 
 @Schema({ _id: false })
 export class EventoHistoricoVenda {
@@ -626,6 +630,8 @@ aplicarSerializacaoPadrao(VendaSchema, ["efeitosPendentesCancelamento"]);
     }) as never,
   });
 }
+// Fase 5.1 — forma principal da venda (listagem/filtro): mesma camada de leitura dos pagamentos e parcelas.
+aplicarApresentacaoDeForma(VendaSchema, "formaPagamento", "formaPagamentoAntiga");
 
 function anotarEfeitosPosteriores(venda: VendaDocument, ret: Record<string, unknown>): void {
   if (typeof venda?.isSelected !== "function") return;

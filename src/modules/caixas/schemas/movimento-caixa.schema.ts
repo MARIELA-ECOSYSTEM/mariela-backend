@@ -1,6 +1,7 @@
 import { Prop, Schema, SchemaFactory } from "@nestjs/mongoose";
 import { SchemaTypes, type HydratedDocument, type Types } from "mongoose";
 import { aplicarSerializacaoPadrao } from "../../../database/mongoose-json.util.js";
+import { aplicarApresentacaoDeForma } from "../../vendas/formas-pagamento.js";
 import {
   ORIGENS_MOVIMENTACAO,
   SENTIDOS_MOVIMENTACAO,
@@ -81,6 +82,8 @@ export class MovimentoCaixa {
 export type MovimentoCaixaDocument = HydratedDocument<MovimentoCaixa>;
 export const MovimentoCaixaSchema = SchemaFactory.createForClass(MovimentoCaixa);
 aplicarSerializacaoPadrao(MovimentoCaixaSchema);
+// Fase 5.1 — camada de leitura: texto histórico conhecido sai como código; desconhecido sai como está, com `formaPagamentoAntiga`.
+aplicarApresentacaoDeForma(MovimentoCaixaSchema, "formaPagamento", "formaPagamentoAntiga");
 
 // Histórico paginado de um caixa, mais recente primeiro.
 MovimentoCaixaSchema.index({ caixaId: 1, dataHora: -1 });

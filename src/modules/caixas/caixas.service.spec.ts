@@ -7,7 +7,6 @@ import { Types, type Connection, type Model } from "mongoose";
 import { mongooseModuloDeTeste } from "../../test-utils/mongo-teste.util.js";
 import { garantirItemConfiguracao } from "../../test-utils/configuracoes-teste.util.js";
 import { ApiException } from "../../common/exceptions/api.exception.js";
-import { ConfiguracoesService } from "../configuracoes/configuracoes.service.js";
 import type { ListarCaixasQueryDto } from "./dto/listar-caixas-query.dto.js";
 import type { ListarMovimentosQueryDto } from "./dto/listar-movimentos-query.dto.js";
 import { CaixasModule } from "./caixas.module.js";
@@ -128,8 +127,6 @@ describe("CaixasService (integração — MongoDB real)", () => {
     }).compile();
     service = moduleRef.get(CaixasService);
     connection = moduleRef.get(getConnectionToken());
-    // Fase 55.2 — pré-requisito para `service.registrarMovimento` (forma de pagamento passou a ser validada).
-    await garantirItemConfiguracao(moduleRef.get(ConfiguracoesService), "formasPagamento", "Dinheiro");
   });
 
   afterAll(async () => {
@@ -252,7 +249,7 @@ describe("CaixasService (integração — MongoDB real)", () => {
       const atualizado = await service.registrarMovimento(
         caixa.id,
         "entrada",
-        { descricao: "Suprimento", valor: 50, formaPagamento: "Dinheiro" },
+        { descricao: "Suprimento", valor: 50, formaPagamento: "DINHEIRO" },
         null,
       );
       expect(atualizado.resumo.entradasManuais).toBe(50);
@@ -263,7 +260,7 @@ describe("CaixasService (integração — MongoDB real)", () => {
 
     it("rejeita valor zero/negativo (validado no DTO, não neste teste — aqui confirmamos que o service não reintroduz limite de saldo)", async () => {
       const caixa = await abrirCaixaDoTeste({ valorInicial: 0 }, null);
-      const atualizado = await service.registrarMovimento(caixa.id, "entrada", { descricao: "Ajuste", valor: 200, formaPagamento: "Dinheiro" }, null);
+      const atualizado = await service.registrarMovimento(caixa.id, "entrada", { descricao: "Ajuste", valor: 200, formaPagamento: "DINHEIRO" }, null);
       expect(atualizado.resumo.saldoEsperado).toBe(200);
       await fecharCaixasDoTeste();
     });
@@ -275,7 +272,7 @@ describe("CaixasService (integração — MongoDB real)", () => {
       const atualizado = await service.registrarMovimento(
         caixa.id,
         "saida",
-        { descricao: "Compra", valor: 30, formaPagamento: "Dinheiro", motivo: "Material" },
+        { descricao: "Compra", valor: 30, formaPagamento: "DINHEIRO", motivo: "Material" },
         null,
       );
       expect(atualizado.resumo.saidasManuais).toBe(30);
@@ -289,7 +286,7 @@ describe("CaixasService (integração — MongoDB real)", () => {
       const atualizado = await service.registrarMovimento(
         caixa.id,
         "saida",
-        { descricao: "Retirada grande", valor: 500, formaPagamento: "Dinheiro", motivo: "Teste" },
+        { descricao: "Retirada grande", valor: 500, formaPagamento: "DINHEIRO", motivo: "Teste" },
         null,
       );
       expect(atualizado.resumo.saldoEsperado).toBe(-400);
@@ -298,8 +295,8 @@ describe("CaixasService (integração — MongoDB real)", () => {
 
     it("sangrias sucessivas podem levar o saldo cada vez mais negativo, sem bloqueio", async () => {
       const caixa = await abrirCaixaDoTeste({ valorInicial: 100 }, null);
-      await service.registrarMovimento(caixa.id, "saida", { descricao: "Sangria 1", valor: 100, formaPagamento: "Dinheiro", motivo: "Teste" }, null);
-      const atualizado = await service.registrarMovimento(caixa.id, "saida", { descricao: "Sangria 2", valor: 200, formaPagamento: "Dinheiro", motivo: "Teste" }, null);
+      await service.registrarMovimento(caixa.id, "saida", { descricao: "Sangria 1", valor: 100, formaPagamento: "DINHEIRO", motivo: "Teste" }, null);
+      const atualizado = await service.registrarMovimento(caixa.id, "saida", { descricao: "Sangria 2", valor: 200, formaPagamento: "DINHEIRO", motivo: "Teste" }, null);
       expect(atualizado.resumo.saldoEsperado).toBe(-200);
       await fecharCaixasDoTeste();
     });
@@ -308,18 +305,18 @@ describe("CaixasService (integração — MongoDB real)", () => {
       const caixa = await abrirCaixaDoTeste({ valorInicial: 100 }, null);
       await service.fechar(caixa.id, { valorInformado: 100 }, null);
       await expect(
-        service.registrarMovimento(caixa.id, "entrada", { descricao: "Tarde demais", valor: 10, formaPagamento: "Dinheiro" }, null),
+        service.registrarMovimento(caixa.id, "entrada", { descricao: "Tarde demais", valor: 10, formaPagamento: "DINHEIRO" }, null),
       ).rejects.toThrow(ApiException);
     });
 
     it("idempotencyKey repetida devolve o mesmo movimento em vez de duplicar", async () => {
       const caixa = await abrirCaixaDoTeste({ valorInicial: 100 }, null);
       const chave = `teste-idem-${Date.now()}`;
-      await service.registrarMovimento(caixa.id, "entrada", { descricao: "Ajuste", valor: 20, formaPagamento: "Dinheiro", idempotencyKey: chave }, null);
+      await service.registrarMovimento(caixa.id, "entrada", { descricao: "Ajuste", valor: 20, formaPagamento: "DINHEIRO", idempotencyKey: chave }, null);
       const repetido = await service.registrarMovimento(
         caixa.id,
         "entrada",
-        { descricao: "Ajuste (retry)", valor: 20, formaPagamento: "Dinheiro", idempotencyKey: chave },
+        { descricao: "Ajuste (retry)", valor: 20, formaPagamento: "DINHEIRO", idempotencyKey: chave },
         null,
       );
       expect(repetido.resumo.entradasManuais).toBe(20);
@@ -339,7 +336,7 @@ describe("CaixasService (integração — MongoDB real)", () => {
         referencia: vendaCodigo,
         vendaId,
         vendaCodigo,
-        formaPagamento: "Dinheiro",
+        formaPagamento: "DINHEIRO",
         valor: 250,
         observacao: "",
       });
@@ -354,8 +351,8 @@ describe("CaixasService (integração — MongoDB real)", () => {
     it("múltiplos pagamentos da MESMA venda geram movimentos VENDA distintos, todos somados no saldo", async () => {
       const caixa = await abrirCaixaDoTeste({ valorInicial: 0 }, null);
       const { vendaId, vendaCodigo } = vendaFake();
-      await service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "venda", descricao: "Parcela 1", referencia: vendaCodigo, vendaId, vendaCodigo, formaPagamento: "Dinheiro", valor: 200, observacao: "" });
-      await service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "venda", descricao: "Parcela 2", referencia: vendaCodigo, vendaId, vendaCodigo, formaPagamento: "Dinheiro", valor: 300, observacao: "" });
+      await service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "venda", descricao: "Parcela 1", referencia: vendaCodigo, vendaId, vendaCodigo, formaPagamento: "DINHEIRO", valor: 200, observacao: "" });
+      await service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "venda", descricao: "Parcela 2", referencia: vendaCodigo, vendaId, vendaCodigo, formaPagamento: "DINHEIRO", valor: 300, observacao: "" });
 
       const detalhe = await service.obterDetalhe(caixa.id);
       expect(detalhe.resumo.totalVendas).toBe(500);
@@ -368,8 +365,8 @@ describe("CaixasService (integração — MongoDB real)", () => {
     it("cancelamento (total ou parcial) registra tipo=cancelamento, sentido saída, vinculado à venda", async () => {
       const caixa = await abrirCaixaDoTeste({ valorInicial: 0 }, null);
       const { vendaId, vendaCodigo } = vendaFake();
-      await service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "venda", descricao: "Venda", referencia: vendaCodigo, vendaId, vendaCodigo, formaPagamento: "Dinheiro", valor: 200, observacao: "" });
-      await service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "cancelamento", descricao: "Cancelamento", referencia: vendaCodigo, vendaId, vendaCodigo, formaPagamento: "Dinheiro", valor: 200, observacao: "Cliente desistiu" });
+      await service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "venda", descricao: "Venda", referencia: vendaCodigo, vendaId, vendaCodigo, formaPagamento: "DINHEIRO", valor: 200, observacao: "" });
+      await service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "cancelamento", descricao: "Cancelamento", referencia: vendaCodigo, vendaId, vendaCodigo, formaPagamento: "DINHEIRO", valor: 200, observacao: "Cliente desistiu" });
 
       const detalhe = await service.obterDetalhe(caixa.id);
       expect(detalhe.resumo.devolucoes).toBe(200);
@@ -382,10 +379,10 @@ describe("CaixasService (integração — MongoDB real)", () => {
     it("cancelamento pode deixar o saldo negativo (nunca bloqueado por falta de cobertura)", async () => {
       const caixa = await abrirCaixaDoTeste({ valorInicial: 0 }, null);
       const { vendaId, vendaCodigo } = vendaFake();
-      await service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "venda", descricao: "Venda", referencia: vendaCodigo, vendaId, vendaCodigo, formaPagamento: "Dinheiro", valor: 200, observacao: "" });
+      await service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "venda", descricao: "Venda", referencia: vendaCodigo, vendaId, vendaCodigo, formaPagamento: "DINHEIRO", valor: 200, observacao: "" });
       // Sangria "leva embora" o dinheiro da venda antes do cancelamento chegar.
-      await service.registrarMovimento(caixa.id, "saida", { descricao: "Sangria", valor: 200, formaPagamento: "Dinheiro", motivo: "Retirada" }, null);
-      await service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "cancelamento", descricao: "Cancelamento", referencia: vendaCodigo, vendaId, vendaCodigo, formaPagamento: "Dinheiro", valor: 200, observacao: "Devolução" });
+      await service.registrarMovimento(caixa.id, "saida", { descricao: "Sangria", valor: 200, formaPagamento: "DINHEIRO", motivo: "Retirada" }, null);
+      await service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "cancelamento", descricao: "Cancelamento", referencia: vendaCodigo, vendaId, vendaCodigo, formaPagamento: "DINHEIRO", valor: 200, observacao: "Devolução" });
 
       const detalhe = await service.obterDetalhe(caixa.id);
       expect(detalhe.resumo.saldoEsperado).toBe(-200);
@@ -395,8 +392,8 @@ describe("CaixasService (integração — MongoDB real)", () => {
     it("movimento original da venda permanece intacto após o cancelamento (nunca editado/apagado)", async () => {
       const caixa = await abrirCaixaDoTeste({ valorInicial: 0 }, null);
       const { vendaId, vendaCodigo } = vendaFake();
-      await service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "venda", descricao: "Venda original", referencia: vendaCodigo, vendaId, vendaCodigo, formaPagamento: "Dinheiro", valor: 200, observacao: "" });
-      await service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "cancelamento", descricao: "Cancelamento", referencia: vendaCodigo, vendaId, vendaCodigo, formaPagamento: "Dinheiro", valor: 200, observacao: "Devolução" });
+      await service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "venda", descricao: "Venda original", referencia: vendaCodigo, vendaId, vendaCodigo, formaPagamento: "DINHEIRO", valor: 200, observacao: "" });
+      await service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "cancelamento", descricao: "Cancelamento", referencia: vendaCodigo, vendaId, vendaCodigo, formaPagamento: "DINHEIRO", valor: 200, observacao: "Devolução" });
 
       const detalhe = await service.obterDetalhe(caixa.id);
       expect(detalhe.movimentacoes).toHaveLength(2);
@@ -411,7 +408,7 @@ describe("CaixasService (integração — MongoDB real)", () => {
       await service.fechar(caixa.id, { valorInformado: 0 }, null);
       const { vendaId, vendaCodigo } = vendaFake();
       await expect(
-        service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "venda", descricao: "Tarde demais", referencia: vendaCodigo, vendaId, vendaCodigo, formaPagamento: "Dinheiro", valor: 100, observacao: "" }),
+        service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "venda", descricao: "Tarde demais", referencia: vendaCodigo, vendaId, vendaCodigo, formaPagamento: "DINHEIRO", valor: 100, observacao: "" }),
       ).rejects.toThrow(ApiException);
     });
   });
@@ -445,7 +442,7 @@ describe("CaixasService (integração — MongoDB real)", () => {
 
     it("fecha caixa com saldo esperado NEGATIVO — sem bloqueio, snapshot reflete o negativo", async () => {
       const caixa = await abrirCaixaDoTeste({ valorInicial: 100 }, null);
-      await service.registrarMovimento(caixa.id, "saida", { descricao: "Sangria grande", valor: 300, formaPagamento: "Dinheiro", motivo: "Teste" }, null);
+      await service.registrarMovimento(caixa.id, "saida", { descricao: "Sangria grande", valor: 300, formaPagamento: "DINHEIRO", motivo: "Teste" }, null);
       const fechado = await service.fechar(caixa.id, { valorInformado: -200, observacao: "Conferido negativo" }, null);
       expect(fechado.status).toBe("fechado");
       expect(fechado.fechamento?.valorEsperado).toBe(-200);
@@ -460,8 +457,8 @@ describe("CaixasService (integração — MongoDB real)", () => {
     it("Etapa 18.4 — exemplo do enunciado: esperado=0 (200 +200 -400), informado=50 → diferença=+50", async () => {
       const caixa = await abrirCaixaDoTeste({ valorInicial: 200 }, null);
       const { vendaId, vendaCodigo } = vendaFake();
-      await service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "venda", descricao: "Venda", referencia: vendaCodigo, vendaId, vendaCodigo, formaPagamento: "Dinheiro", valor: 200, observacao: "" });
-      await service.registrarMovimento(caixa.id, "saida", { descricao: "Sangria", valor: 400, formaPagamento: "Dinheiro", motivo: "Teste 18.4" }, null);
+      await service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "venda", descricao: "Venda", referencia: vendaCodigo, vendaId, vendaCodigo, formaPagamento: "DINHEIRO", valor: 200, observacao: "" });
+      await service.registrarMovimento(caixa.id, "saida", { descricao: "Sangria", valor: 400, formaPagamento: "DINHEIRO", motivo: "Teste 18.4" }, null);
 
       const detalhe = await service.obterDetalhe(caixa.id);
       expect(detalhe.resumo.saldoEsperado).toBe(0);
@@ -480,9 +477,9 @@ describe("CaixasService (integração — MongoDB real)", () => {
     it("Etapa 18.4 — exemplo do enunciado: esperado=-200 (200 +200 -400 -200), informado=0 → diferença=+200", async () => {
       const caixa = await abrirCaixaDoTeste({ valorInicial: 200 }, null);
       const { vendaId, vendaCodigo } = vendaFake();
-      await service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "venda", descricao: "Venda", referencia: vendaCodigo, vendaId, vendaCodigo, formaPagamento: "Dinheiro", valor: 200, observacao: "" });
-      await service.registrarMovimento(caixa.id, "saida", { descricao: "Sangria", valor: 400, formaPagamento: "Dinheiro", motivo: "Teste 18.4" }, null);
-      await service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "cancelamento", descricao: "Cancelamento", referencia: vendaCodigo, vendaId, vendaCodigo, formaPagamento: "Dinheiro", valor: 200, observacao: "Devolução" });
+      await service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "venda", descricao: "Venda", referencia: vendaCodigo, vendaId, vendaCodigo, formaPagamento: "DINHEIRO", valor: 200, observacao: "" });
+      await service.registrarMovimento(caixa.id, "saida", { descricao: "Sangria", valor: 400, formaPagamento: "DINHEIRO", motivo: "Teste 18.4" }, null);
+      await service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "cancelamento", descricao: "Cancelamento", referencia: vendaCodigo, vendaId, vendaCodigo, formaPagamento: "DINHEIRO", valor: 200, observacao: "Devolução" });
 
       const detalhe = await service.obterDetalhe(caixa.id);
       expect(detalhe.resumo.saldoEsperado).toBe(-200);
@@ -518,7 +515,7 @@ describe("CaixasService (integração — MongoDB real)", () => {
 
     it("libera abrir um novo caixa depois do anterior ser fechado, SEM herdar o saldo negativo do anterior", async () => {
       const caixa = await abrirCaixaDoTeste({ valorInicial: 100 }, null);
-      await service.registrarMovimento(caixa.id, "saida", { descricao: "Sangria grande", valor: 300, formaPagamento: "Dinheiro", motivo: "Teste" }, null);
+      await service.registrarMovimento(caixa.id, "saida", { descricao: "Sangria grande", valor: 300, formaPagamento: "DINHEIRO", motivo: "Teste" }, null);
       await service.fechar(caixa.id, { valorInformado: -200, observacao: "Negativo" }, null);
 
       const novo = await abrirCaixaDoTeste({ valorInicial: 50 }, null);
@@ -565,10 +562,12 @@ describe("CaixasService (integração — MongoDB real)", () => {
       expect(fechado.fechamento?.diferenca).toBe(0);
     });
 
-    for (const [cenario, forma, valor] of [
-      ["cenário 2 — PIX", "PIX", 134],
-      ["cenário 3 — crédito", "Crédito", 130],
-      ["cenário 4 — débito", "Débito", 130],
+    // Fase 5.1 — os cenários gravam o movimento com o texto HISTÓRICO ("Crédito", "Débito"), como os registros anteriores
+    // aos códigos fechados: a leitura classifica pelo código equivalente, sem alterar o que foi gravado.
+    for (const [cenario, forma, codigo, rotulo, valor] of [
+      ["cenário 2 — PIX", "PIX", "PIX", "PIX", 134],
+      ["cenário 3 — crédito", "Crédito", "CARTAO_DE_CREDITO", "Cartão de crédito", 130],
+      ["cenário 4 — débito", "Débito", "CARTAO_DE_DEBITO", "Cartão de débito", 130],
     ] as const) {
       it(`${cenario}: abertura 100 + venda de ${valor} → 100 na gaveta, fecha conferido SEM observação`, async () => {
         const caixa = await abrirCaixaDoTeste({ valorInicial: 100 }, null);
@@ -576,7 +575,7 @@ describe("CaixasService (integração — MongoDB real)", () => {
         const { resumo } = await service.obterDetalhe(caixa.id);
         expect(resumo.dinheiroEsperado).toBe(100);
         expect(resumo.saldoEsperado).toBe(100 + valor); // o saldo de todas as formas não muda de significado
-        expect(resumo.porFormaPagamento).toEqual([{ forma, dinheiroFisico: false, entradas: valor, saidas: 0, saldo: valor }]);
+        expect(resumo.porFormaPagamento).toEqual([{ forma: codigo, rotulo, antiga: false, dinheiroFisico: false, entradas: valor, saidas: 0, saldo: valor }]);
         const fechado = await service.fechar(caixa.id, { valorInformado: 100 }, null);
         expect(fechado.fechamento?.valorEsperado).toBe(100);
         expect(fechado.fechamento?.diferenca).toBe(0);
@@ -598,10 +597,10 @@ describe("CaixasService (integração — MongoDB real)", () => {
       expect(resumo.saldoEsperado).toBe(594); // o valor que antes era cobrado da gaveta
       expect(resumo.quantidadeVendas).toBe(4);
       expect(resumo.porFormaPagamento).toEqual([
-        { forma: "Dinheiro", dinheiroFisico: true, entradas: 230, saidas: 0, saldo: 230 },
-        { forma: "Crédito", dinheiroFisico: false, entradas: 130, saidas: 0, saldo: 130 },
-        { forma: "Débito", dinheiroFisico: false, entradas: 130, saidas: 130, saldo: 0 },
-        { forma: "PIX", dinheiroFisico: false, entradas: 134, saidas: 0, saldo: 134 },
+        { forma: "DINHEIRO", rotulo: "Dinheiro", antiga: false, dinheiroFisico: true, entradas: 230, saidas: 0, saldo: 230 },
+        { forma: "CARTAO_DE_CREDITO", rotulo: "Cartão de crédito", antiga: false, dinheiroFisico: false, entradas: 130, saidas: 0, saldo: 130 },
+        { forma: "CARTAO_DE_DEBITO", rotulo: "Cartão de débito", antiga: false, dinheiroFisico: false, entradas: 130, saidas: 130, saldo: 0 },
+        { forma: "PIX", rotulo: "PIX", antiga: false, dinheiroFisico: false, entradas: 134, saidas: 0, saldo: 134 },
       ]);
 
       // A gaveta conferida (330) fecha SEM falta e sem exigir justificativa — antes: "Falta de R$ 264,00".
@@ -624,24 +623,23 @@ describe("CaixasService (integração — MongoDB real)", () => {
       expect(resumo.dinheiroEsperado).toBe(220); // 100 + 200 − 80, subtraído uma única vez
       expect(resumo.devolucoes).toBe(230);
       expect(resumo.saldoEsperado).toBe(220); // 100 + 350 − 230
-      expect(resumo.porFormaPagamento.find((item) => item.forma === "PIX")).toEqual({ forma: "PIX", dinheiroFisico: false, entradas: 150, saidas: 150, saldo: 0 });
+      expect(resumo.porFormaPagamento.find((item) => item.forma === "PIX")).toEqual({ forma: "PIX", rotulo: "PIX", antiga: false, dinheiroFisico: false, entradas: 150, saidas: 150, saldo: 0 });
       await fecharCaixasDoTeste();
     });
 
     it("cenário 7 — sangria em dinheiro reduz o dinheiro físico esperado (inclusive abaixo de zero, como o saldo)", async () => {
       const caixa = await abrirCaixaDoTeste({ valorInicial: 100 }, null);
       await venda(caixa.id, "Dinheiro", 50);
-      const atualizado = await service.registrarMovimento(caixa.id, "saida", { descricao: "Sangria", valor: 120, formaPagamento: "Dinheiro", motivo: "Depósito" }, null);
+      const atualizado = await service.registrarMovimento(caixa.id, "saida", { descricao: "Sangria", valor: 120, formaPagamento: "DINHEIRO", motivo: "Depósito" }, null);
       expect(atualizado.resumo.dinheiroEsperado).toBe(30);
-      const negativo = await service.registrarMovimento(caixa.id, "saida", { descricao: "Sangria 2", valor: 50, formaPagamento: "Dinheiro", motivo: "Teste" }, null);
+      const negativo = await service.registrarMovimento(caixa.id, "saida", { descricao: "Sangria 2", valor: 50, formaPagamento: "DINHEIRO", motivo: "Teste" }, null);
       expect(negativo.resumo.dinheiroEsperado).toBe(-20);
       await fecharCaixasDoTeste();
     });
 
     it("cenário 8 — suprimento em dinheiro aumenta o esperado; lançamento manual em outra forma não mexe na gaveta", async () => {
-      await garantirItemConfiguracao(moduleRef.get(ConfiguracoesService), "formasPagamento", "PIX");
       const caixa = await abrirCaixaDoTeste({ valorInicial: 100 }, null);
-      const suprimento = await service.registrarMovimento(caixa.id, "entrada", { descricao: "Suprimento", valor: 40, formaPagamento: "Dinheiro" }, null);
+      const suprimento = await service.registrarMovimento(caixa.id, "entrada", { descricao: "Suprimento", valor: 40, formaPagamento: "DINHEIRO" }, null);
       expect(suprimento.resumo.dinheiroEsperado).toBe(140);
       const emPix = await service.registrarMovimento(caixa.id, "entrada", { descricao: "Ajuste em PIX", valor: 25, formaPagamento: "PIX" }, null);
       expect(emPix.resumo.dinheiroEsperado).toBe(140);
@@ -666,7 +664,7 @@ describe("CaixasService (integração — MongoDB real)", () => {
       expect(comSobra.fechamento?.diferenca).toBe(5);
     });
 
-    it("cenário 10 — forma desconhecida nunca vira dinheiro físico; variações de escrita de 'Dinheiro' são reconhecidas", async () => {
+    it("cenário 10 — texto antigo desconhecido nunca vira dinheiro físico e aparece como forma antiga; variações de escrita de 'Dinheiro' são reconhecidas", async () => {
       const caixa = await abrirCaixaDoTeste({ valorInicial: 100 }, null);
       await venda(caixa.id, "Vale-presente", 60);
       await venda(caixa.id, "Espécie", 15);
@@ -675,9 +673,9 @@ describe("CaixasService (integração — MongoDB real)", () => {
       expect(resumo.dinheiroEsperado).toBe(120); // só o "  DINHEIRO " (mesma normalização usada no resto da aplicação)
       expect(resumo.saldoEsperado).toBe(195);
       expect(resumo.porFormaPagamento).toEqual([
-        { forma: "DINHEIRO", dinheiroFisico: true, entradas: 20, saidas: 0, saldo: 20 },
-        { forma: "Espécie", dinheiroFisico: false, entradas: 15, saidas: 0, saldo: 15 },
-        { forma: "Vale-presente", dinheiroFisico: false, entradas: 60, saidas: 0, saldo: 60 },
+        { forma: "DINHEIRO", rotulo: "Dinheiro", antiga: false, dinheiroFisico: true, entradas: 20, saidas: 0, saldo: 20 },
+        { forma: "Espécie", rotulo: "Espécie", antiga: true, dinheiroFisico: false, entradas: 15, saidas: 0, saldo: 15 },
+        { forma: "Vale-presente", rotulo: "Vale-presente", antiga: true, dinheiroFisico: false, entradas: 60, saidas: 0, saldo: 60 },
       ]);
       await fecharCaixasDoTeste();
     });
@@ -720,7 +718,7 @@ describe("CaixasService (integração — MongoDB real)", () => {
     it("obterDetalhe: vendas vinculadas ficam vazias quando a venda referenciada não existe de verdade (consulta real, nunca inventa dado)", async () => {
       const caixa = await abrirCaixaDoTeste({ valorInicial: 0 }, null);
       const { vendaId, vendaCodigo } = vendaFake(); // id no formato ObjectId, mas sem documento em `vendas`
-      await service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "venda", descricao: "Venda", referencia: vendaCodigo, vendaId, vendaCodigo, formaPagamento: "Dinheiro", valor: 100, observacao: "" });
+      await service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "venda", descricao: "Venda", referencia: vendaCodigo, vendaId, vendaCodigo, formaPagamento: "DINHEIRO", valor: 100, observacao: "" });
       const detalhe = await service.obterDetalhe(caixa.id);
       expect(detalhe.vendas).toEqual([]); // consulta real: vendaId não existe em `vendas`, então não aparece
       expect(detalhe.recebimentos).toEqual([]); // conceito retirado do domínio — sempre vazio
@@ -736,7 +734,7 @@ describe("CaixasService (integração — MongoDB real)", () => {
         referencia: "REF",
         vendaId: "id-nao-e-objectid",
         vendaCodigo: "VENDA-X",
-        formaPagamento: "Dinheiro",
+        formaPagamento: "DINHEIRO",
         valor: 100,
         observacao: "",
       });
@@ -747,7 +745,7 @@ describe("CaixasService (integração — MongoDB real)", () => {
 
     it("estatisticas soma entradas/saídas do dia e caixasAbertos/Fechados", async () => {
       const caixa = await abrirCaixaDoTeste({ valorInicial: 100 }, null);
-      await service.registrarMovimento(caixa.id, "entrada", { descricao: "Ajuste", valor: 40, formaPagamento: "Dinheiro" }, null);
+      await service.registrarMovimento(caixa.id, "entrada", { descricao: "Ajuste", valor: 40, formaPagamento: "DINHEIRO" }, null);
       const stats = await service.estatisticas();
       expect(stats.caixasAbertos).toBeGreaterThanOrEqual(1);
       expect(stats.entradasHoje).toBeGreaterThanOrEqual(40);
@@ -775,7 +773,7 @@ describe("CaixasService (integração — MongoDB real)", () => {
       const caixa = await abrirCaixaDoTeste({ valorInicial: 100 }, null);
       for (let indice = 0; indice < 5; indice += 1) {
         exigirNaoCancelado();
-        await service.registrarMovimento(caixa.id, "entrada", { descricao: `Ajuste ${indice}`, valor: 10, formaPagamento: "Dinheiro" }, null);
+        await service.registrarMovimento(caixa.id, "entrada", { descricao: `Ajuste ${indice}`, valor: 10, formaPagamento: "DINHEIRO" }, null);
       }
       const primeira = await service.listarMovimentos(caixa.id, queryMovimentosPadrao({ limit: 2, page: 1 }));
       expect(primeira.data).toHaveLength(2);
@@ -786,8 +784,8 @@ describe("CaixasService (integração — MongoDB real)", () => {
 
     it("filtra movimentações por tipo", async () => {
       const caixa = await abrirCaixaDoTeste({ valorInicial: 100 }, null);
-      await service.registrarMovimento(caixa.id, "entrada", { descricao: "Entrada", valor: 10, formaPagamento: "Dinheiro" }, null);
-      await service.registrarMovimento(caixa.id, "saida", { descricao: "Saída", valor: 5, formaPagamento: "Dinheiro", motivo: "Teste" }, null);
+      await service.registrarMovimento(caixa.id, "entrada", { descricao: "Entrada", valor: 10, formaPagamento: "DINHEIRO" }, null);
+      await service.registrarMovimento(caixa.id, "saida", { descricao: "Saída", valor: 5, formaPagamento: "DINHEIRO", motivo: "Teste" }, null);
       const apenasSangrias = await service.listarMovimentos(caixa.id, queryMovimentosPadrao({ tipo: ["sangria"] }));
       expect(apenasSangrias.data).toHaveLength(1);
       expect(apenasSangrias.data[0]?.tipo).toBe("sangria");
@@ -832,7 +830,7 @@ describe("CaixasService (integração — MongoDB real)", () => {
             tipo,
             origem: tipo === "venda" || tipo === "cancelamento" ? tipo : "manual",
             descricao: `Empate ${grupo}-${indice}`,
-            formaPagamento: "Dinheiro",
+            formaPagamento: "DINHEIRO",
             valor: 1,
             sentido: SENTIDO_POR_TIPO[tipo],
           });
@@ -1010,7 +1008,7 @@ describe("CaixasService (integração — MongoDB real)", () => {
             descricao: "Venda fixture",
             vendaId: new Types.ObjectId().toString(),
             vendaCodigo: "VENDA-FIXTURE",
-            formaPagamento: "Dinheiro",
+            formaPagamento: "DINHEIRO",
             valor,
             sentido: SENTIDO_POR_TIPO.venda,
           });
@@ -1214,7 +1212,7 @@ describe("CaixasService (integração — MongoDB real)", () => {
       const quantidade = 55;
       for (let indice = 0; indice < quantidade; indice += 1) {
         exigirNaoCancelado();
-        await service.registrarMovimento(caixa.id, "entrada", { descricao: `Ajuste ${indice}`, valor: 1, formaPagamento: "Dinheiro" }, null);
+        await service.registrarMovimento(caixa.id, "entrada", { descricao: `Ajuste ${indice}`, valor: 1, formaPagamento: "DINHEIRO" }, null);
       }
 
       const todos = await service.listarMovimentos(caixa.id, queryMovimentosPadrao(), false);
@@ -1229,7 +1227,7 @@ describe("CaixasService (integração — MongoDB real)", () => {
       const caixa = await abrirCaixaDoTeste({ valorInicial: 100 }, null);
       for (let indice = 0; indice < 5; indice += 1) {
         exigirNaoCancelado();
-        await service.registrarMovimento(caixa.id, "entrada", { descricao: `Ajuste ${indice}`, valor: 1, formaPagamento: "Dinheiro" }, null);
+        await service.registrarMovimento(caixa.id, "entrada", { descricao: `Ajuste ${indice}`, valor: 1, formaPagamento: "DINHEIRO" }, null);
       }
 
       const pagina = await service.listarMovimentos(caixa.id, queryMovimentosPadrao({ limit: 2, page: 1 }));
@@ -1313,7 +1311,7 @@ describe("CaixasService (integração — MongoDB real)", () => {
 
       const resultados = await Promise.allSettled(
         Array.from({ length: 10 }, (_, indice) =>
-          service.registrarMovimento(caixa.id, "saida", { descricao: `Sangria concorrente ${indice}`, valor: 50, formaPagamento: "Dinheiro", motivo: "Teste C" }, null),
+          service.registrarMovimento(caixa.id, "saida", { descricao: `Sangria concorrente ${indice}`, valor: 50, formaPagamento: "DINHEIRO", motivo: "Teste C" }, null),
         ),
       );
 
@@ -1346,7 +1344,7 @@ describe("CaixasService (integração — MongoDB real)", () => {
           // fechamento poderia esbarrar em "justifique a diferença" quando a
           // injeção vence a corrida de leitura mas ainda perde a de gravação.
           const [resultadoMovimento] = await Promise.allSettled([
-            service.registrarMovimento(caixa.id, "entrada", { descricao: `Injeção rodada ${rodada}`, valor: 10, formaPagamento: "Dinheiro" }, null),
+            service.registrarMovimento(caixa.id, "entrada", { descricao: `Injeção rodada ${rodada}`, valor: 10, formaPagamento: "DINHEIRO" }, null),
             service.fechar(caixa.id, { valorInformado: 100, observacao: "Teste D — concorrência" }, null),
           ]);
 
@@ -1380,7 +1378,7 @@ describe("CaixasService (integração — MongoDB real)", () => {
           const vendaCodigo = `VENDA-D-${rodada}`;
 
           const [resultadoVenda] = await Promise.allSettled([
-            service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "venda", descricao: "Venda concorrente", referencia: vendaCodigo, vendaId, vendaCodigo, formaPagamento: "Dinheiro", valor: 100, observacao: "" }),
+            service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "venda", descricao: "Venda concorrente", referencia: vendaCodigo, vendaId, vendaCodigo, formaPagamento: "DINHEIRO", valor: 100, observacao: "" }),
             service.fechar(caixa.id, { valorInformado: 0, observacao: "Teste E — concorrência" }, null),
           ]);
 
@@ -1414,7 +1412,7 @@ describe("CaixasService (integração — MongoDB real)", () => {
           const vendaCodigo = `VENDA-F-${rodada}`;
 
           const [resultadoCancelamento] = await Promise.allSettled([
-            service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "cancelamento", descricao: "Cancelamento concorrente", referencia: vendaCodigo, vendaId, vendaCodigo, formaPagamento: "Dinheiro", valor: 100, observacao: "Teste F" }),
+            service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "cancelamento", descricao: "Cancelamento concorrente", referencia: vendaCodigo, vendaId, vendaCodigo, formaPagamento: "DINHEIRO", valor: 100, observacao: "Teste F" }),
             service.fechar(caixa.id, { valorInformado: 200, observacao: "Teste F — concorrência" }, null),
           ]);
 
@@ -1444,7 +1442,7 @@ describe("CaixasService (integração — MongoDB real)", () => {
 
       const resultados = await Promise.allSettled(
         Array.from({ length: 5 }, () =>
-          service.registrarMovimento(caixa.id, "entrada", { descricao: "Injeção 5x", valor: 100, formaPagamento: "Dinheiro", idempotencyKey: chave }, null),
+          service.registrarMovimento(caixa.id, "entrada", { descricao: "Injeção 5x", valor: 100, formaPagamento: "DINHEIRO", idempotencyKey: chave }, null),
         ),
       );
       expect(resultados.every((r) => r.status === "fulfilled")).toBe(true); // idempotência = sucesso repetido, nunca erro
@@ -1466,14 +1464,14 @@ describe("CaixasService (integração — MongoDB real)", () => {
       const caixaA = await abrirCaixaDoTeste({ valorInicial: 0 }, null);
       const chave = `idem-troca-caixa-${Date.now()}`;
 
-      await service.registrarMovimento(caixaA.id, "entrada", { descricao: "Injeção original", valor: 100, formaPagamento: "Dinheiro", idempotencyKey: chave }, null);
+      await service.registrarMovimento(caixaA.id, "entrada", { descricao: "Injeção original", valor: 100, formaPagamento: "DINHEIRO", idempotencyKey: chave }, null);
       await service.fechar(caixaA.id, { valorInformado: 100 }, null);
       const caixaB = await abrirCaixaDoTeste({ valorInicial: 0 }, null);
 
       // Retry da MESMA operação, agora com o caixa ATUAL sendo B — a chave é
       // global, então o resultado é o movimento original (ainda em A),
       // NUNCA um segundo movimento criado em B.
-      const retry = await service.registrarMovimento(caixaB.id, "entrada", { descricao: "Injeção original (retry)", valor: 100, formaPagamento: "Dinheiro", idempotencyKey: chave }, null);
+      const retry = await service.registrarMovimento(caixaB.id, "entrada", { descricao: "Injeção original (retry)", valor: 100, formaPagamento: "DINHEIRO", idempotencyKey: chave }, null);
 
       const total = await connection.collection("movimentos_caixa").countDocuments({ idempotencyKey: chave });
       expect(total).toBe(1);
@@ -1493,10 +1491,10 @@ describe("CaixasService (integração — MongoDB real)", () => {
       const cancelamentoA = new Types.ObjectId().toString();
 
       const resultados = await Promise.allSettled([
-        service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "venda", descricao: "Venda A", referencia: "VENDA-A", vendaId: vendaA, vendaCodigo: "VENDA-A", formaPagamento: "Dinheiro", valor: 100, observacao: "", idempotencyKey: `${vendaA}:pagamento:0` }),
+        service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "venda", descricao: "Venda A", referencia: "VENDA-A", vendaId: vendaA, vendaCodigo: "VENDA-A", formaPagamento: "DINHEIRO", valor: 100, observacao: "", idempotencyKey: `${vendaA}:pagamento:0` }),
         service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "venda", descricao: "Venda B", referencia: "VENDA-B", vendaId: vendaB, vendaCodigo: "VENDA-B", formaPagamento: "PIX", valor: 200, observacao: "", idempotencyKey: `${vendaB}:pagamento:0` }),
-        service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "cancelamento", descricao: "Cancelamento A", referencia: "VENDA-A", vendaId: cancelamentoA, vendaCodigo: "VENDA-A", formaPagamento: "Dinheiro", valor: 50, observacao: "Teste I", idempotencyKey: `${cancelamentoA}:cancelamento:0` }),
-        service.registrarMovimento(caixa.id, "entrada", { descricao: "Pagamento manual A", valor: 30, formaPagamento: "Dinheiro", idempotencyKey: "pagamento-manual-A" }, null),
+        service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "cancelamento", descricao: "Cancelamento A", referencia: "VENDA-A", vendaId: cancelamentoA, vendaCodigo: "VENDA-A", formaPagamento: "DINHEIRO", valor: 50, observacao: "Teste I", idempotencyKey: `${cancelamentoA}:cancelamento:0` }),
+        service.registrarMovimento(caixa.id, "entrada", { descricao: "Pagamento manual A", valor: 30, formaPagamento: "DINHEIRO", idempotencyKey: "pagamento-manual-A" }, null),
       ]);
 
       expect(resultados.every((r) => r.status === "fulfilled")).toBe(true);
@@ -1536,8 +1534,8 @@ describe("CaixasService (integração — MongoDB real)", () => {
 
     it("somente injeções: saldoEsperado = valorInicial + soma das injeções", async () => {
       const caixa = await abrirCaixaDoTeste({ valorInicial: 100 }, null);
-      await service.registrarMovimento(caixa.id, "entrada", { descricao: "Injeção 1", valor: 50, formaPagamento: "Dinheiro" }, null);
-      await service.registrarMovimento(caixa.id, "entrada", { descricao: "Injeção 2", valor: 75, formaPagamento: "Dinheiro" }, null);
+      await service.registrarMovimento(caixa.id, "entrada", { descricao: "Injeção 1", valor: 50, formaPagamento: "DINHEIRO" }, null);
+      await service.registrarMovimento(caixa.id, "entrada", { descricao: "Injeção 2", valor: 75, formaPagamento: "DINHEIRO" }, null);
       const detalhe = await service.obterDetalhe(caixa.id);
       expect(detalhe.resumo.saldoEsperado).toBe(225); // 100 + 50 + 75
       await fecharCaixasDoTeste();
@@ -1547,7 +1545,7 @@ describe("CaixasService (integração — MongoDB real)", () => {
       const caixa = await abrirCaixaDoTeste({ valorInicial: 0 }, null);
       const v1 = vendaFake();
       const v2 = vendaFake();
-      await service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "venda", descricao: "Venda 1", referencia: v1.vendaCodigo, ...v1, formaPagamento: "Dinheiro", valor: 250, observacao: "" });
+      await service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "venda", descricao: "Venda 1", referencia: v1.vendaCodigo, ...v1, formaPagamento: "DINHEIRO", valor: 250, observacao: "" });
       await service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "venda", descricao: "Venda 2", referencia: v2.vendaCodigo, ...v2, formaPagamento: "PIX", valor: 150, observacao: "" });
       const detalhe = await service.obterDetalhe(caixa.id);
       expect(detalhe.resumo.saldoEsperado).toBe(400); // 0 + 250 + 150
@@ -1556,8 +1554,8 @@ describe("CaixasService (integração — MongoDB real)", () => {
 
     it("somente sangrias: saldoEsperado = valorInicial - soma das sangrias (pode ficar negativo)", async () => {
       const caixa = await abrirCaixaDoTeste({ valorInicial: 100 }, null);
-      await service.registrarMovimento(caixa.id, "saida", { descricao: "Sangria 1", valor: 60, formaPagamento: "Dinheiro", motivo: "Teste" }, null);
-      await service.registrarMovimento(caixa.id, "saida", { descricao: "Sangria 2", valor: 90, formaPagamento: "Dinheiro", motivo: "Teste" }, null);
+      await service.registrarMovimento(caixa.id, "saida", { descricao: "Sangria 1", valor: 60, formaPagamento: "DINHEIRO", motivo: "Teste" }, null);
+      await service.registrarMovimento(caixa.id, "saida", { descricao: "Sangria 2", valor: 90, formaPagamento: "DINHEIRO", motivo: "Teste" }, null);
       const detalhe = await service.obterDetalhe(caixa.id);
       expect(detalhe.resumo.saldoEsperado).toBe(-50); // 100 - 60 - 90
       await fecharCaixasDoTeste();
@@ -1566,7 +1564,7 @@ describe("CaixasService (integração — MongoDB real)", () => {
     it("somente cancelamentos: saldoEsperado = valorInicial - soma dos cancelamentos (pode ficar negativo)", async () => {
       const caixa = await abrirCaixaDoTeste({ valorInicial: 100 }, null);
       const v1 = vendaFake();
-      await service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "cancelamento", descricao: "Cancelamento", referencia: v1.vendaCodigo, ...v1, formaPagamento: "Dinheiro", valor: 180, observacao: "Devolução" });
+      await service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "cancelamento", descricao: "Cancelamento", referencia: v1.vendaCodigo, ...v1, formaPagamento: "DINHEIRO", valor: 180, observacao: "Devolução" });
       const detalhe = await service.obterDetalhe(caixa.id);
       expect(detalhe.resumo.saldoEsperado).toBe(-80); // 100 - 180
       await fecharCaixasDoTeste();
@@ -1574,8 +1572,8 @@ describe("CaixasService (integração — MongoDB real)", () => {
 
     it("saldo exatamente zero por composição (não é o caso trivial de nenhum movimento)", async () => {
       const caixa = await abrirCaixaDoTeste({ valorInicial: 100 }, null);
-      await service.registrarMovimento(caixa.id, "entrada", { descricao: "Injeção", valor: 50, formaPagamento: "Dinheiro" }, null);
-      await service.registrarMovimento(caixa.id, "saida", { descricao: "Sangria", valor: 150, formaPagamento: "Dinheiro", motivo: "Teste" }, null);
+      await service.registrarMovimento(caixa.id, "entrada", { descricao: "Injeção", valor: 50, formaPagamento: "DINHEIRO" }, null);
+      await service.registrarMovimento(caixa.id, "saida", { descricao: "Sangria", valor: 150, formaPagamento: "DINHEIRO", motivo: "Teste" }, null);
       const detalhe = await service.obterDetalhe(caixa.id);
       expect(detalhe.resumo.saldoEsperado).toBe(0); // 100 + 50 - 150
       await fecharCaixasDoTeste();
@@ -1593,14 +1591,14 @@ describe("CaixasService (integração — MongoDB real)", () => {
       const vC = vendaFake();
       const vCancelada = vendaFake();
 
-      await service.registrarMovimento(caixa.id, "entrada", { descricao: "Injeção", valor: 300, formaPagamento: "Dinheiro" }, null);
-      await service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "venda", descricao: "Venda A", referencia: vA.vendaCodigo, ...vA, formaPagamento: "Dinheiro", valor: 250, observacao: "" });
+      await service.registrarMovimento(caixa.id, "entrada", { descricao: "Injeção", valor: 300, formaPagamento: "DINHEIRO" }, null);
+      await service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "venda", descricao: "Venda A", referencia: vA.vendaCodigo, ...vA, formaPagamento: "DINHEIRO", valor: 250, observacao: "" });
       await service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "venda", descricao: "Venda B", referencia: vB.vendaCodigo, ...vB, formaPagamento: "PIX", valor: 150, observacao: "" });
-      await service.registrarMovimento(caixa.id, "saida", { descricao: "Sangria grande", valor: 700, formaPagamento: "Dinheiro", motivo: "Teste" }, null);
-      await service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "venda", descricao: "Venda C", referencia: vC.vendaCodigo, ...vC, formaPagamento: "Débito", valor: 400, observacao: "" });
-      await service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "cancelamento", descricao: "Cancelamento", referencia: vCancelada.vendaCodigo, ...vCancelada, formaPagamento: "Dinheiro", valor: 200, observacao: "Devolução" });
-      await service.registrarMovimento(caixa.id, "entrada", { descricao: "Injeção 2", valor: 100, formaPagamento: "Dinheiro" }, null);
-      await service.registrarMovimento(caixa.id, "saida", { descricao: "Sangria final", valor: 500, formaPagamento: "Dinheiro", motivo: "Teste" }, null);
+      await service.registrarMovimento(caixa.id, "saida", { descricao: "Sangria grande", valor: 700, formaPagamento: "DINHEIRO", motivo: "Teste" }, null);
+      await service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "venda", descricao: "Venda C", referencia: vC.vendaCodigo, ...vC, formaPagamento: "CARTAO_DE_DEBITO", valor: 400, observacao: "" });
+      await service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "cancelamento", descricao: "Cancelamento", referencia: vCancelada.vendaCodigo, ...vCancelada, formaPagamento: "DINHEIRO", valor: 200, observacao: "Devolução" });
+      await service.registrarMovimento(caixa.id, "entrada", { descricao: "Injeção 2", valor: 100, formaPagamento: "DINHEIRO" }, null);
+      await service.registrarMovimento(caixa.id, "saida", { descricao: "Sangria final", valor: 500, formaPagamento: "DINHEIRO", motivo: "Teste" }, null);
 
       const movimentos = await movimentosDoCaixa(caixa.id);
       expect(movimentos).toHaveLength(8);
@@ -1620,7 +1618,7 @@ describe("CaixasService (integração — MongoDB real)", () => {
       const caixa = await abrirCaixaDoTeste({ valorInicial: 0 }, null);
       for (let i = 0; i < 4; i += 1) {
         exigirNaoCancelado();
-        await service.registrarMovimento(caixa.id, "entrada", { descricao: `Injeção repetida ${i}`, valor: 25, formaPagamento: "Dinheiro" }, null);
+        await service.registrarMovimento(caixa.id, "entrada", { descricao: `Injeção repetida ${i}`, valor: 25, formaPagamento: "DINHEIRO" }, null);
       }
       const movimentos = await movimentosDoCaixa(caixa.id);
       expect(movimentos).toHaveLength(4); // 4 documentos distintos, nenhum idempotencyKey em comum
@@ -1635,10 +1633,10 @@ describe("CaixasService (integração — MongoDB real)", () => {
       const vCancelamento = vendaFake();
 
       const resultados = await Promise.allSettled([
-        service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "venda", descricao: "Venda concorrente", referencia: vVenda.vendaCodigo, ...vVenda, formaPagamento: "Dinheiro", valor: 250 + 150, observacao: "" }),
-        service.registrarMovimento(caixa.id, "entrada", { descricao: "Injeção concorrente", valor: 300, formaPagamento: "Dinheiro" }, null),
-        service.registrarMovimento(caixa.id, "saida", { descricao: "Sangria concorrente", valor: 700, formaPagamento: "Dinheiro", motivo: "Teste" }, null),
-        service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "cancelamento", descricao: "Cancelamento concorrente", referencia: vCancelamento.vendaCodigo, ...vCancelamento, formaPagamento: "Dinheiro", valor: 200, observacao: "Devolução" }),
+        service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "venda", descricao: "Venda concorrente", referencia: vVenda.vendaCodigo, ...vVenda, formaPagamento: "DINHEIRO", valor: 250 + 150, observacao: "" }),
+        service.registrarMovimento(caixa.id, "entrada", { descricao: "Injeção concorrente", valor: 300, formaPagamento: "DINHEIRO" }, null),
+        service.registrarMovimento(caixa.id, "saida", { descricao: "Sangria concorrente", valor: 700, formaPagamento: "DINHEIRO", motivo: "Teste" }, null),
+        service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "cancelamento", descricao: "Cancelamento concorrente", referencia: vCancelamento.vendaCodigo, ...vCancelamento, formaPagamento: "DINHEIRO", valor: 200, observacao: "Devolução" }),
       ]);
       expect(resultados.every((r) => r.status === "fulfilled")).toBe(true);
 
@@ -1654,84 +1652,82 @@ describe("CaixasService (integração — MongoDB real)", () => {
     });
   });
 
-  describe("validação de forma de pagamento contra configuracoes (Fase 55.2)", () => {
-    const MENSAGEM_FORMA_NAO_CADASTRADA =
-      "Esta forma de pagamento não está cadastrada nas configurações da loja. Cadastre a forma de pagamento antes de utilizá-la em uma operação financeira.";
-
+  describe("formas de pagamento fechadas nas movimentações de caixa (Fase 5.1)", () => {
     async function movimentosDoCaixa(caixaId: string) {
       return connection.collection("movimentos_caixa").find({ caixaId: new Types.ObjectId(caixaId) }).toArray();
     }
 
-    it("registra movimentação manual com forma de pagamento existente nas configurações", async () => {
+    it("aceita os quatro códigos recebíveis na movimentação manual; só DINHEIRO mexe na gaveta", async () => {
       const caixa = await abrirCaixaDoTeste({ valorInicial: 0 }, null);
-      const atualizado = await service.registrarMovimento(caixa.id, "entrada", { descricao: "Suprimento", valor: 50, formaPagamento: "Dinheiro" }, null);
-      expect(atualizado.movimentacoes[0]?.formaPagamento).toBe("Dinheiro");
+      for (const formaPagamento of ["DINHEIRO", "PIX", "CARTAO_DE_DEBITO", "CARTAO_DE_CREDITO"] as const) {
+        await service.registrarMovimento(caixa.id, "entrada", { descricao: `Entrada em ${formaPagamento}`, valor: 10, formaPagamento }, null);
+      }
+      const gravadas = (await movimentosDoCaixa(caixa.id)).map((m) => m["formaPagamento"]).sort();
+      expect(gravadas).toEqual(["CARTAO_DE_CREDITO", "CARTAO_DE_DEBITO", "DINHEIRO", "PIX"]); // sempre o código, nunca um texto
+      const { resumo } = await service.obterDetalhe(caixa.id);
+      expect(resumo.dinheiroEsperado).toBe(10);
+      expect(resumo.saldoEsperado).toBe(40);
       await fecharCaixasDoTeste();
     });
 
-    it("rejeita movimentação manual com forma de pagamento inexistente nas configurações, com a mensagem de negócio exata", async () => {
+    it("recusa FIADO, texto livre e grafia antiga ANTES da gravação: nenhuma movimentação criada, saldo intacto", async () => {
       const caixa = await abrirCaixaDoTeste({ valorInicial: 0 }, null);
-      const formaInexistente = `FormaCaixaNuncaCadastrada-${Date.now()}`;
-
-      await expect(
-        service.registrarMovimento(caixa.id, "entrada", { descricao: "Suprimento", valor: 50, formaPagamento: formaInexistente }, null),
-      ).rejects.toThrow(MENSAGEM_FORMA_NAO_CADASTRADA);
-
+      for (const formaPagamento of ["FIADO", "Dinheiro", "  DINHEIRO  ", "Vale-presente", ""]) {
+        await expect(
+          service.registrarMovimento(caixa.id, "saida", { descricao: "Sangria", valor: 50, formaPagamento: formaPagamento as never, motivo: "Teste" }, null),
+        ).rejects.toThrow(ApiException);
+      }
+      expect(await movimentosDoCaixa(caixa.id)).toHaveLength(0);
+      expect((await service.obterDetalhe(caixa.id)).resumo.saldoEsperado).toBe(0);
       await fecharCaixasDoTeste();
     });
 
-    it("reconhece variações de maiúsculas/minúsculas/acentos/espaços da mesma forma cadastrada", async () => {
-      const caixa = await abrirCaixaDoTeste({ valorInicial: 0 }, null);
-      const atualizado = await service.registrarMovimento(
-        caixa.id,
-        "entrada",
-        { descricao: "Suprimento", valor: 50, formaPagamento: "  DINHEIRO  " }, // "Dinheiro" já está cadastrado (beforeAll)
-        null,
-      );
-      expect(atualizado.movimentacoes[0]?.formaPagamento).toBe("DINHEIRO"); // só trim é aplicado na gravação — apresentação original (maiúsculas) preservada
-      await fecharCaixasDoTeste();
-    });
-
-    it("a validação acontece ANTES da gravação: nenhuma movimentação é criada quando a forma é rejeitada", async () => {
-      const caixa = await abrirCaixaDoTeste({ valorInicial: 0 }, null);
-      const formaInexistente = `FormaAntesDaGravacao-${Date.now()}`;
-
-      await expect(
-        service.registrarMovimento(caixa.id, "saida", { descricao: "Sangria", valor: 50, formaPagamento: formaInexistente, motivo: "Teste" }, null),
-      ).rejects.toThrow(ApiException);
-
-      const movimentos = await movimentosDoCaixa(caixa.id);
-      expect(movimentos).toHaveLength(0); // nenhum documento foi inserido, nem para depois ser revertido
-      const detalhe = await service.obterDetalhe(caixa.id);
-      expect(detalhe.resumo.saldoEsperado).toBe(0); // saldo nunca foi afetado
-
-      await fecharCaixasDoTeste();
-    });
-
-    it("preserva movimentações originadas de venda (registrarMovimentoDeVenda) com forma não cadastrada — nunca revalida, confia na validação já feita pelo fluxo de Vendas", async () => {
+    it("movimento de venda nunca aceita FIADO (invariante interno): nada é gravado", async () => {
       const caixa = await abrirCaixaDoTeste({ valorInicial: 0 }, null);
       const vVenda = vendaFake();
-      const formaHistoricaNuncaCadastradaAqui = `FormaDeVendaNaoRevalidada-${Date.now()}`;
+      await expect(
+        service.registrarMovimentoDeVenda({
+          caixaId: caixa.id,
+          tipo: "venda",
+          descricao: "Venda fiada (nunca deveria chegar ao caixa)",
+          referencia: vVenda.vendaCodigo,
+          ...vVenda,
+          formaPagamento: "FIADO",
+          valor: 100,
+          observacao: "",
+        }),
+      ).rejects.toThrow("Movimento de caixa com forma FIADO recusado");
+      expect(await movimentosDoCaixa(caixa.id)).toHaveLength(0);
+      await fecharCaixasDoTeste();
+    });
 
-      // `registrarMovimentoDeVenda` nunca valida `formaPagamento` (a validação
-      // é responsabilidade exclusiva de `VendasService`, que já rodou antes de
-      // chegar aqui no fluxo real — ver `CaixasService.validarFormaPagamentoCadastrada`,
-      // usada SÓ por `registrarMovimento`). Confirma aqui que isso continua
-      // true mesmo para uma forma que nunca foi cadastrada nesta suíte.
-      await service.registrarMovimentoDeVenda({
-        caixaId: caixa.id,
-        tipo: "venda",
-        descricao: "Venda (forma não cadastrada, mas não é revalidada aqui)",
-        referencia: vVenda.vendaCodigo,
-        ...vVenda,
-        formaPagamento: formaHistoricaNuncaCadastradaAqui,
-        valor: 100,
-        observacao: "",
-      });
-
-      const movimentos = await movimentosDoCaixa(caixa.id);
-      expect(movimentos).toHaveLength(1);
-      expect(movimentos[0]?.["formaPagamento"]).toBe(formaHistoricaNuncaCadastradaAqui);
+    it("leitura de movimentos antigos: texto conhecido aparece como código; desconhecido como está, marcado como antigo; o gravado não muda", async () => {
+      const caixa = await abrirCaixaDoTeste({ valorInicial: 0 }, null);
+      for (const formaPagamento of ["Dinheiro", "Vale-presente"]) {
+        const vVenda = vendaFake();
+        await service.registrarMovimentoDeVenda({
+          caixaId: caixa.id,
+          tipo: "venda",
+          descricao: `Venda antiga em ${formaPagamento}`,
+          referencia: vVenda.vendaCodigo,
+          ...vVenda,
+          formaPagamento,
+          valor: 30,
+          observacao: "",
+        });
+      }
+      const detalhe = await service.obterDetalhe(caixa.id);
+      const apresentadas = detalhe.movimentacoes
+        .map((m) => (m as unknown as { toJSON(): { formaPagamento: string; formaPagamentoAntiga: boolean } }).toJSON())
+        .map((m) => [m.formaPagamento, m.formaPagamentoAntiga])
+        .sort();
+      expect(apresentadas).toEqual([
+        ["DINHEIRO", false],
+        ["Vale-presente", true],
+      ]);
+      expect(detalhe.resumo.dinheiroEsperado).toBe(30); // o "Dinheiro" antigo continua compondo a gaveta
+      const gravadas = (await movimentosDoCaixa(caixa.id)).map((m) => m["formaPagamento"]).sort();
+      expect(gravadas).toEqual(["Dinheiro", "Vale-presente"]); // registros originais intactos
       await fecharCaixasDoTeste();
     });
   });
@@ -1752,7 +1748,7 @@ describe("CaixasService (integração — MongoDB real)", () => {
 
     async function abrirComMovimento(valorInicial: number, fecharAoFim: boolean): Promise<string> {
       const caixa = await abrirCaixaDoTeste({ valorInicial }, null);
-      await service.registrarMovimento(caixa.id, "entrada", { descricao: "Movimento de isolamento", valor: 5, formaPagamento: "Dinheiro" }, null);
+      await service.registrarMovimento(caixa.id, "entrada", { descricao: "Movimento de isolamento", valor: 5, formaPagamento: "DINHEIRO" }, null);
       if (fecharAoFim) await fecharCaixasDoTeste();
       return caixa.id;
     }
@@ -1793,7 +1789,7 @@ describe("CaixasService (integração — MongoDB real)", () => {
           if (rodada === 2) contexto.cancelado = true;
           try {
             await Promise.allSettled([
-              service.registrarMovimento(caixa.id, "entrada", { descricao: `Rodada ${rodada}`, valor: 1, formaPagamento: "Dinheiro" }, null),
+              service.registrarMovimento(caixa.id, "entrada", { descricao: `Rodada ${rodada}`, valor: 1, formaPagamento: "DINHEIRO" }, null),
               service.fechar(caixa.id, { valorInformado: 0, observacao: "Teste de cancelamento" }, null),
             ]);
           } finally {

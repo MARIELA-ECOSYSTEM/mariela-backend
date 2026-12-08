@@ -20,6 +20,7 @@ import { ProdutosService } from "../produtos/produtos.service.js";
 import type { CriarVendedorDto } from "../vendedores/dto/criar-vendedor.dto.js";
 import { VendedoresService } from "../vendedores/vendedores.service.js";
 import type { DadosCriarVenda } from "./vendas.types.js";
+import { listarFormasPagamento } from "./formas-pagamento.js";
 import type { ListarVendasQueryDto } from "./dto/listar-vendas-query.dto.js";
 import { VendasModule } from "./vendas.module.js";
 import { VendasRepository } from "./vendas.repository.js";
@@ -68,9 +69,6 @@ describe("VendasService (integração — MongoDB real)", () => {
     await garantirItemConfiguracao(configuracoesService, "cores", "Azul");
     await garantirItemConfiguracao(configuracoesService, "tamanhos", "M");
     await garantirItemConfiguracao(configuracoesService, "categorias", "Vestidos");
-    for (const forma of ["Dinheiro", "PIX", "Débito", "Crédito", "Crédito A", "Crédito B", "Cartão", "Boleto"]) {
-      await garantirItemConfiguracao(configuracoesService, "formasPagamento", forma);
-    }
   });
 
   afterAll(async () => {
@@ -173,7 +171,7 @@ describe("VendasService (integração — MongoDB real)", () => {
         vendedorId: vendedor.id,
         caixaId: caixa.id,
         itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-        pagamentos: [{ forma: "Dinheiro", valor: 100 }],
+        pagamentos: [{ forma: "DINHEIRO", valor: 100 }],
       });
 
       const vendidas: number[] = [];
@@ -212,7 +210,7 @@ describe("VendasService (integração — MongoDB real)", () => {
         vendedorId: vendedor.id,
         caixaId: caixa.id,
         itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 2 }],
-        pagamentos: [{ forma: "Dinheiro", valor: 200 }],
+        pagamentos: [{ forma: "DINHEIRO", valor: 200 }],
       };
       const venda = await service.criar(dados, "admin-teste");
 
@@ -237,7 +235,7 @@ describe("VendasService (integração — MongoDB real)", () => {
         vendedorId: vendedor.id,
         caixaId: caixa.id,
         itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-        pagamentos: [{ forma: "Dinheiro", valor: 100 }],
+        pagamentos: [{ forma: "DINHEIRO", valor: 100 }],
       };
 
       // Relógio e fuso fixados só em volta da criação; tudo o mais (produto, caixa) usa o relógio real.
@@ -272,7 +270,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 100 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 100 }, { forma: "FIADO", valor: 200 }],
         },
         null,
       );
@@ -285,7 +283,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       await fecharConferindoSaldo(caixa.id, 1100);
     });
 
-    it("gera N parcelas quando totalParcelas é solicitado (estilo Crediário)", async () => {
+    it("gera N parcelas a partir da linha FIADO (estilo Crediário)", async () => {
       const produto = await criarProdutoComEstoque(300, 5);
       const vendedor = await criarVendedor();
       const cliente = await criarCliente();
@@ -297,8 +295,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [],
-          totalParcelas: 3,
+          pagamentos: [{ forma: "FIADO", valor: 300, parcelas: 3 }],
         },
         null,
       );
@@ -343,7 +340,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
           descontoVenda: 10,
-          pagamentos: [{ forma: "Dinheiro", valor: 90 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 90 }],
         },
         null,
       );
@@ -436,7 +433,7 @@ describe("VendasService (integração — MongoDB real)", () => {
         vendedorId: vendedor.id,
         caixaId: caixa.id,
         itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-        pagamentos: [{ forma: "Dinheiro", valor: 100 }],
+        pagamentos: [{ forma: "DINHEIRO", valor: 100 }],
         idempotencyKey: chave,
       };
       const primeira = await service.criar(dados, null);
@@ -456,8 +453,8 @@ describe("VendasService (integração — MongoDB real)", () => {
 
       const item = { produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 };
       const resultados = await Promise.allSettled([
-        service.criar({ vendedorId: vendedor.id, caixaId: caixa.id, itens: [item], pagamentos: [{ forma: "Dinheiro", valor: 100 }] }, null),
-        service.criar({ vendedorId: vendedor.id, caixaId: caixa.id, itens: [item], pagamentos: [{ forma: "Dinheiro", valor: 100 }] }, null),
+        service.criar({ vendedorId: vendedor.id, caixaId: caixa.id, itens: [item], pagamentos: [{ forma: "DINHEIRO", valor: 100 }] }, null),
+        service.criar({ vendedorId: vendedor.id, caixaId: caixa.id, itens: [item], pagamentos: [{ forma: "DINHEIRO", valor: 100 }] }, null),
       ]);
 
       const sucesso = resultados.filter((r) => r.status === "fulfilled");
@@ -483,7 +480,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 2 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 200 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 200 }],
         },
         null,
       );
@@ -511,7 +508,7 @@ describe("VendasService (integração — MongoDB real)", () => {
               desconto: { tipo: "valor", valor: 15 },
             },
           ],
-          pagamentos: [{ forma: "Dinheiro", valor: 85 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 85 }],
         },
         null,
       );
@@ -542,7 +539,7 @@ describe("VendasService (integração — MongoDB real)", () => {
               desconto: { tipo: "percentual", valor: 10 },
             },
           ],
-          pagamentos: [],
+          pagamentos: [{ forma: "FIADO", valor: 135 }],
         },
         null,
       );
@@ -573,7 +570,7 @@ describe("VendasService (integração — MongoDB real)", () => {
               desconto: { tipo: "percentual", valor: 10 },
             },
           ],
-          pagamentos: [],
+          pagamentos: [{ forma: "FIADO", valor: 72 }],
         },
         null,
       );
@@ -599,7 +596,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
           descontoVenda: { tipo: "valor", valor: 20 },
-          pagamentos: [{ forma: "Dinheiro", valor: 80 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 80 }],
         },
         null,
       );
@@ -621,7 +618,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
           descontoVenda: { tipo: "percentual", valor: 15 },
-          pagamentos: [],
+          pagamentos: [{ forma: "FIADO", valor: 170 }],
         },
         null,
       );
@@ -642,7 +639,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
           descontoVenda: 25,
-          pagamentos: [{ forma: "Dinheiro", valor: 75 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 75 }],
         },
         null,
       );
@@ -843,7 +840,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           // base do item = 100×2=200; desconto item 10% = 20; subtotalItem = 180.
           // subtotalVenda = 180; desconto venda 10% = 18; valorFinal = 162.
           descontoVenda: { tipo: "percentual", valor: 10 },
-          pagamentos: [],
+          pagamentos: [{ forma: "FIADO", valor: 162 }],
         },
         null,
       );
@@ -883,7 +880,7 @@ describe("VendasService (integração — MongoDB real)", () => {
               desconto: { tipo: "valor", valor: 10 },
             },
           ],
-          pagamentos: [],
+          pagamentos: [{ forma: "FIADO", valor: 170 }],
         },
         null,
       );
@@ -908,7 +905,7 @@ describe("VendasService (integração — MongoDB real)", () => {
         vendedorId: vendedor.id,
         caixaId: caixa.id,
         itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-        pagamentos: [],
+        pagamentos: [{ forma: "FIADO", valor: 100 }],
         valorFinal: 999999,
         subtotal: 999999,
       } as unknown as DadosCriarVenda;
@@ -938,7 +935,7 @@ describe("VendasService (integração — MongoDB real)", () => {
               desconto: { tipo: "percentual", valor: 33.33 },
             },
           ],
-          pagamentos: [],
+          pagamentos: [{ forma: "FIADO", valor: 20 }],
         },
         null,
       );
@@ -974,7 +971,7 @@ describe("VendasService (integração — MongoDB real)", () => {
               desconto: { tipo: "percentual", valor: 0.015 },
             },
           ],
-          pagamentos: [],
+          pagamentos: [{ forma: "FIADO", valor: 99.98 }],
         },
         null,
       );
@@ -1002,7 +999,7 @@ describe("VendasService (integração — MongoDB real)", () => {
               desconto: { tipo: "valor", valor: 12 },
             },
           ],
-          pagamentos: [],
+          pagamentos: [{ forma: "FIADO", valor: 88 }],
         },
         null,
       );
@@ -1026,7 +1023,7 @@ describe("VendasService (integração — MongoDB real)", () => {
             vendedorId: vendedor.id,
             caixaId: caixa.id,
             itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-            pagamentos: [{ forma: "Dinheiro", modalidade: "dinheiro", valor: 100 }],
+            pagamentos: [{ forma: "DINHEIRO", valor: 100 }],
           },
           null,
         );
@@ -1045,7 +1042,7 @@ describe("VendasService (integração — MongoDB real)", () => {
             vendedorId: vendedor.id,
             caixaId: caixa.id,
             itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-            pagamentos: [{ forma: "PIX", modalidade: "pix", valor: 100 }],
+            pagamentos: [{ forma: "PIX", valor: 100 }],
           },
           null,
         );
@@ -1064,7 +1061,7 @@ describe("VendasService (integração — MongoDB real)", () => {
             vendedorId: vendedor.id,
             caixaId: caixa.id,
             itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-            pagamentos: [{ forma: "Débito", modalidade: "debito", adquirenteId: adquirente.id, valor: 100 }],
+            pagamentos: [{ forma: "CARTAO_DE_DEBITO", adquirenteId: adquirente.id, valor: 100 }],
           },
           null,
         );
@@ -1083,7 +1080,7 @@ describe("VendasService (integração — MongoDB real)", () => {
             vendedorId: vendedor.id,
             caixaId: caixa.id,
             itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-            pagamentos: [{ forma: "Crédito", modalidade: "credito", adquirenteId: adquirente.id, parcelas: 3, valor: 300 }],
+            pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 3, valor: 300 }],
           },
           null,
         );
@@ -1103,7 +1100,7 @@ describe("VendasService (integração — MongoDB real)", () => {
               vendedorId: vendedor.id,
               caixaId: caixa.id,
               itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-              pagamentos: [{ forma: "Boleto", modalidade: "boleto" as never, valor: 100 }],
+              pagamentos: [{ forma: "BOLETO", valor: 100 }],
             },
             null,
           ),
@@ -1124,7 +1121,7 @@ describe("VendasService (integração — MongoDB real)", () => {
               vendedorId: vendedor.id,
               caixaId: caixa.id,
               itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-              pagamentos: [{ forma: "Débito", modalidade: "debito", valor: 100 }],
+              pagamentos: [{ forma: "CARTAO_DE_DEBITO", valor: 100 }],
             },
             null,
           ),
@@ -1143,7 +1140,7 @@ describe("VendasService (integração — MongoDB real)", () => {
               vendedorId: vendedor.id,
               caixaId: caixa.id,
               itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-              pagamentos: [{ forma: "Crédito", modalidade: "credito", parcelas: 1, valor: 100 }],
+              pagamentos: [{ forma: "CARTAO_DE_CREDITO", parcelas: 1, valor: 100 }],
             },
             null,
           ),
@@ -1162,7 +1159,7 @@ describe("VendasService (integração — MongoDB real)", () => {
               vendedorId: vendedor.id,
               caixaId: caixa.id,
               itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-              pagamentos: [{ forma: "Débito", modalidade: "debito", adquirenteId: "65f1a2b3c4d5e6f7a8b9c0d1", valor: 100 }],
+              pagamentos: [{ forma: "CARTAO_DE_DEBITO", adquirenteId: "65f1a2b3c4d5e6f7a8b9c0d1", valor: 100 }],
             },
             null,
           ),
@@ -1185,7 +1182,7 @@ describe("VendasService (integração — MongoDB real)", () => {
               vendedorId: vendedor.id,
               caixaId: caixa.id,
               itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-              pagamentos: [{ forma: "Débito", modalidade: "debito", adquirenteId: adquirente.id, valor: 100 }],
+              pagamentos: [{ forma: "CARTAO_DE_DEBITO", adquirenteId: adquirente.id, valor: 100 }],
             },
             null,
           ),
@@ -1205,7 +1202,7 @@ describe("VendasService (integração — MongoDB real)", () => {
               vendedorId: vendedor.id,
               caixaId: caixa.id,
               itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-              pagamentos: [{ forma: "Dinheiro", modalidade: "dinheiro", adquirenteId: adquirente.id, valor: 100 }],
+              pagamentos: [{ forma: "DINHEIRO", adquirenteId: adquirente.id, valor: 100 }],
             },
             null,
           ),
@@ -1225,7 +1222,7 @@ describe("VendasService (integração — MongoDB real)", () => {
               vendedorId: vendedor.id,
               caixaId: caixa.id,
               itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-              pagamentos: [{ forma: "PIX", modalidade: "pix", adquirenteId: adquirente.id, valor: 100 }],
+              pagamentos: [{ forma: "PIX", adquirenteId: adquirente.id, valor: 100 }],
             },
             null,
           ),
@@ -1246,7 +1243,7 @@ describe("VendasService (integração — MongoDB real)", () => {
             vendedorId: vendedor.id,
             caixaId: caixa.id,
             itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-            pagamentos: [{ forma: "Débito", modalidade: "debito", adquirenteId: adquirente.id, parcelas: 1, valor: 100 }],
+            pagamentos: [{ forma: "CARTAO_DE_DEBITO", adquirenteId: adquirente.id, parcelas: 1, valor: 100 }],
           },
           null,
         );
@@ -1266,7 +1263,7 @@ describe("VendasService (integração — MongoDB real)", () => {
               vendedorId: vendedor.id,
               caixaId: caixa.id,
               itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-              pagamentos: [{ forma: "Débito", modalidade: "debito", adquirenteId: adquirente.id, parcelas: 2, valor: 100 }],
+              pagamentos: [{ forma: "CARTAO_DE_DEBITO", adquirenteId: adquirente.id, parcelas: 2, valor: 100 }],
             },
             null,
           ),
@@ -1286,7 +1283,7 @@ describe("VendasService (integração — MongoDB real)", () => {
               vendedorId: vendedor.id,
               caixaId: caixa.id,
               itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-              pagamentos: [{ forma: "Débito", modalidade: "debito", adquirenteId: adquirente.id, valor: 100 }],
+              pagamentos: [{ forma: "CARTAO_DE_DEBITO", adquirenteId: adquirente.id, valor: 100 }],
             },
             null,
           ),
@@ -1308,7 +1305,7 @@ describe("VendasService (integração — MongoDB real)", () => {
               vendedorId: vendedor.id,
               caixaId: caixa.id,
               itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-              pagamentos: [{ forma: "Crédito", modalidade: "credito", adquirenteId: adquirente.id, valor: 100 }],
+              pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, valor: 100 }],
             },
             null,
           ),
@@ -1328,7 +1325,7 @@ describe("VendasService (integração — MongoDB real)", () => {
               vendedorId: vendedor.id,
               caixaId: caixa.id,
               itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-              pagamentos: [{ forma: "Crédito", modalidade: "credito", adquirenteId: adquirente.id, parcelas: 0, valor: 100 }],
+              pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 0, valor: 100 }],
             },
             null,
           ),
@@ -1348,7 +1345,7 @@ describe("VendasService (integração — MongoDB real)", () => {
               vendedorId: vendedor.id,
               caixaId: caixa.id,
               itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-              pagamentos: [{ forma: "Crédito", modalidade: "credito", adquirenteId: adquirente.id, parcelas: 25, valor: 100 }],
+              pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 25, valor: 100 }],
             },
             null,
           ),
@@ -1367,7 +1364,7 @@ describe("VendasService (integração — MongoDB real)", () => {
             vendedorId: vendedor.id,
             caixaId: caixa.id,
             itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-            pagamentos: [{ forma: "Crédito", modalidade: "credito", adquirenteId: adquirente.id, parcelas: 1, valor: 100 }],
+            pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 1, valor: 100 }],
           },
           null,
         );
@@ -1391,7 +1388,7 @@ describe("VendasService (integração — MongoDB real)", () => {
             vendedorId: vendedor.id,
             caixaId: caixa.id,
             itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-            pagamentos: [{ forma: "Crédito", modalidade: "credito", adquirenteId: adquirente.id, parcelas: 6, valor: 300 }],
+            pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 6, valor: 300 }],
           },
           null,
         );
@@ -1418,7 +1415,7 @@ describe("VendasService (integração — MongoDB real)", () => {
               vendedorId: vendedor.id,
               caixaId: caixa.id,
               itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-              pagamentos: [{ forma: "Crédito", modalidade: "credito", adquirenteId: adquirente.id, parcelas: 5, valor: 100 }],
+              pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 5, valor: 100 }],
             },
             null,
           ),
@@ -1437,7 +1434,7 @@ describe("VendasService (integração — MongoDB real)", () => {
             vendedorId: vendedor.id,
             caixaId: caixa.id,
             itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-            pagamentos: [{ forma: "Crédito", modalidade: "credito", adquirenteId: adquirente.id, parcelas: 24, valor: 2400 }],
+            pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 24, valor: 2400 }],
           },
           null,
         );
@@ -1459,8 +1456,8 @@ describe("VendasService (integração — MongoDB real)", () => {
             caixaId: caixa.id,
             itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
             pagamentos: [
-              { forma: "PIX", modalidade: "pix", valor: 100 },
-              { forma: "Crédito", modalidade: "credito", adquirenteId: adquirente.id, parcelas: 2, valor: 200 },
+              { forma: "PIX", valor: 100 },
+              { forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 2, valor: 200 },
             ],
           },
           null,
@@ -1482,8 +1479,8 @@ describe("VendasService (integração — MongoDB real)", () => {
             caixaId: caixa.id,
             itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
             pagamentos: [
-              { forma: "Dinheiro", modalidade: "dinheiro", valor: 150 },
-              { forma: "Débito", modalidade: "debito", adquirenteId: adquirente.id, valor: 150 },
+              { forma: "DINHEIRO", valor: 150 },
+              { forma: "CARTAO_DE_DEBITO", adquirenteId: adquirente.id, valor: 150 },
             ],
           },
           null,
@@ -1505,8 +1502,8 @@ describe("VendasService (integração — MongoDB real)", () => {
             caixaId: caixa.id,
             itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
             pagamentos: [
-              { forma: "Crédito A", modalidade: "credito", adquirenteId: adquirenteA.id, parcelas: 1, valor: 100 },
-              { forma: "Crédito B", modalidade: "credito", adquirenteId: adquirenteB.id, parcelas: 3, valor: 200 },
+              { forma: "CARTAO_DE_CREDITO", adquirenteId: adquirenteA.id, parcelas: 1, valor: 100 },
+              { forma: "CARTAO_DE_CREDITO", adquirenteId: adquirenteB.id, parcelas: 3, valor: 200 },
             ],
           },
           null,
@@ -1517,7 +1514,7 @@ describe("VendasService (integração — MongoDB real)", () => {
         await fecharConferindoSaldo(caixa.id, 1300);
       });
 
-      it("soma dos pagamentos continua funcionando com pagamentos estruturados e legados misturados", async () => {
+      it("soma dos pagamentos com formas diferentes (DINHEIRO + CARTAO_DE_CREDITO): a modalidade de cada linha decorre da forma", async () => {
         const adquirente = await criarAdquirente({ tabelaTarifas: [{ modalidade: "credito", parcelas: 1, percentual: 3.49 }] });
         const produto = await criarProdutoComEstoque(300, 5);
         const vendedor = await criarVendedor();
@@ -1529,21 +1526,21 @@ describe("VendasService (integração — MongoDB real)", () => {
             caixaId: caixa.id,
             itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
             pagamentos: [
-              { forma: "Dinheiro", valor: 100 }, // legado, sem modalidade
-              { forma: "Crédito", modalidade: "credito", adquirenteId: adquirente.id, parcelas: 1, valor: 200 },
+              { forma: "DINHEIRO", valor: 100 },
+              { forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 1, valor: 200 },
             ],
           },
           null,
         );
         expect(venda.valorPago).toBe(300);
-        expect(venda.pagamentos[0]?.modalidade).toBeNull();
+        expect(venda.pagamentos[0]?.modalidade).toBe("dinheiro");
         expect(venda.pagamentos[1]?.modalidade).toBe("credito");
         await fecharConferindoSaldo(caixa.id, 1300);
       });
     });
 
     describe("compatibilidade", () => {
-      it("pagamento legado sem modalidade continua funcionando", async () => {
+      it("DINHEIRO: a modalidade decorre da forma, sem adquirente", async () => {
         const produto = await criarProdutoComEstoque(100, 5);
         const vendedor = await criarVendedor();
         const caixa = await abrirCaixa();
@@ -1553,17 +1550,17 @@ describe("VendasService (integração — MongoDB real)", () => {
             vendedorId: vendedor.id,
             caixaId: caixa.id,
             itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-            pagamentos: [{ forma: "Dinheiro", valor: 100, parcelas: 1 }],
+            pagamentos: [{ forma: "DINHEIRO", valor: 100, parcelas: 1 }],
           },
           null,
         );
         expect(venda.status).toBe("concluida");
-        expect(venda.pagamentos[0]?.modalidade).toBeNull();
+        expect(venda.pagamentos[0]?.modalidade).toBe("dinheiro");
         expect(venda.pagamentos[0]?.adquirenteId).toBeNull();
         await fecharConferindoSaldo(caixa.id, 1100);
       });
 
-      it("venda legada (sem nenhum campo novo em nenhum pagamento) continua funcionando ponta a ponta", async () => {
+      it("PIX sem nenhum campo além de forma e valor funciona ponta a ponta", async () => {
         const produto = await criarProdutoComEstoque(200, 5);
         const vendedor = await criarVendedor();
         const caixa = await abrirCaixa();
@@ -1601,7 +1598,7 @@ describe("VendasService (integração — MongoDB real)", () => {
                 desconto: { tipo: "percentual", valor: 10 },
               },
             ],
-            pagamentos: [{ forma: "Débito", modalidade: "debito", adquirenteId: adquirente.id, valor: 90 }],
+            pagamentos: [{ forma: "CARTAO_DE_DEBITO", adquirenteId: adquirente.id, valor: 90 }],
           },
           null,
         );
@@ -1622,7 +1619,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Crédito", modalidade: "credito", adquirenteId: adquirente.id, parcelas: 1, valor: 100 }],
+          pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 1, valor: 100 }],
           idempotencyKey: chave,
         };
         const primeira = await service.criar(dados, null);
@@ -1639,7 +1636,7 @@ describe("VendasService (integração — MongoDB real)", () => {
 
         const item = { produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 };
         const pagamentos: DadosCriarVenda["pagamentos"] = [
-          { forma: "Crédito", modalidade: "credito", adquirenteId: adquirente.id, parcelas: 1, valor: 100 },
+          { forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 1, valor: 100 },
         ];
         const resultados = await Promise.allSettled([
           service.criar({ vendedorId: vendedor.id, caixaId: caixa.id, itens: [item], pagamentos }, null),
@@ -1668,7 +1665,7 @@ describe("VendasService (integração — MongoDB real)", () => {
             vendedorId: vendedor.id,
             caixaId: caixa.id,
             itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-            pagamentos: [{ forma: "Crédito", modalidade: "credito", adquirenteId: adquirente.id, parcelas: 4, valor: 400 }],
+            pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 4, valor: 400 }],
           },
           null,
         );
@@ -1696,7 +1693,7 @@ describe("VendasService (integração — MongoDB real)", () => {
             vendedorId: vendedor.id,
             caixaId: caixa.id,
             itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-            pagamentos: [{ forma: "Crédito", modalidade: "credito", adquirenteId: adquirente.id, parcelas: 1, valor: 100 }],
+            pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 1, valor: 100 }],
           },
           null,
         );
@@ -1718,7 +1715,7 @@ describe("VendasService (integração — MongoDB real)", () => {
             vendedorId: vendedor.id,
             caixaId: caixa.id,
             itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-            pagamentos: [{ forma: "Crédito", modalidade: "credito", adquirenteId: adquirente.id, parcelas: 1, valor: 100 }],
+            pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 1, valor: 100 }],
           },
           null,
         );
@@ -1745,7 +1742,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Crédito", modalidade: "credito", adquirenteId: adquirente.id, parcelas: 1, valor: 100 }],
+          pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 1, valor: 100 }],
         },
         null,
       );
@@ -1766,7 +1763,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Crédito", modalidade: "credito", adquirenteId: adquirente.id, parcelas: 6, valor: 300 }],
+          pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 6, valor: 300 }],
         },
         null,
       );
@@ -1793,7 +1790,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Crédito", modalidade: "credito", adquirenteId: adquirente.id, parcelas: 12, valor: 1200 }],
+          pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 12, valor: 1200 }],
         },
         null,
       );
@@ -1815,7 +1812,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Débito", modalidade: "debito", adquirenteId: adquirente.id, valor: 500 }],
+          pagamentos: [{ forma: "CARTAO_DE_DEBITO", adquirenteId: adquirente.id, valor: 500 }],
         },
         null,
       );
@@ -1835,7 +1832,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "PIX", modalidade: "pix", valor: 100 }],
+          pagamentos: [{ forma: "PIX", valor: 100 }],
         },
         null,
       );
@@ -1853,7 +1850,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Dinheiro", modalidade: "dinheiro", valor: 100 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 100 }],
         },
         null,
       );
@@ -1874,9 +1871,9 @@ describe("VendasService (integração — MongoDB real)", () => {
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
           pagamentos: [
-            { forma: "PIX", modalidade: "pix", valor: 100 },
-            { forma: "Débito", modalidade: "debito", adquirenteId: adquirenteDebito.id, valor: 100 },
-            { forma: "Crédito", modalidade: "credito", adquirenteId: adquirenteCredito.id, parcelas: 1, valor: 100 },
+            { forma: "PIX", valor: 100 },
+            { forma: "CARTAO_DE_DEBITO", adquirenteId: adquirenteDebito.id, valor: 100 },
+            { forma: "CARTAO_DE_CREDITO", adquirenteId: adquirenteCredito.id, parcelas: 1, valor: 100 },
           ],
         },
         null,
@@ -1900,7 +1897,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Crédito", modalidade: "credito", adquirenteId: adquirente.id, parcelas: 6, valor: 300 }],
+          pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 6, valor: 300 }],
         },
         null,
       );
@@ -1926,7 +1923,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Crédito", modalidade: "credito", adquirenteId: adquirente.id, parcelas: 6, valor: 300 }],
+          pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 6, valor: 300 }],
         },
         null,
       );
@@ -1950,7 +1947,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Crédito", modalidade: "credito", adquirenteId: adquirente.id, parcelas: 1, valor: 300 }],
+          pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 1, valor: 300 }, { forma: "FIADO", valor: 200 }],
         },
         null,
       );
@@ -1962,7 +1959,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       await fecharConferindoSaldo(caixa.id, 1300);
     });
 
-    it("K. venda legada (sem modalidade/adquirenteId) → tarifaAplicada null, comportamento inalterado", async () => {
+    it("K. forma sem adquirente (PIX) → tarifaAplicada null", async () => {
       const produto = await criarProdutoComEstoque(100, 5);
       const vendedor = await criarVendedor();
       const caixa = await abrirCaixa();
@@ -1972,12 +1969,12 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Crédito", valor: 100 }],
+          pagamentos: [{ forma: "PIX", valor: 100 }],
         },
         null,
       );
       expect(venda.pagamentos[0]?.tarifaAplicada).toBeNull();
-      expect(venda.pagamentos[0]?.modalidade).toBeNull();
+      expect(venda.pagamentos[0]?.modalidade).toBe("pix");
       expect(venda.valorFinal).toBe(100);
       await fecharConferindoSaldo(caixa.id, 1100);
     });
@@ -2001,7 +1998,7 @@ describe("VendasService (integração — MongoDB real)", () => {
             vendedorId: vendedor.id,
             caixaId: caixa.id,
             itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-            pagamentos: [{ forma: "Débito", modalidade: "debito", adquirenteId: adquirente.id, valor: caso.valorBruto }],
+            pagamentos: [{ forma: "CARTAO_DE_DEBITO", adquirenteId: adquirente.id, valor: caso.valorBruto }],
           },
           null,
         );
@@ -2028,7 +2025,7 @@ describe("VendasService (integração — MongoDB real)", () => {
         vendedorId: vendedor.id,
         caixaId: caixa.id,
         itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-        pagamentos: [{ forma: "Crédito", modalidade: "credito", adquirenteId: adquirente.id, parcelas: 1, valor: 100 }],
+        pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 1, valor: 100 }],
         idempotencyKey: chave,
       };
       const primeira = await service.criar(dados, null);
@@ -2051,7 +2048,7 @@ describe("VendasService (integração — MongoDB real)", () => {
 
       const item = { produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 };
       const pagamentos: DadosCriarVenda["pagamentos"] = [
-        { forma: "Crédito", modalidade: "credito", adquirenteId: adquirente.id, parcelas: 1, valor: 100 },
+        { forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 1, valor: 100 },
       ];
       const resultados = await Promise.allSettled([
         service.criar({ vendedorId: vendedor.id, caixaId: caixa.id, itens: [item], pagamentos }, null),
@@ -2086,7 +2083,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 100 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 100 }],
         },
         null,
       );
@@ -2107,7 +2104,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
           pagamentos: [
-            { forma: "Dinheiro", valor: 100 },
+            { forma: "DINHEIRO", valor: 100 },
             { forma: "PIX", valor: 200 },
           ],
         },
@@ -2129,9 +2126,9 @@ describe("VendasService (integração — MongoDB real)", () => {
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
           pagamentos: [
-            { forma: "Dinheiro", valor: 100 },
+            { forma: "DINHEIRO", valor: 100 },
             { forma: "PIX", valor: 100 },
-            { forma: "Débito", valor: 100 },
+            { forma: "PIX", valor: 100 },
           ],
         },
         null,
@@ -2154,9 +2151,9 @@ describe("VendasService (integração — MongoDB real)", () => {
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
           pagamentos: [
-            { forma: "PIX", modalidade: "pix", valor: 200 },
-            { forma: "Débito", modalidade: "debito", adquirenteId: adquirenteDebito.id, valor: 150 },
-            { forma: "Crédito", modalidade: "credito", adquirenteId: adquirenteCredito.id, parcelas: 3, valor: 150 },
+            { forma: "PIX", valor: 200 },
+            { forma: "CARTAO_DE_DEBITO", adquirenteId: adquirenteDebito.id, valor: 150 },
+            { forma: "CARTAO_DE_CREDITO", adquirenteId: adquirenteCredito.id, parcelas: 3, valor: 150 },
           ],
         },
         null,
@@ -2180,7 +2177,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Crédito", modalidade: "credito", adquirenteId: adquirente.id, parcelas: 6, valor: 300 }],
+          pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 6, valor: 300 }],
         },
         null,
       );
@@ -2204,7 +2201,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Crédito", modalidade: "credito", adquirenteId: adquirente.id, parcelas: 1, valor: 300 }],
+          pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 1, valor: 300 }],
         },
         null,
       );
@@ -2231,7 +2228,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "PIX", valor: 200 }],
+          pagamentos: [{ forma: "PIX", valor: 200 }, { forma: "FIADO", valor: 300 }],
         },
         null,
       );
@@ -2259,8 +2256,9 @@ describe("VendasService (integração — MongoDB real)", () => {
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
           pagamentos: [
-            { forma: "Dinheiro", valor: 100 },
+            { forma: "DINHEIRO", valor: 100 },
             { forma: "PIX", valor: 150 },
+            { forma: "FIADO", valor: 250 },
           ],
         },
         null,
@@ -2275,7 +2273,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       await fecharConferindoSaldo(caixa.id, 1250);
     });
 
-    it("I. venda legada sem modalidade continua funcionando: cada pagamento ainda gera seu movimento com formaPagamento preservada", async () => {
+    it("I. venda com DINHEIRO + PIX: cada pagamento gera seu movimento com o código da forma", async () => {
       const produto = await criarProdutoComEstoque(300, 5);
       const vendedor = await criarVendedor();
       const caixa = await abrirCaixa();
@@ -2286,8 +2284,8 @@ describe("VendasService (integração — MongoDB real)", () => {
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
           pagamentos: [
-            { forma: "Dinheiro", valor: 150 },
-            { forma: "Cartão", valor: 150 },
+            { forma: "DINHEIRO", valor: 150 },
+            { forma: "PIX", valor: 150 },
           ],
         },
         null,
@@ -2295,7 +2293,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       const movimentos = await movimentosDaVenda(venda.id);
       expect(movimentos).toHaveLength(2);
       const formas = movimentos.map((m) => m["formaPagamento"]).sort();
-      expect(formas).toEqual(["Cartão", "Dinheiro"]);
+      expect(formas).toEqual(["DINHEIRO", "PIX"]);
       await fecharConferindoSaldo(caixa.id, 1300);
     });
 
@@ -2310,7 +2308,7 @@ describe("VendasService (integração — MongoDB real)", () => {
         caixaId: caixa.id,
         itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
         pagamentos: [
-          { forma: "Dinheiro", valor: 100 },
+          { forma: "DINHEIRO", valor: 100 },
           { forma: "PIX", valor: 200 },
         ],
         idempotencyKey: chave,
@@ -2342,7 +2340,7 @@ describe("VendasService (integração — MongoDB real)", () => {
         caixaId: caixa.id,
         itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
         pagamentos: [
-          { forma: "Dinheiro", valor: 100 },
+          { forma: "DINHEIRO", valor: 100 },
           { forma: "PIX", valor: 200 },
         ],
         idempotencyKey: chave,
@@ -2368,13 +2366,13 @@ describe("VendasService (integração — MongoDB real)", () => {
       const movimentosFinais = await movimentosDaVenda(venda.id);
       expect(movimentosFinais).toHaveLength(2); // recriou o que faltava
       const formas = movimentosFinais.map((m) => m["formaPagamento"]).sort();
-      expect(formas).toEqual(["Dinheiro", "PIX"]);
+      expect(formas).toEqual(["DINHEIRO", "PIX"]);
       const somaFinal = movimentosFinais.reduce((total, m) => total + (m["valor"] as number), 0);
       expect(somaFinal).toBe(300);
 
       // O movimento de Dinheiro original NUNCA foi duplicado (mesmo _id de antes).
-      const movimentoDinheiroOriginalId = String(movimentosOriginais.find((m) => m["formaPagamento"] === "Dinheiro")!["_id"]);
-      const movimentosDinheiro = movimentosFinais.filter((m) => m["formaPagamento"] === "Dinheiro");
+      const movimentoDinheiroOriginalId = String(movimentosOriginais.find((m) => m["formaPagamento"] === "DINHEIRO")!["_id"]);
+      const movimentosDinheiro = movimentosFinais.filter((m) => m["formaPagamento"] === "DINHEIRO");
       expect(movimentosDinheiro).toHaveLength(1);
       expect(String(movimentosDinheiro[0]!["_id"])).toBe(movimentoDinheiroOriginalId);
 
@@ -2399,7 +2397,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           referencia: "REF-CONCORRENCIA",
           vendaId: "venda-fake-concorrencia",
           vendaCodigo: "VENDA-FAKE",
-          formaPagamento: "Dinheiro",
+          formaPagamento: "DINHEIRO",
           valor: 100,
           observacao: "",
           idempotencyKey: chaveMovimento,
@@ -2423,9 +2421,9 @@ describe("VendasService (integração — MongoDB real)", () => {
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
           pagamentos: [
-            { forma: "Dinheiro", valor: 100 },
+            { forma: "DINHEIRO", valor: 100 },
             { forma: "PIX", valor: 200 },
-            { forma: "Débito", valor: 200 },
+            { forma: "PIX", valor: 200 },
           ],
         },
         null,
@@ -2449,7 +2447,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
           pagamentos: [
-            { forma: "Dinheiro", valor: 100 },
+            { forma: "DINHEIRO", valor: 100 },
             { forma: "PIX", valor: 200 },
           ],
         },
@@ -2477,7 +2475,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 200 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 200 }, { forma: "FIADO", valor: 300 }],
         },
         null,
       );
@@ -2500,7 +2498,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [],
+          pagamentos: [{ forma: "FIADO", valor: 100 }],
         },
         null,
       );
@@ -2525,7 +2523,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 150 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 150 }],
         },
         null,
       );
@@ -2553,7 +2551,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 50 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 50 }, { forma: "FIADO", valor: 100 }],
         },
         null,
       );
@@ -2578,7 +2576,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 100 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 100 }, { forma: "FIADO", valor: 200 }],
         },
         null,
       );
@@ -2610,13 +2608,13 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 100 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 100 }, { forma: "FIADO", valor: 200 }],
         },
         null,
       );
       const parcelaId = String(venda.parcelas[0]!._id);
-      await service.baixarParcela(venda.id, parcelaId, {}, null);
-      await expect(service.baixarParcela(venda.id, parcelaId, {}, null)).rejects.toThrow(ApiException);
+      await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO" }, null);
+      await expect(service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO" }, null)).rejects.toThrow(ApiException);
       await fecharConferindoSaldo(caixa.id, 1300);
     });
 
@@ -2631,11 +2629,11 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 100 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 100 }, { forma: "FIADO", valor: 200 }],
         },
         null,
       );
-      await expect(service.baixarParcela(venda.id, "65f1a2b3c4d5e6f7a8b9c0d1", {}, null)).rejects.toThrow(ApiException);
+      await expect(service.baixarParcela(venda.id, "65f1a2b3c4d5e6f7a8b9c0d1", { formaPagamento: "DINHEIRO" }, null)).rejects.toThrow(ApiException);
       await fecharConferindoSaldo(caixa.id, 1100);
     });
   });
@@ -2653,7 +2651,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 2 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 400 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 400 }],
         },
         null,
       );
@@ -2694,7 +2692,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 50 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 50 }, { forma: "FIADO", valor: 250 }],
         },
         null,
       );
@@ -2729,7 +2727,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           // Pagamento PARCIAL de propósito: a venda precisa continuar
           // EM_PAGAMENTO para provar que uma devolução parcial (que não
           // devolve TODOS os itens) não muda o status por si só.
-          pagamentos: [{ forma: "Dinheiro", valor: 100 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 100 }, { forma: "FIADO", valor: 50 }],
         },
         null,
       );
@@ -2760,7 +2758,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 100 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 100 }],
         },
         null,
       );
@@ -2780,7 +2778,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 120 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 120 }],
         },
         null,
       );
@@ -2798,7 +2796,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 120 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 120 }],
         },
         null,
       );
@@ -2819,7 +2817,7 @@ describe("VendasService (integração — MongoDB real)", () => {
             vendedorId: vendedor.id,
             caixaId: caixa.id,
             itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-            pagamentos: [{ forma: "Dinheiro", valor: 60 }],
+            pagamentos: [{ forma: "DINHEIRO", valor: 60 }],
           },
           null,
         );
@@ -2846,7 +2844,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 70 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 70 }],
         },
         null,
       );
@@ -2868,7 +2866,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 90 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 90 }],
         },
         null,
       );
@@ -2892,7 +2890,7 @@ describe("VendasService (integração — MongoDB real)", () => {
             vendedorId: vendedor.id,
             caixaId: caixa.id,
             itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-            pagamentos: [{ forma: "Dinheiro", valor: 50 }],
+            pagamentos: [{ forma: "DINHEIRO", valor: 50 }],
           },
           null,
         );
@@ -2920,7 +2918,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 80 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 80 }],
         },
         null,
       );
@@ -2951,7 +2949,7 @@ describe("VendasService (integração — MongoDB real)", () => {
             { produtoId: produtoA.produtoId, varianteId: produtoA.varianteId, tamanhoId: produtoA.tamanhoId, quantidade: 1 },
             { produtoId: produtoB.produtoId, varianteId: produtoB.varianteId, tamanhoId: produtoB.tamanhoId, quantidade: 1 },
           ],
-          pagamentos: [{ forma: "Dinheiro", valor: 200 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 200 }],
         },
         null,
       );
@@ -3002,7 +3000,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 100 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 100 }],
         },
         null,
       );
@@ -3025,7 +3023,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 100 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 100 }],
         },
         null,
       );
@@ -3045,7 +3043,7 @@ describe("VendasService (integração — MongoDB real)", () => {
             vendedorId: vendedor.id,
             caixaId: caixa.id,
             itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-            pagamentos: [{ forma: "Dinheiro", valor: 100 }],
+            pagamentos: [{ forma: "DINHEIRO", valor: 100 }, { forma: "FIADO", valor: 200 }],
           },
           null,
         ),
@@ -3065,7 +3063,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 100 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 100 }, { forma: "FIADO", valor: 200 }],
         },
         null,
       );
@@ -3086,8 +3084,9 @@ describe("VendasService (integração — MongoDB real)", () => {
             caixaId: caixa.id,
             itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
             pagamentos: [
-              { forma: "Dinheiro", valor: 100 },
+              { forma: "DINHEIRO", valor: 100 },
               { forma: "PIX", valor: 150 },
+              { forma: "FIADO", valor: 250 },
             ],
           },
           null,
@@ -3109,8 +3108,9 @@ describe("VendasService (integração — MongoDB real)", () => {
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
           pagamentos: [
-            { forma: "Dinheiro", valor: 100 },
+            { forma: "DINHEIRO", valor: 100 },
             { forma: "PIX", valor: 150 },
+            { forma: "FIADO", valor: 250 },
           ],
         },
         null,
@@ -3132,7 +3132,7 @@ describe("VendasService (integração — MongoDB real)", () => {
             vendedorId: vendedor.id,
             caixaId: caixa.id,
             itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-            pagamentos: [{ forma: "Crédito", modalidade: "credito", adquirenteId: adquirente.id, parcelas: 1, valor: 300 }],
+            pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 1, valor: 300 }, { forma: "FIADO", valor: 200 }],
           },
           null,
         ),
@@ -3153,7 +3153,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Crédito", modalidade: "credito", adquirenteId: adquirente.id, parcelas: 1, valor: 300 }],
+          pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 1, valor: 300 }, { forma: "FIADO", valor: 200 }],
         },
         null,
       );
@@ -3176,7 +3176,7 @@ describe("VendasService (integração — MongoDB real)", () => {
             vendedorId: vendedor.id,
             caixaId: caixa.id,
             itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-            pagamentos: [{ forma: "Dinheiro", valor: 100 }],
+            pagamentos: [{ forma: "DINHEIRO", valor: 100 }, { forma: "FIADO", valor: 200 }],
           },
           null,
         ),
@@ -3195,7 +3195,7 @@ describe("VendasService (integração — MongoDB real)", () => {
             vendedorId: vendedor.id,
             caixaId: caixa.id,
             itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-            pagamentos: [{ forma: "Dinheiro", valor: 100 }],
+            pagamentos: [{ forma: "DINHEIRO", valor: 100 }, { forma: "FIADO", valor: 200 }],
           },
           null,
         ),
@@ -3215,7 +3215,7 @@ describe("VendasService (integração — MongoDB real)", () => {
             vendedorId: vendedor.id,
             caixaId: caixa.id,
             itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-            pagamentos: [{ forma: "Dinheiro", valor: 100 }],
+            pagamentos: [{ forma: "DINHEIRO", valor: 100 }, { forma: "FIADO", valor: 200 }],
           },
           null,
         ),
@@ -3236,7 +3236,7 @@ describe("VendasService (integração — MongoDB real)", () => {
             vendedorId: vendedor.id,
             caixaId: caixa.id,
             itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-            pagamentos: [{ forma: "Dinheiro", valor: 100 }],
+            pagamentos: [{ forma: "DINHEIRO", valor: 100 }],
           },
           null,
         );
@@ -3259,7 +3259,7 @@ describe("VendasService (integração — MongoDB real)", () => {
             vendedorId: vendedor.id,
             caixaId: caixa.id,
             itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 2 }],
-            pagamentos: [{ forma: "Dinheiro", valor: 100 }],
+            pagamentos: [{ forma: "DINHEIRO", valor: 100 }, { forma: "FIADO", valor: 500 }],
           },
           null,
         ),
@@ -3284,7 +3284,7 @@ describe("VendasService (integração — MongoDB real)", () => {
             vendedorId: vendedor.id,
             caixaId: caixa.id,
             itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-            pagamentos: [{ forma: "Dinheiro", valor: 100 }],
+            pagamentos: [{ forma: "DINHEIRO", valor: 100 }, { forma: "FIADO", valor: 200 }],
           },
           null,
         ),
@@ -3309,7 +3309,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 200 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 200 }, { forma: "FIADO", valor: 300 }],
         },
         null,
       );
@@ -3332,7 +3332,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Crédito", modalidade: "credito", adquirenteId: adquirente.id, parcelas: 1, valor: 300 }],
+          pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 1, valor: 300 }, { forma: "FIADO", valor: 200 }],
         },
         null,
       );
@@ -3354,7 +3354,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Crédito", modalidade: "credito", adquirenteId: adquirente.id, parcelas: 1, valor: 400 }],
+          pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 1, valor: 400 }, { forma: "FIADO", valor: 600 }],
         },
         null,
       );
@@ -3374,7 +3374,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 150 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 150 }],
         },
         null,
       );
@@ -3409,7 +3409,11 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: valorPagoNaCriacao > 0 ? [{ forma: "Dinheiro", valor: valorPagoNaCriacao }] : [],
+          // Fase 5.1 — o saldo que fica para receber depois é a linha FIADO (as linhas somam o valor final).
+          pagamentos: [
+            ...(valorPagoNaCriacao > 0 ? [{ forma: "DINHEIRO", valor: valorPagoNaCriacao }] : []),
+            ...(valorItem > valorPagoNaCriacao ? [{ forma: "FIADO", valor: valorItem - valorPagoNaCriacao }] : []),
+          ],
         },
         null,
       );
@@ -3426,7 +3430,7 @@ describe("VendasService (integração — MongoDB real)", () => {
 
     it("B. recebimento parcial reduz o pendente e mantém EM_PAGAMENTO", async () => {
       const { venda, caixa } = await venderFiado(1000, 500);
-      const atualizada = await service.receberPagamento(venda.id, { forma: "Dinheiro", valor: 250 }, null);
+      const atualizada = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 250 }, null);
       expect(atualizada.valorPago).toBe(750);
       expect(atualizada.valorPendente).toBe(250);
       expect(atualizada.status).toBe("em_pagamento");
@@ -3435,7 +3439,7 @@ describe("VendasService (integração — MongoDB real)", () => {
 
     it("C. segundo recebimento continua reduzindo o pendente corretamente", async () => {
       const { venda, caixa } = await venderFiado(1000, 500);
-      await service.receberPagamento(venda.id, { forma: "Dinheiro", valor: 250 }, null);
+      await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 250 }, null);
       const depoisDoSegundo = await service.receberPagamento(venda.id, { forma: "PIX", valor: 150 }, null);
       expect(depoisDoSegundo.valorPago).toBe(900);
       expect(depoisDoSegundo.valorPendente).toBe(100);
@@ -3445,7 +3449,7 @@ describe("VendasService (integração — MongoDB real)", () => {
 
     it("D. recebimento que quita exatamente o saldo conclui a venda", async () => {
       const { venda, caixa } = await venderFiado(1000, 600);
-      const quitada = await service.receberPagamento(venda.id, { forma: "Dinheiro", valor: 400 }, null);
+      const quitada = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 400 }, null);
       expect(quitada.valorPago).toBe(1000);
       expect(quitada.valorPendente).toBe(0);
       expect(quitada.status).toBe("concluida");
@@ -3457,7 +3461,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       const pagamentosAntes = venda.pagamentos.length;
       const movimentosAntes = await movimentosDaVenda(venda.id);
 
-      await expect(service.receberPagamento(venda.id, { forma: "Dinheiro", valor: 301 }, null)).rejects.toThrow(ApiException);
+      await expect(service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 301 }, null)).rejects.toThrow(ApiException);
 
       const recarregada = await service.obterPorId(venda.id);
       expect(recarregada.valorPago).toBe(700);
@@ -3478,7 +3482,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       expect(venda.status).toBe("concluida");
       const movimentosAntes = await movimentosDaVenda(venda.id);
 
-      await expect(service.receberPagamento(venda.id, { forma: "Dinheiro", valor: 10 }, null)).rejects.toThrow(ApiException);
+      await expect(service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 10 }, null)).rejects.toThrow(ApiException);
 
       const movimentosDepois = await movimentosDaVenda(venda.id);
       expect(movimentosDepois).toHaveLength(movimentosAntes.length);
@@ -3489,13 +3493,13 @@ describe("VendasService (integração — MongoDB real)", () => {
       const { venda, caixa } = await venderFiado(1000, 500);
       await service.cancelar(venda.id, { tipo: "integral", motivo: "Teste 10.8" }, null);
 
-      await expect(service.receberPagamento(venda.id, { forma: "Dinheiro", valor: 100 }, null)).rejects.toThrow(ApiException);
+      await expect(service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 100 }, null)).rejects.toThrow(ApiException);
       await fecharConferindoSaldo(caixa.id, 1000);
     });
 
     it("H. recebimento em dinheiro não exige adquirente e tarifaAplicada é null", async () => {
       const { venda, caixa } = await venderFiado(1000, 500);
-      const atualizada = await service.receberPagamento(venda.id, { forma: "Dinheiro", modalidade: "dinheiro", valor: 200 }, null);
+      const atualizada = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 200 }, null);
       const recebido = atualizada.pagamentos[atualizada.pagamentos.length - 1]!;
       expect(recebido.tarifaAplicada).toBeNull();
       expect(recebido.modalidade).toBe("dinheiro");
@@ -3504,7 +3508,7 @@ describe("VendasService (integração — MongoDB real)", () => {
 
     it("I. recebimento em PIX não exige adquirente e tarifaAplicada é null", async () => {
       const { venda, caixa } = await venderFiado(1000, 500);
-      const atualizada = await service.receberPagamento(venda.id, { forma: "PIX", modalidade: "pix", valor: 200 }, null);
+      const atualizada = await service.receberPagamento(venda.id, { forma: "PIX", valor: 200 }, null);
       const recebido = atualizada.pagamentos[atualizada.pagamentos.length - 1]!;
       expect(recebido.tarifaAplicada).toBeNull();
       await fecharConferindoSaldo(caixa.id, 1700);
@@ -3515,7 +3519,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       const { venda, caixa } = await venderFiado(1000, 500);
       const atualizada = await service.receberPagamento(
         venda.id,
-        { forma: "Débito", modalidade: "debito", adquirenteId: adquirente.id, valor: 500 },
+        { forma: "CARTAO_DE_DEBITO", adquirenteId: adquirente.id, valor: 500 },
         null,
       );
       const recebido = atualizada.pagamentos[atualizada.pagamentos.length - 1]!;
@@ -3529,7 +3533,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       const { venda, caixa } = await venderFiado(1000, 500);
       const atualizada = await service.receberPagamento(
         venda.id,
-        { forma: "Crédito", modalidade: "credito", adquirenteId: adquirente.id, parcelas: 3, valor: 500 },
+        { forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 3, valor: 500 },
         null,
       );
       const recebido = atualizada.pagamentos[atualizada.pagamentos.length - 1]!;
@@ -3543,7 +3547,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       const { venda, caixa } = await venderFiado(1000, 600);
       const atualizada = await service.receberPagamento(
         venda.id,
-        { forma: "Crédito", modalidade: "credito", adquirenteId: adquirente.id, parcelas: 1, valor: 400 },
+        { forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 1, valor: 400 },
         null,
       );
       const recebido = atualizada.pagamentos[atualizada.pagamentos.length - 1]!;
@@ -3557,7 +3561,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       const { venda, caixa } = await venderFiado(1000, 600);
       const atualizada = await service.receberPagamento(
         venda.id,
-        { forma: "Crédito", modalidade: "credito", adquirenteId: adquirente.id, parcelas: 1, valor: 400 },
+        { forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 1, valor: 400 },
         null,
       );
       expect(atualizada.valorPago).toBe(1000); // 600 + 400 (bruto), nunca 600 + 360
@@ -3569,7 +3573,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       const { venda, caixa } = await venderFiado(1000, 300);
       const atualizada = await service.receberPagamento(
         venda.id,
-        { forma: "Crédito", modalidade: "credito", adquirenteId: adquirente.id, parcelas: 1, valor: 400 },
+        { forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 1, valor: 400 },
         null,
       );
       // pago = 300 + 400 = 700 (bruto); pendente = 1000 - 700 = 300, nunca 1000 - (300+360)=340.
@@ -3581,7 +3585,7 @@ describe("VendasService (integração — MongoDB real)", () => {
     it("O. o movimento de Caixa do recebimento usa o valor BRUTO, nunca o líquido pós-tarifa", async () => {
       const adquirente = await criarAdquirente({ tabelaTarifas: [{ modalidade: "credito", parcelas: 1, percentual: 3.49 }] });
       const { venda, caixa } = await venderFiado(1000, 900);
-      await service.receberPagamento(venda.id, { forma: "Crédito", modalidade: "credito", adquirenteId: adquirente.id, parcelas: 1, valor: 100 }, null);
+      await service.receberPagamento(venda.id, { forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 1, valor: 100 }, null);
 
       const movimentos = await movimentosDaVenda(venda.id);
       // Etapa 18.2 — o movimento do recebimento posterior é `tipo: "venda"`
@@ -3594,9 +3598,9 @@ describe("VendasService (integração — MongoDB real)", () => {
 
     it("P. múltiplos recebimentos sucessivos convergem corretamente para a quitação", async () => {
       const { venda, caixa } = await venderFiado(1000, 100);
-      await service.receberPagamento(venda.id, { forma: "Dinheiro", valor: 300 }, null);
+      await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 300 }, null);
       await service.receberPagamento(venda.id, { forma: "PIX", valor: 300 }, null);
-      const final = await service.receberPagamento(venda.id, { forma: "Dinheiro", valor: 300 }, null);
+      const final = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 300 }, null);
       expect(final.valorPago).toBe(1000);
       expect(final.valorPendente).toBe(0);
       expect(final.status).toBe("concluida");
@@ -3605,13 +3609,13 @@ describe("VendasService (integração — MongoDB real)", () => {
 
     it("Q. histórico preserva cada recebimento individualmente identificável (nunca agregado em um só)", async () => {
       const { venda, caixa } = await venderFiado(1000, 100);
-      await service.receberPagamento(venda.id, { forma: "Dinheiro", valor: 300 }, null);
+      await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 300 }, null);
       const final = await service.receberPagamento(venda.id, { forma: "PIX", valor: 600 }, null);
 
       expect(final.pagamentos).toHaveLength(3); // criação + 2 recebimentos
       expect(final.pagamentos[0]?.valor).toBe(100);
       expect(final.pagamentos[1]?.valor).toBe(300);
-      expect(final.pagamentos[1]?.forma).toBe("Dinheiro");
+      expect(final.pagamentos[1]?.forma).toBe("DINHEIRO");
       expect(final.pagamentos[2]?.valor).toBe(600);
       expect(final.pagamentos[2]?.forma).toBe("PIX");
       // Cada um com sua própria data — não uma data única compartilhada por engano.
@@ -3624,8 +3628,8 @@ describe("VendasService (integração — MongoDB real)", () => {
       const { venda, caixa } = await venderFiado(1000, 500);
       const chave = `recebimento-idem-${Date.now()}`;
 
-      const primeira = await service.receberPagamento(venda.id, { forma: "Dinheiro", valor: 200, idempotencyKey: chave }, null);
-      const segunda = await service.receberPagamento(venda.id, { forma: "Dinheiro", valor: 200, idempotencyKey: chave }, null);
+      const primeira = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 200, idempotencyKey: chave }, null);
+      const segunda = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 200, idempotencyKey: chave }, null);
 
       expect(primeira.valorPago).toBe(700);
       expect(segunda.valorPago).toBe(700); // não virou 900
@@ -3644,7 +3648,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       const { venda, caixa } = await venderFiado(1000, 500);
       const chave = `recebimento-retry-${Date.now()}`;
 
-      const primeira = await service.receberPagamento(venda.id, { forma: "Dinheiro", valor: 200, idempotencyKey: chave }, null);
+      const primeira = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 200, idempotencyKey: chave }, null);
       const movimentosOriginais = await movimentosDaVenda(primeira.id);
       const doRecebimentoOriginal = movimentosOriginais.find((m) => m["idempotencyKey"] === `${venda.id}:recebimento:${chave}`)!;
       expect(doRecebimentoOriginal).toBeDefined();
@@ -3652,7 +3656,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       // Simula "processo morreu depois de salvar a venda, antes de lançar o caixa".
       await connection.collection("movimentos_caixa").deleteOne({ _id: doRecebimentoOriginal["_id"] });
 
-      const retry = await service.receberPagamento(venda.id, { forma: "Dinheiro", valor: 200, idempotencyKey: chave }, null);
+      const retry = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 200, idempotencyKey: chave }, null);
       expect(retry.valorPago).toBe(700); // não recontou
 
       const movimentosFinais = await movimentosDaVenda(retry.id);
@@ -3665,7 +3669,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       const { venda, caixa } = await venderFiado(1000, 500); // pendente = 500
 
       const resultados = await Promise.allSettled([
-        service.receberPagamento(venda.id, { forma: "Dinheiro", valor: 300 }, null),
+        service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 300 }, null),
         service.receberPagamento(venda.id, { forma: "PIX", valor: 300 }, null),
       ]);
 
@@ -3686,7 +3690,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       const antes = await produtosService.obterPorId(produto.produtoId);
       const tamanhoAntes = antes.variantes[0]!.tamanhos.find((t) => String(t._id) === produto.tamanhoId)!.quantidade;
 
-      await service.receberPagamento(venda.id, { forma: "Dinheiro", valor: 500 }, null);
+      await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 500 }, null);
 
       const depois = await produtosService.obterPorId(produto.produtoId);
       const tamanhoDepois = depois.variantes[0]!.tamanhos.find((t) => String(t._id) === produto.tamanhoId)!.quantidade;
@@ -3706,14 +3710,14 @@ describe("VendasService (integração — MongoDB real)", () => {
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
           descontoVenda: { tipo: "percentual", valor: 10 }, // valorFinal = 900
-          pagamentos: [{ forma: "Dinheiro", valor: 500 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 500 }, { forma: "FIADO", valor: 400 }],
         },
         null,
       );
       expect(venda.valorFinal).toBe(900);
       expect(venda.descontoVenda).toBe(100);
 
-      const atualizada = await service.receberPagamento(venda.id, { forma: "Dinheiro", valor: 400 }, null);
+      const atualizada = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 400 }, null);
       expect(atualizada.valorFinal).toBe(900); // inalterado
       expect(atualizada.descontoVenda).toBe(100); // inalterado
       expect(atualizada.itens[0]?.precoPraticado).toBe(1000); // snapshot do item inalterado
@@ -3735,7 +3739,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Crédito", modalidade: "credito", adquirenteId: adquirenteOriginal.id, parcelas: 1, valor: 600 }],
+          pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirenteOriginal.id, parcelas: 1, valor: 600 }, { forma: "FIADO", valor: 400 }],
         },
         null,
       );
@@ -3744,7 +3748,7 @@ describe("VendasService (integração — MongoDB real)", () => {
 
       const final = await service.receberPagamento(
         venda.id,
-        { forma: "Crédito", modalidade: "credito", adquirenteId: adquirenteNovo.id, parcelas: 1, valor: 400 },
+        { forma: "CARTAO_DE_CREDITO", adquirenteId: adquirenteNovo.id, parcelas: 1, valor: 400 },
         null,
       );
       // O pagamento ORIGINAL continua com sua própria tarifa, intocada.
@@ -3776,7 +3780,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 100 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 100 }],
         },
         null,
       );
@@ -3797,7 +3801,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 600 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 600 }, { forma: "FIADO", valor: 400 }],
         },
         null,
       );
@@ -3823,7 +3827,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 2 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 400 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 400 }],
         },
         null,
       );
@@ -3845,7 +3849,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 100 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 100 }],
         },
         null,
       );
@@ -3875,7 +3879,7 @@ describe("VendasService (integração — MongoDB real)", () => {
             { produtoId: produtoA.produtoId, varianteId: produtoA.varianteId, tamanhoId: produtoA.tamanhoId, quantidade: 3 },
             { produtoId: produtoB.produtoId, varianteId: produtoB.varianteId, tamanhoId: produtoB.tamanhoId, quantidade: 2 },
           ],
-          pagamentos: [{ forma: "Dinheiro", valor: 210 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 210 }],
         },
         null,
       );
@@ -3908,7 +3912,7 @@ describe("VendasService (integração — MongoDB real)", () => {
               desconto: { tipo: "valor", valor: 20 },
             },
           ],
-          pagamentos: [{ forma: "Dinheiro", valor: 80 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 80 }],
         },
         null,
       );
@@ -3935,7 +3939,7 @@ describe("VendasService (integração — MongoDB real)", () => {
               desconto: { tipo: "percentual", valor: 10 },
             },
           ],
-          pagamentos: [{ forma: "Dinheiro", valor: 180 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 180 }],
         },
         null,
       );
@@ -3966,7 +3970,7 @@ describe("VendasService (integração — MongoDB real)", () => {
               desconto: { tipo: "percentual", valor: 10 },
             },
           ],
-          pagamentos: [{ forma: "Dinheiro", valor: 72 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 72 }],
         },
         null,
       );
@@ -3998,7 +4002,7 @@ describe("VendasService (integração — MongoDB real)", () => {
               desconto: { tipo: "percentual", valor: 10 },
             },
           ],
-          pagamentos: [{ forma: "Dinheiro", valor: 144 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 144 }],
         },
         null,
       );
@@ -4028,7 +4032,7 @@ describe("VendasService (integração — MongoDB real)", () => {
               desconto: { tipo: "percentual", valor: 10 },
             },
           ],
-          pagamentos: [{ forma: "Dinheiro", valor: 180 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 180 }],
         },
         null,
       );
@@ -4053,7 +4057,7 @@ describe("VendasService (integração — MongoDB real)", () => {
             { produtoId: produtoB.produtoId, varianteId: produtoB.varianteId, tamanhoId: produtoB.tamanhoId, quantidade: 1 },
           ],
           descontoVenda: { tipo: "valor", valor: 30 },
-          pagamentos: [{ forma: "Dinheiro", valor: 270 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 270 }],
         },
         null,
       );
@@ -4099,9 +4103,9 @@ describe("VendasService (integração — MongoDB real)", () => {
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
           pagamentos: [
-            { forma: "PIX", modalidade: "pix", valor: 100 },
-            { forma: "Débito", modalidade: "debito", adquirenteId: adquirenteDebito.id, valor: 100 },
-            { forma: "Crédito", modalidade: "credito", adquirenteId: adquirenteCredito.id, parcelas: 1, valor: 100 },
+            { forma: "PIX", valor: 100 },
+            { forma: "CARTAO_DE_DEBITO", adquirenteId: adquirenteDebito.id, valor: 100 },
+            { forma: "CARTAO_DE_CREDITO", adquirenteId: adquirenteCredito.id, parcelas: 1, valor: 100 },
           ],
         },
         null,
@@ -4111,7 +4115,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       const cancelada = await service.cancelar(venda.id, { tipo: "integral", motivo: "Teste O" }, null);
       expect(cancelada.valorDevolvido).toBe(300);
       expect(cancelada.pagamentos).toHaveLength(3); // histórico dos 3 pagamentos preservado
-      expect(cancelada.pagamentos.map((p) => p.forma).sort()).toEqual(["Crédito", "Débito", "PIX"]);
+      expect(cancelada.pagamentos.map((p) => p.forma).sort()).toEqual(["CARTAO_DE_CREDITO", "CARTAO_DE_DEBITO", "PIX"]);
       await fecharConferindoSaldo(caixa.id, 1000);
     });
 
@@ -4125,7 +4129,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Crédito", modalidade: "credito", adquirenteId: adquirente.id, parcelas: 1, valor: 1000 }],
+          pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 1, valor: 1000 }],
         },
         null,
       );
@@ -4148,7 +4152,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Crédito", modalidade: "credito", adquirenteId: adquirente.id, parcelas: 1, valor: 500 }],
+          pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 1, valor: 500 }],
         },
         null,
       );
@@ -4172,7 +4176,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Crédito", modalidade: "credito", adquirenteId: adquirente.id, parcelas: 1, valor: 200 }],
+          pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 1, valor: 200 }],
         },
         null,
       );
@@ -4200,7 +4204,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 150 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 150 }],
         },
         null,
       );
@@ -4224,7 +4228,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 3 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 300 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 300 }],
         },
         null,
       );
@@ -4261,7 +4265,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 2 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 200 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 200 }],
         },
         null,
       );
@@ -4292,13 +4296,13 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 500 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 500 }, { forma: "FIADO", valor: 500 }],
         },
         null,
       );
       await service.cancelar(venda.id, { tipo: "integral", motivo: "Teste U" }, null);
 
-      await expect(service.receberPagamento(venda.id, { forma: "Dinheiro", valor: 100 }, null)).rejects.toThrow(ApiException);
+      await expect(service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 100 }, null)).rejects.toThrow(ApiException);
       await fecharConferindoSaldo(caixa.id, 1000);
     });
 
@@ -4325,7 +4329,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixaOriginal.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 400 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 400 }, { forma: "FIADO", valor: 600 }],
         },
         null,
       );
@@ -4335,7 +4339,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       await fecharConferindoSaldo(caixaOriginal.id, 1400);
       const caixaAtual = await abrirCaixa();
 
-      const atualizada = await service.receberPagamento(venda.id, { forma: "Dinheiro", valor: 600 }, null);
+      const atualizada = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 600 }, null);
       expect(atualizada.valorPago).toBe(1000);
       expect(atualizada.status).toBe("concluida");
 
@@ -4367,13 +4371,13 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 300 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 300 }, { forma: "FIADO", valor: 200 }],
         },
         null,
       );
       await caixasService.fechar(caixa.id, { valorInformado: 1300 }, null); // nenhum caixa fica aberto agora
 
-      await expect(service.receberPagamento(venda.id, { forma: "Dinheiro", valor: 100 }, null)).rejects.toThrow(ApiException);
+      await expect(service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 100 }, null)).rejects.toThrow(ApiException);
 
       const recarregada = await service.obterPorId(venda.id);
       expect(recarregada.valorPago).toBe(300); // não mutou a venda antes de falhar
@@ -4396,7 +4400,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixaOriginal.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 100 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 100 }, { forma: "FIADO", valor: 200 }],
         },
         null,
       );
@@ -4430,14 +4434,14 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 100 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 100 }, { forma: "FIADO", valor: 200 }],
         },
         null,
       );
       const parcelaId = String(venda.parcelas[0]!._id);
       await fecharConferindoSaldo(caixa.id, 1100);
 
-      await expect(service.baixarParcela(venda.id, parcelaId, {}, null)).rejects.toThrow(ApiException);
+      await expect(service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO" }, null)).rejects.toThrow(ApiException);
 
       const recarregada = await service.obterPorId(venda.id);
       expect(recarregada.parcelas[0]?.pagoEm).toBeNull(); // parcela não foi mutada antes de falhar
@@ -4457,14 +4461,14 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 200 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 200 }, { forma: "FIADO", valor: 300 }],
         },
         null,
       );
       const chave = `recebimento-10.10-retry-${Date.now()}`;
 
-      const primeira = await service.receberPagamento(venda.id, { forma: "Dinheiro", valor: 100, idempotencyKey: chave }, null);
-      const segunda = await service.receberPagamento(venda.id, { forma: "Dinheiro", valor: 100, idempotencyKey: chave }, null);
+      const primeira = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 100, idempotencyKey: chave }, null);
+      const segunda = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 100, idempotencyKey: chave }, null);
       expect(primeira.valorPago).toBe(300);
       expect(segunda.valorPago).toBe(300); // não dobrou
 
@@ -4497,7 +4501,7 @@ describe("VendasService (integração — MongoDB real)", () => {
             vendedorId: vendedor.id,
             caixaId: caixaA.id,
             itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-            pagamentos: [{ forma: "Dinheiro", valor: 200 }],
+            pagamentos: [{ forma: "DINHEIRO", valor: 200 }],
           },
           null,
         );
@@ -4526,7 +4530,7 @@ describe("VendasService (integração — MongoDB real)", () => {
             vendedorId: vendedor.id,
             caixaId: caixa.id,
             itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-            pagamentos: [{ forma: "Dinheiro", valor: 150 }],
+            pagamentos: [{ forma: "DINHEIRO", valor: 150 }],
           },
           null,
         );
@@ -4555,7 +4559,7 @@ describe("VendasService (integração — MongoDB real)", () => {
             vendedorId: vendedor.id,
             caixaId: caixa.id,
             itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 3 }],
-            pagamentos: [{ forma: "Dinheiro", valor: 300 }],
+            pagamentos: [{ forma: "DINHEIRO", valor: 300 }],
           },
           null,
         );
@@ -4593,7 +4597,7 @@ describe("VendasService (integração — MongoDB real)", () => {
                 desconto: { tipo: "valor", valor: 20 },
               },
             ],
-            pagamentos: [{ forma: "Dinheiro", valor: 80 }],
+            pagamentos: [{ forma: "DINHEIRO", valor: 80 }],
           },
           null,
         );
@@ -4616,7 +4620,7 @@ describe("VendasService (integração — MongoDB real)", () => {
               { produtoId: produtoB.produtoId, varianteId: produtoB.varianteId, tamanhoId: produtoB.tamanhoId, quantidade: 1 },
             ],
             descontoVenda: { tipo: "valor", valor: 30 },
-            pagamentos: [{ forma: "Dinheiro", valor: 270 }],
+            pagamentos: [{ forma: "DINHEIRO", valor: 270 }],
           },
           null,
         );
@@ -4640,7 +4644,7 @@ describe("VendasService (integração — MongoDB real)", () => {
             vendedorId: vendedor.id,
             caixaId: caixa.id,
             itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-            pagamentos: [{ forma: "Crédito", modalidade: "credito", adquirenteId: adquirente.id, parcelas: 1, valor: 1000 }],
+            pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 1, valor: 1000 }],
           },
           null,
         );
@@ -4664,7 +4668,7 @@ describe("VendasService (integração — MongoDB real)", () => {
             vendedorId: vendedor.id,
             caixaId: caixa.id,
             itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-            pagamentos: [{ forma: "Dinheiro", valor: valorPagoNaCriacao }],
+            pagamentos: [{ forma: "DINHEIRO", valor: valorPagoNaCriacao }, { forma: "FIADO", valor: valorItem - valorPagoNaCriacao }],
           },
           null,
         );
@@ -4672,18 +4676,18 @@ describe("VendasService (integração — MongoDB real)", () => {
         return { venda, parcelaId, caixa };
       }
 
-      it("G. contrato legado { valor } continua funcionando — tarifaAplicada null", async () => {
+      it("G. baixa em DINHEIRO com { valor } de confirmação — tarifaAplicada null", async () => {
         const { venda, parcelaId, caixa } = await venderComUmaParcela(300, 100); // parcela = 200
-        const atualizada = await service.baixarParcela(venda.id, parcelaId, { valor: 200 }, null);
+        const atualizada = await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO", valor: 200 }, null);
         expect(atualizada.status).toBe("concluida");
         expect(atualizada.pagamentos[atualizada.pagamentos.length - 1]?.tarifaAplicada).toBeNull();
-        expect(atualizada.pagamentos[atualizada.pagamentos.length - 1]?.modalidade).toBeNull();
+        expect(atualizada.pagamentos[atualizada.pagamentos.length - 1]?.modalidade).toBe("dinheiro");
         await fecharConferindoSaldo(caixa.id, 1300);
       });
 
       it("H. dinheiro: funciona, tarifaAplicada null", async () => {
         const { venda, parcelaId, caixa } = await venderComUmaParcela(300, 100);
-        const atualizada = await service.baixarParcela(venda.id, parcelaId, { modalidade: "dinheiro" }, null);
+        const atualizada = await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO" }, null);
         expect(atualizada.status).toBe("concluida");
         expect(atualizada.pagamentos[atualizada.pagamentos.length - 1]?.tarifaAplicada).toBeNull();
         await fecharConferindoSaldo(caixa.id, 1300);
@@ -4691,7 +4695,7 @@ describe("VendasService (integração — MongoDB real)", () => {
 
       it("I. PIX: funciona, tarifaAplicada null", async () => {
         const { venda, parcelaId, caixa } = await venderComUmaParcela(300, 100);
-        const atualizada = await service.baixarParcela(venda.id, parcelaId, { modalidade: "pix" }, null);
+        const atualizada = await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "PIX" }, null);
         expect(atualizada.status).toBe("concluida");
         expect(atualizada.pagamentos[atualizada.pagamentos.length - 1]?.tarifaAplicada).toBeNull();
         await fecharConferindoSaldo(caixa.id, 1300);
@@ -4700,7 +4704,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       it("J. débito + adquirente: tarifa calculada corretamente", async () => {
         const adquirente = await criarAdquirente({ tabelaTarifas: [{ modalidade: "debito", parcelas: 1, percentual: 1.99 }] });
         const { venda, parcelaId, caixa } = await venderComUmaParcela(500, 300); // parcela = 200
-        const atualizada = await service.baixarParcela(venda.id, parcelaId, { modalidade: "debito", adquirenteId: adquirente.id }, null);
+        const atualizada = await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "CARTAO_DE_DEBITO", adquirenteId: adquirente.id }, null);
         const pagamento = atualizada.pagamentos[atualizada.pagamentos.length - 1]!;
         expect(pagamento.tarifaAplicada?.valorTarifa).toBe(3.98); // 200 × 1,99%
         expect(pagamento.tarifaAplicada?.valorLiquido).toBe(196.02);
@@ -4718,7 +4722,7 @@ describe("VendasService (integração — MongoDB real)", () => {
         const atualizada = await service.baixarParcela(
           venda.id,
           parcelaId,
-          { modalidade: "credito", adquirenteId: adquirente.id, parcelas: 6 },
+          { formaPagamento: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 6 },
           null,
         );
         const pagamento = atualizada.pagamentos[atualizada.pagamentos.length - 1]!;
@@ -4729,7 +4733,7 @@ describe("VendasService (integração — MongoDB real)", () => {
 
       it("L. crédito sem adquirente é rejeitado (VALIDATION_ERROR)", async () => {
         const { venda, parcelaId, caixa } = await venderComUmaParcela(300, 100);
-        await expect(service.baixarParcela(venda.id, parcelaId, { modalidade: "credito", parcelas: 1 }, null)).rejects.toThrow(ApiException);
+        await expect(service.baixarParcela(venda.id, parcelaId, { formaPagamento: "CARTAO_DE_CREDITO", parcelas: 1 }, null)).rejects.toThrow(ApiException);
         await caixasService.fechar(caixa.id, { valorInformado: 1100 }, null); // parcela não foi baixada, nada mudou
       });
 
@@ -4737,7 +4741,7 @@ describe("VendasService (integração — MongoDB real)", () => {
         const adquirente = await criarAdquirente({ tabelaTarifas: [{ modalidade: "credito", parcelas: 1, percentual: 3.49 }] });
         const { venda, parcelaId, caixa } = await venderComUmaParcela(300, 100);
         await expect(
-          service.baixarParcela(venda.id, parcelaId, { modalidade: "credito", adquirenteId: adquirente.id, parcelas: 3 }, null),
+          service.baixarParcela(venda.id, parcelaId, { formaPagamento: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 3 }, null),
         ).rejects.toThrow(ApiException);
         await fecharConferindoSaldo(caixa.id, 1100);
       });
@@ -4745,7 +4749,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       it("N. adquirente inativa é rejeitada", async () => {
         const adquirente = await criarAdquirente({ ativo: false, tabelaTarifas: [{ modalidade: "debito", parcelas: 1, percentual: 1.99 }] });
         const { venda, parcelaId, caixa } = await venderComUmaParcela(300, 100);
-        await expect(service.baixarParcela(venda.id, parcelaId, { modalidade: "debito", adquirenteId: adquirente.id }, null)).rejects.toThrow(
+        await expect(service.baixarParcela(venda.id, parcelaId, { formaPagamento: "CARTAO_DE_DEBITO", adquirenteId: adquirente.id }, null)).rejects.toThrow(
           ApiException,
         );
         await fecharConferindoSaldo(caixa.id, 1100);
@@ -4755,7 +4759,7 @@ describe("VendasService (integração — MongoDB real)", () => {
         const { venda, parcelaId, caixa } = await venderComUmaParcela(300, 100);
         let erro: unknown = null;
         try {
-          await service.baixarParcela(venda.id, parcelaId, { modalidade: "debito", adquirenteId: "65f1a2b3c4d5e6f7a8b9c0d1" }, null);
+          await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "CARTAO_DE_DEBITO", adquirenteId: "65f1a2b3c4d5e6f7a8b9c0d1" }, null);
         } catch (capturado) {
           erro = capturado;
         }
@@ -4766,7 +4770,7 @@ describe("VendasService (integração — MongoDB real)", () => {
 
       it("P. valor informado maior que o valor da parcela é rejeitado", async () => {
         const { venda, parcelaId, caixa } = await venderComUmaParcela(300, 100); // parcela = 200
-        await expect(service.baixarParcela(venda.id, parcelaId, { valor: 201 }, null)).rejects.toThrow(ApiException);
+        await expect(service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO", valor: 201 }, null)).rejects.toThrow(ApiException);
         const recarregada = await service.obterPorId(venda.id);
         expect(recarregada.parcelas[0]?.pagoEm).toBeNull(); // não baixou nada
         await fecharConferindoSaldo(caixa.id, 1100);
@@ -4776,7 +4780,7 @@ describe("VendasService (integração — MongoDB real)", () => {
         const { venda, parcelaId, caixa } = await venderComUmaParcela(300, 100);
         const resultados = await Promise.allSettled([
           service.baixarParcela(venda.id, parcelaId, { formaPagamento: "PIX" }, null),
-          service.baixarParcela(venda.id, parcelaId, { formaPagamento: "Dinheiro" }, null),
+          service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO" }, null),
         ]);
         expect(resultados.filter((r) => r.status === "fulfilled")).toHaveLength(1);
         expect(resultados.filter((r) => r.status === "rejected")).toHaveLength(1);
@@ -4809,7 +4813,7 @@ describe("VendasService (integração — MongoDB real)", () => {
         await fecharConferindoSaldo(caixaOriginal.id, 1100);
         const caixaAtual = await abrirCaixa();
 
-        const atualizada = await service.baixarParcela(venda.id, parcelaId, {}, null);
+        const atualizada = await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO" }, null);
         expect(atualizada.status).toBe("concluida");
 
         // Etapa 18.2 — os dois movimentos agora são `tipo: "venda"`; distinguido pelo caixaId.
@@ -4825,7 +4829,7 @@ describe("VendasService (integração — MongoDB real)", () => {
         const { venda, parcelaId, caixa } = await venderComUmaParcela(300, 100);
         await caixasService.fechar(caixa.id, { valorInformado: 1100 }, null); // nenhum caixa fica aberto
 
-        await expect(service.baixarParcela(venda.id, parcelaId, {}, null)).rejects.toThrow(ApiException);
+        await expect(service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO" }, null)).rejects.toThrow(ApiException);
 
         const recarregada = await service.obterPorId(venda.id);
         expect(recarregada.parcelas[0]?.pagoEm).toBeNull();
@@ -4838,7 +4842,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       it("U. tarifa não altera valorPago, valorPendente, valorFinal nem o valor do movimento de caixa", async () => {
         const adquirente = await criarAdquirente({ tabelaTarifas: [{ modalidade: "credito", parcelas: 1, percentual: 10 }] });
         const { venda, parcelaId, caixa } = await venderComUmaParcela(1000, 600); // parcela = 400
-        const atualizada = await service.baixarParcela(venda.id, parcelaId, { modalidade: "credito", adquirenteId: adquirente.id, parcelas: 1 }, null);
+        const atualizada = await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 1 }, null);
 
         expect(atualizada.valorPago).toBe(1000); // bruto, nunca 960
         expect(atualizada.valorPendente).toBe(0);
@@ -4854,7 +4858,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       it("V. snapshot da tarifa permanece histórico mesmo após alterar a tabela do adquirente", async () => {
         const adquirente = await criarAdquirente({ tabelaTarifas: [{ modalidade: "credito", parcelas: 1, percentual: 5 }] });
         const { venda, parcelaId, caixa } = await venderComUmaParcela(500, 300); // parcela = 200
-        await service.baixarParcela(venda.id, parcelaId, { modalidade: "credito", adquirenteId: adquirente.id, parcelas: 1 }, null);
+        await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 1 }, null);
 
         await adquirentesService.atualizar(adquirente.id, { tabelaTarifas: [{ modalidade: "credito", parcelas: 1, percentual: 9 }] }, null);
 
@@ -4888,8 +4892,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [],
-          totalParcelas: 2,
+          pagamentos: [{ forma: "FIADO", valor: 1000, parcelas: 2 }],
         },
         null,
       );
@@ -4900,7 +4903,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       expect(venda.parcelas[1]?.valor).toBe(500);
       const parcela1Id = String(venda.parcelas[0]!._id);
 
-      const aposRecebimento = await service.receberPagamento(venda.id, { forma: "Dinheiro", valor: 500 }, null);
+      const aposRecebimento = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 500 }, null);
       expect(aposRecebimento.valorPago).toBe(500);
       expect(aposRecebimento.valorPendente).toBe(500);
       // A parcela 1 continua "aberta" no snapshot — receberPagamento nunca a toca.
@@ -4908,7 +4911,7 @@ describe("VendasService (integração — MongoDB real)", () => {
 
       // Baixar a parcela 1 (500) AGORA é legítimo: o saldo pendente (500)
       // ainda comporta exatamente esse valor.
-      const aposPrimeiraBaixa = await service.baixarParcela(venda.id, parcela1Id, {}, null);
+      const aposPrimeiraBaixa = await service.baixarParcela(venda.id, parcela1Id, { formaPagamento: "DINHEIRO" }, null);
       expect(aposPrimeiraBaixa.valorPago).toBe(1000);
       expect(aposPrimeiraBaixa.valorPendente).toBe(0);
       expect(aposPrimeiraBaixa.status).toBe("concluida");
@@ -4917,7 +4920,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       // pendente já é zero. Antes da correção da Etapa 10.12, isso era
       // aceito e resultava em valorPago=1500 > valorFinal=1000.
       const parcela2Id = String(venda.parcelas[1]!._id);
-      await expect(service.baixarParcela(venda.id, parcela2Id, {}, null)).rejects.toThrow(ApiException);
+      await expect(service.baixarParcela(venda.id, parcela2Id, { formaPagamento: "DINHEIRO" }, null)).rejects.toThrow(ApiException);
 
       const final = await service.obterPorId(venda.id);
       expect(final.valorPago).toBe(1000); // nunca 1500
@@ -4941,20 +4944,19 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [],
-          totalParcelas: 2,
+          pagamentos: [{ forma: "FIADO", valor: 1000, parcelas: 2 }],
         },
         null,
       );
-      await service.receberPagamento(venda.id, { forma: "Dinheiro", valor: 300 }, null);
+      await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 300 }, null);
 
       const parcela1Id = String(venda.parcelas[0]!._id);
       const parcela2Id = String(venda.parcelas[1]!._id);
-      const aposBaixa1 = await service.baixarParcela(venda.id, parcela1Id, {}, null);
+      const aposBaixa1 = await service.baixarParcela(venda.id, parcela1Id, { formaPagamento: "DINHEIRO" }, null);
       expect(aposBaixa1.valorPago).toBe(800); // 300 + 500
       expect(aposBaixa1.valorPendente).toBe(200);
 
-      await expect(service.baixarParcela(venda.id, parcela2Id, {}, null)).rejects.toThrow(ApiException);
+      await expect(service.baixarParcela(venda.id, parcela2Id, { formaPagamento: "DINHEIRO" }, null)).rejects.toThrow(ApiException);
 
       const final = await service.obterPorId(venda.id);
       expect(final.valorPago).toBe(800); // nunca 1300
@@ -4973,8 +4975,8 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [],
-          totalParcelas: 2, // 2 parcelas de 500
+          pagamentos: [{ forma: "FIADO", valor: 1000, parcelas: 2 }],
+          // (FIADO acima) 2 parcelas de 500
         },
         null,
       );
@@ -4983,8 +4985,8 @@ describe("VendasService (integração — MongoDB real)", () => {
       // Concorrência: um recebimento livre de 500 e a baixa da parcela 1
       // (também 500) disputando o MESMO saldo de 1000 (2×500).
       const resultados = await Promise.allSettled([
-        service.receberPagamento(venda.id, { forma: "Dinheiro", valor: 500 }, null),
-        service.baixarParcela(venda.id, parcela1Id, {}, null),
+        service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 500 }, null),
+        service.baixarParcela(venda.id, parcela1Id, { formaPagamento: "DINHEIRO" }, null),
       ]);
 
       const final = await service.obterPorId(venda.id);
@@ -5011,15 +5013,14 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [],
-          totalParcelas: 2,
+          pagamentos: [{ forma: "FIADO", valor: 1000, parcelas: 2 }],
         },
         null,
       );
       const parcela1Id = String(venda.parcelas[0]!._id);
 
-      await service.receberPagamento(venda.id, { forma: "Dinheiro", valor: 500 }, null);
-      const final = await service.baixarParcela(venda.id, parcela1Id, {}, null);
+      await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 500 }, null);
+      const final = await service.baixarParcela(venda.id, parcela1Id, { formaPagamento: "DINHEIRO" }, null);
       expect(final.valorPago).toBe(1000);
 
       const movimentos = await movimentosDaVenda(venda.id);
@@ -5046,13 +5047,13 @@ describe("VendasService (integração — MongoDB real)", () => {
             vendedorId: vendedor.id,
             caixaId: caixaA.id,
             itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-            pagamentos: [{ forma: "Dinheiro", valor: 400 }],
+            pagamentos: [{ forma: "DINHEIRO", valor: 400 }, { forma: "FIADO", valor: 600 }],
           },
           null,
         );
         const chave = `cross-caixa-recebimento-${Date.now()}`;
 
-        const primeira = await service.receberPagamento(venda.id, { forma: "Dinheiro", valor: 300, idempotencyKey: chave }, null);
+        const primeira = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 300, idempotencyKey: chave }, null);
         expect(primeira.valorPago).toBe(700);
         const movimentosAntes = await movimentosDaVenda(venda.id);
         const doRecebimento = movimentosAntes.find((m) => m["idempotencyKey"] === `${venda.id}:recebimento:${chave}`);
@@ -5061,7 +5062,7 @@ describe("VendasService (integração — MongoDB real)", () => {
         await fecharConferindoSaldo(caixaA.id, 1700);
         const caixaB = await abrirCaixa();
 
-        const retry = await service.receberPagamento(venda.id, { forma: "Dinheiro", valor: 300, idempotencyKey: chave }, null);
+        const retry = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 300, idempotencyKey: chave }, null);
         expect(retry.valorPago).toBe(700); // não dobrou
 
         const movimentosDepois = await movimentosDaVenda(venda.id);
@@ -5083,20 +5084,20 @@ describe("VendasService (integração — MongoDB real)", () => {
             vendedorId: vendedor.id,
             caixaId: caixaA.id,
             itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-            pagamentos: [{ forma: "Dinheiro", valor: 100 }],
+            pagamentos: [{ forma: "DINHEIRO", valor: 100 }, { forma: "FIADO", valor: 200 }],
           },
           null,
         );
         const parcelaId = String(venda.parcelas[0]!._id);
         const chave = `cross-caixa-parcela-${Date.now()}`;
 
-        const primeira = await service.baixarParcela(venda.id, parcelaId, { idempotencyKey: chave }, null);
+        const primeira = await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO", idempotencyKey: chave }, null);
         expect(primeira.status).toBe("concluida");
 
         await fecharConferindoSaldo(caixaA.id, 1300);
         const caixaB = await abrirCaixa();
 
-        const retry = await service.baixarParcela(venda.id, parcelaId, { idempotencyKey: chave }, null);
+        const retry = await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO", idempotencyKey: chave }, null);
         expect(retry.valorPago).toBe(300); // não dobrou
 
         const movimentos = await movimentosDaVenda(venda.id);
@@ -5116,7 +5117,7 @@ describe("VendasService (integração — MongoDB real)", () => {
             vendedorId: vendedor.id,
             caixaId: caixaA.id,
             itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-            pagamentos: [{ forma: "Dinheiro", valor: 200 }],
+            pagamentos: [{ forma: "DINHEIRO", valor: 200 }],
           },
           null,
         );
@@ -5154,7 +5155,7 @@ describe("VendasService (integração — MongoDB real)", () => {
             vendedorId: vendedor.id,
             caixaId: caixa.id,
             itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 2 }],
-            pagamentos: [{ forma: "Dinheiro", valor: 300 }],
+            pagamentos: [{ forma: "DINHEIRO", valor: 300 }],
           },
           null,
         );
@@ -5188,7 +5189,7 @@ describe("VendasService (integração — MongoDB real)", () => {
             vendedorId: vendedor.id,
             caixaId: caixa.id,
             itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 2 }],
-            pagamentos: [{ forma: "Dinheiro", valor: 300 }],
+            pagamentos: [{ forma: "DINHEIRO", valor: 300 }],
           },
           null,
         );
@@ -5218,7 +5219,7 @@ describe("VendasService (integração — MongoDB real)", () => {
             vendedorId: vendedor.id,
             caixaId: caixa.id,
             itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 2 }],
-            pagamentos: [{ forma: "Dinheiro", valor: 300 }],
+            pagamentos: [{ forma: "DINHEIRO", valor: 300 }],
           },
           null,
         );
@@ -5282,7 +5283,7 @@ describe("VendasService (integração — MongoDB real)", () => {
             vendedorId: vendedor.id,
             caixaId: caixa.id,
             itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 2 }],
-            pagamentos: [{ forma: "Dinheiro", valor: 300 }],
+            pagamentos: [{ forma: "DINHEIRO", valor: 300 }],
           },
           null,
         );
@@ -5309,7 +5310,7 @@ describe("VendasService (integração — MongoDB real)", () => {
             vendedorId: vendedor.id,
             caixaId: caixa.id,
             itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-            pagamentos: [{ forma: "Dinheiro", valor: 100 }],
+            pagamentos: [{ forma: "DINHEIRO", valor: 100 }],
           },
           null,
         );
@@ -5330,7 +5331,7 @@ describe("VendasService (integração — MongoDB real)", () => {
             vendedorId: vendedor.id,
             caixaId: caixa.id,
             itens: [{ produtoId: produto2.produtoId, varianteId: produto2.varianteId, tamanhoId: produto2.tamanhoId, quantidade: 1 }],
-            pagamentos: [{ forma: "Dinheiro", valor: 100 }],
+            pagamentos: [{ forma: "DINHEIRO", valor: 100 }],
           },
           null,
         );
@@ -5350,7 +5351,7 @@ describe("VendasService (integração — MongoDB real)", () => {
             vendedorId: vendedor.id,
             caixaId: caixa.id,
             itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-            pagamentos: [{ forma: "Dinheiro", valor: 200 }],
+            pagamentos: [{ forma: "DINHEIRO", valor: 200 }],
           },
           null,
         );
@@ -5378,7 +5379,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produtoA.produtoId, varianteId: produtoA.varianteId, tamanhoId: produtoA.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 100 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 100 }],
           idempotencyKey: chave,
         },
         null,
@@ -5393,7 +5394,7 @@ describe("VendasService (integração — MongoDB real)", () => {
             vendedorId: vendedor.id,
             caixaId: caixa.id,
             itens: [{ produtoId: produtoB.produtoId, varianteId: produtoB.varianteId, tamanhoId: produtoB.tamanhoId, quantidade: 1 }],
-            pagamentos: [{ forma: "Dinheiro", valor: 200 }],
+            pagamentos: [{ forma: "DINHEIRO", valor: 200 }],
             idempotencyKey: chave,
           },
           null,
@@ -5417,7 +5418,7 @@ describe("VendasService (integração — MongoDB real)", () => {
         vendedorId: vendedor.id,
         caixaId: caixa.id,
         itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-        pagamentos: [{ forma: "Dinheiro", valor: 150 }],
+        pagamentos: [{ forma: "DINHEIRO", valor: 150 }],
         idempotencyKey: chave,
       };
 
@@ -5438,17 +5439,17 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 400 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 400 }, { forma: "FIADO", valor: 600 }],
         },
         null,
       );
       const chave = `recebimento-chave-conflitante-${Date.now()}`;
 
-      const primeiro = await service.receberPagamento(venda.id, { forma: "Dinheiro", valor: 200, idempotencyKey: chave }, null);
+      const primeiro = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 200, idempotencyKey: chave }, null);
       expect(primeiro.valorPago).toBe(600);
 
       await expect(
-        service.receberPagamento(venda.id, { forma: "Dinheiro", valor: 300, idempotencyKey: chave }, null),
+        service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 300, idempotencyKey: chave }, null),
       ).rejects.toThrow(ApiException);
 
       const final = await service.obterPorId(venda.id);
@@ -5467,8 +5468,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           caixaId: caixa.id,
           clienteId: cliente.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [],
-          totalParcelas: 2,
+          pagamentos: [{ forma: "FIADO", valor: 1000, parcelas: 2 }],
         },
         null,
       );
@@ -5476,10 +5476,10 @@ describe("VendasService (integração — MongoDB real)", () => {
       const parcela2Id = String(venda.parcelas[1]!._id);
       const chave = `parcela-chave-conflitante-${Date.now()}`;
 
-      const primeira = await service.baixarParcela(venda.id, parcela1Id, { idempotencyKey: chave }, null);
+      const primeira = await service.baixarParcela(venda.id, parcela1Id, { formaPagamento: "DINHEIRO", idempotencyKey: chave }, null);
       expect(primeira.parcelasPagas).toBe(1);
 
-      await expect(service.baixarParcela(venda.id, parcela2Id, { idempotencyKey: chave }, null)).rejects.toThrow(ApiException);
+      await expect(service.baixarParcela(venda.id, parcela2Id, { formaPagamento: "DINHEIRO", idempotencyKey: chave }, null)).rejects.toThrow(ApiException);
 
       const final = await service.obterPorId(venda.id);
       expect(final.parcelasPagas).toBe(1); // a parcela 2 nunca foi baixada
@@ -5506,7 +5506,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           // (também 100), ainda reste saldo pendente do item B — mantendo a
           // venda em "em_pagamento" em vez de "concluida" pelo cancelamento
           // parcial coincidentemente zerar o pendente.
-          pagamentos: [{ forma: "Dinheiro", valor: 50 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 50 }, { forma: "FIADO", valor: 150 }],
         },
         null,
       );
@@ -5545,7 +5545,7 @@ describe("VendasService (integração — MongoDB real)", () => {
         referencia: null,
         vendaId: null,
         vendaCodigo: null,
-        formaPagamento: "Dinheiro",
+        formaPagamento: "DINHEIRO",
         valor: 100,
         sentido: "entrada" as const,
         responsavelId: null,
@@ -5580,7 +5580,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 2 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 200 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 200 }],
         },
         null,
       );
@@ -5618,7 +5618,7 @@ describe("VendasService (integração — MongoDB real)", () => {
             { produtoId: produtoA.produtoId, varianteId: produtoA.varianteId, tamanhoId: produtoA.tamanhoId, quantidade: 1 },
             { produtoId: produtoB.produtoId, varianteId: produtoB.varianteId, tamanhoId: produtoB.tamanhoId, quantidade: 1 },
           ],
-          pagamentos: [{ forma: "Dinheiro", valor: 200 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 200 }],
         },
         null,
       );
@@ -5652,7 +5652,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 2 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 200 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 200 }],
         },
         null,
       );
@@ -5688,7 +5688,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 3 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 300 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 300 }],
         },
         null,
       );
@@ -5726,7 +5726,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 2 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 200 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 200 }],
         },
         null,
       );
@@ -5760,7 +5760,7 @@ describe("VendasService (integração — MongoDB real)", () => {
             { produtoId: produtoA.produtoId, varianteId: produtoA.varianteId, tamanhoId: produtoA.tamanhoId, quantidade: 1 },
             { produtoId: produtoB.produtoId, varianteId: produtoB.varianteId, tamanhoId: produtoB.tamanhoId, quantidade: 1 },
           ],
-          pagamentos: [{ forma: "Dinheiro", valor: 250 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 250 }],
         },
         null,
       );
@@ -5799,7 +5799,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 2 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 200 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 200 }],
         },
         null,
       );
@@ -5871,13 +5871,13 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 400 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 400 }, { forma: "FIADO", valor: 600 }],
         },
         null,
       );
       const chave = `crash-recebimento-${Date.now()}`;
 
-      const primeira = await service.receberPagamento(venda.id, { forma: "Dinheiro", valor: 300, idempotencyKey: chave }, null);
+      const primeira = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 300, idempotencyKey: chave }, null);
       expect(primeira.valorPago).toBe(700);
       const antesDoCrash = await movimentosDaVenda(venda.id);
       expect(antesDoCrash.filter((m) => m["idempotencyKey"] === `${venda.id}:recebimento:${chave}`)).toHaveLength(1);
@@ -5893,7 +5893,7 @@ describe("VendasService (integração — MongoDB real)", () => {
 
       // Retry com a MESMA chave e o MESMO valor: reconhecido como replay do
       // pagamento (nunca reaplica), mas RECRIA o movimento que faltava.
-      const retry = await service.receberPagamento(venda.id, { forma: "Dinheiro", valor: 300, idempotencyKey: chave }, null);
+      const retry = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 300, idempotencyKey: chave }, null);
       expect(retry.valorPago).toBe(700); // nunca 1000 (nunca reaplicado)
       expect(retry.pagamentos.filter((p) => p.idempotencyKey === chave)).toHaveLength(1); // 1 pagamento, nunca 2
 
@@ -5913,14 +5913,14 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 100 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 100 }, { forma: "FIADO", valor: 200 }],
         },
         null,
       );
       const parcelaId = String(venda.parcelas[0]!._id);
       const chave = `crash-parcela-${Date.now()}`;
 
-      const primeira = await service.baixarParcela(venda.id, parcelaId, { idempotencyKey: chave }, null);
+      const primeira = await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO", idempotencyKey: chave }, null);
       expect(primeira.status).toBe("concluida");
       expect(primeira.parcelas[0]?.pagoEm).not.toBeNull();
 
@@ -5929,7 +5929,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       const semMovimento = await movimentosDaVenda(venda.id);
       expect(semMovimento.filter((m) => m["idempotencyKey"] === `${venda.id}:parcela:${chave}`)).toHaveLength(0);
 
-      const retry = await service.baixarParcela(venda.id, parcelaId, { idempotencyKey: chave }, null);
+      const retry = await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO", idempotencyKey: chave }, null);
       expect(retry.valorPago).toBe(300); // nunca 400 (nunca rebaixada)
       expect(retry.parcelasPagas).toBe(1);
 
@@ -5953,8 +5953,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [],
-          totalParcelas: 3,
+          pagamentos: [{ forma: "FIADO", valor: 100, parcelas: 3 }],
         },
         null,
       );
@@ -5962,17 +5961,17 @@ describe("VendasService (integração — MongoDB real)", () => {
       expect(parcela1!.valor).not.toBe(parcela3!.valor); // confirma o arredondamento desigual usado pelo teste
 
       const chave1 = `parcela-1-${Date.now()}`;
-      await service.baixarParcela(venda.id, String(parcela1!._id), { idempotencyKey: chave1 }, null);
+      await service.baixarParcela(venda.id, String(parcela1!._id), { formaPagamento: "DINHEIRO", idempotencyKey: chave1 }, null);
 
       const chave3 = `parcela-3-${Date.now()}`;
-      await service.baixarParcela(venda.id, String(parcela3!._id), { idempotencyKey: chave3 }, null);
+      await service.baixarParcela(venda.id, String(parcela3!._id), { formaPagamento: "DINHEIRO", idempotencyKey: chave3 }, null);
 
       // Reaproveita a chave da parcela 1 (valor diferente) pedindo a baixa da
       // parcela 3 — que JÁ está paga (por `chave3`, não por `chave1`). Nunca
       // pode devolver silenciosamente "sucesso" como se `chave1` tivesse sido
       // a responsável por baixar a parcela 3.
       await expect(
-        service.baixarParcela(venda.id, String(parcela3!._id), { idempotencyKey: chave1 }, null),
+        service.baixarParcela(venda.id, String(parcela3!._id), { formaPagamento: "DINHEIRO", idempotencyKey: chave1 }, null),
       ).rejects.toThrow(ApiException);
 
       const final = await service.obterPorId(venda.id);
@@ -5998,7 +5997,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [],
+          pagamentos: [{ forma: "FIADO", valor: 500 }],
         },
         null,
       );
@@ -6006,7 +6005,7 @@ describe("VendasService (integração — MongoDB real)", () => {
 
       const resultados = await Promise.allSettled([
         service.cancelar(venda.id, { tipo: "integral", motivo: "Concorrente com recebimento" }, null),
-        service.receberPagamento(venda.id, { forma: "Dinheiro", valor: 300 }, null),
+        service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 300 }, null),
       ]);
 
       // O cancelamento nunca é bloqueado por um recebimento concorrente — só
@@ -6043,7 +6042,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [],
+          pagamentos: [{ forma: "FIADO", valor: 500 }],
         },
         null,
       );
@@ -6051,7 +6050,7 @@ describe("VendasService (integração — MongoDB real)", () => {
 
       const resultados = await Promise.allSettled([
         service.cancelar(venda.id, { tipo: "integral", motivo: "Concorrente com baixa de parcela" }, null),
-        service.baixarParcela(venda.id, parcelaId, {}, null),
+        service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO" }, null),
       ]);
 
       expect(resultados[0]!.status).toBe("fulfilled"); // cancelamento nunca é bloqueado pela baixa concorrente
@@ -6085,15 +6084,15 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [],
+          pagamentos: [{ forma: "FIADO", valor: 500 }],
         },
         null,
       );
       const chave = `recebimento-concorrente-${Date.now()}`;
 
       const resultados = await Promise.allSettled([
-        service.receberPagamento(venda.id, { forma: "Dinheiro", valor: 300, idempotencyKey: chave }, null),
-        service.receberPagamento(venda.id, { forma: "Dinheiro", valor: 300, idempotencyKey: chave }, null),
+        service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 300, idempotencyKey: chave }, null),
+        service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 300, idempotencyKey: chave }, null),
       ]);
       // Mesma chave + mesmo valor = mesma operação: nenhuma das duas é rejeitada.
       expect(resultados.every((r) => r.status === "fulfilled")).toBe(true);
@@ -6119,7 +6118,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [],
+          pagamentos: [{ forma: "FIADO", valor: 500 }],
         },
         null,
       );
@@ -6127,8 +6126,8 @@ describe("VendasService (integração — MongoDB real)", () => {
       const chave = `parcela-concorrente-${Date.now()}`;
 
       const resultados = await Promise.allSettled([
-        service.baixarParcela(venda.id, parcelaId, { idempotencyKey: chave }, null),
-        service.baixarParcela(venda.id, parcelaId, { idempotencyKey: chave }, null),
+        service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO", idempotencyKey: chave }, null),
+        service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO", idempotencyKey: chave }, null),
       ]);
       expect(resultados.every((r) => r.status === "fulfilled")).toBe(true);
 
@@ -6160,12 +6159,12 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [],
+          pagamentos: [{ forma: "FIADO", valor: 1000 }],
         },
         null,
       );
 
-      const aposRecebimento = await service.receberPagamento(venda.id, { forma: "Dinheiro", valor: 400 }, null);
+      const aposRecebimento = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 400 }, null);
       expect(aposRecebimento.valorPago).toBe(400);
 
       const cancelada = await service.cancelar(venda.id, { tipo: "integral", motivo: "Teste cross-flow E" }, null);
@@ -6201,13 +6200,13 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [],
+          pagamentos: [{ forma: "FIADO", valor: 1000 }],
         },
         null,
       );
       const parcelaId = String(venda.parcelas[0]!._id);
 
-      const aposBaixa = await service.baixarParcela(venda.id, parcelaId, {}, null);
+      const aposBaixa = await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO" }, null);
       expect(aposBaixa.status).toBe("concluida");
       expect(aposBaixa.valorPago).toBe(1000);
 
@@ -6235,289 +6234,398 @@ describe("VendasService (integração — MongoDB real)", () => {
     });
   });
 
-  describe("validação de forma de pagamento contra configuracoes (Fase 55.2)", () => {
-    const MENSAGEM_FORMA_NAO_CADASTRADA =
-      "Esta forma de pagamento não está cadastrada nas configurações da loja. Cadastre a forma de pagamento antes de utilizá-la em uma operação financeira.";
-
-    it("cria venda com forma de pagamento existente nas configurações", async () => {
-      const produto = await criarProdutoComEstoque(100, 10);
-      const vendedor = await criarVendedor();
-      const caixa = await abrirCaixa();
-      const venda = await service.criar(
-        {
-          vendedorId: vendedor.id,
-          caixaId: caixa.id,
-          itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 100 }],
-        },
-        null,
-      );
-      expect(venda.pagamentos[0]!.forma).toBe("Dinheiro");
-      await fecharConferindoSaldo(caixa.id, 1100);
+  describe("formas de pagamento fechadas (Fase 5.1)", () => {
+    const item = (produto: { produtoId: string; varianteId: string; tamanhoId: string }, quantidade = 1) => ({
+      produtoId: produto.produtoId,
+      varianteId: produto.varianteId,
+      tamanhoId: produto.tamanhoId,
+      quantidade,
     });
 
-    it("rejeita criar venda com forma de pagamento inexistente nas configurações, com a mensagem de negócio exata, sem efeito parcial", async () => {
-      const produto = await criarProdutoComEstoque(100, 10);
-      const vendedor = await criarVendedor();
-      const caixa = await abrirCaixa();
-      const formaInexistente = `FormaNuncaCadastrada-${Date.now()}`;
+    async function movimentosDaVenda(vendaId: string) {
+      return connection.collection("movimentos_caixa").find({ vendaId }).toArray();
+    }
 
-      await expect(
-        service.criar(
-          {
-            vendedorId: vendedor.id,
-            caixaId: caixa.id,
-            itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-            pagamentos: [{ forma: formaInexistente, valor: 100 }],
-          },
-          null,
-        ),
-      ).rejects.toThrow(MENSAGEM_FORMA_NAO_CADASTRADA);
-
-      // Nenhum efeito parcial: nem estoque baixado, nem venda criada.
+    async function estoqueDe(produto: { produtoId: string; tamanhoId: string }) {
       const atualizado = await produtosService.obterPorId(produto.produtoId);
-      expect(atualizado.variantes[0]!.tamanhos.find((t) => String(t._id) === produto.tamanhoId)!.quantidade).toBe(10);
-      await fecharConferindoSaldo(caixa.id, 1000);
+      return atualizado.variantes[0]!.tamanhos.find((t) => String(t._id) === produto.tamanhoId)!.quantidade;
+    }
+
+    /** Detalhe de validação de uma `ApiException` (mensagens dos campos), para conferir o motivo exato da recusa. */
+    async function motivoDaRecusa(promessa: Promise<unknown>): Promise<string> {
+      const erro = await promessa.then(
+        () => null,
+        (e: unknown) => e,
+      );
+      expect(erro).toBeInstanceOf(ApiException);
+      return JSON.stringify((erro as ApiException).getResponse());
+    }
+
+    it("aceita os cinco códigos numa mesma venda: cada linha recebida guarda o código e a modalidade derivada; FIADO vira o saldo e as parcelas", async () => {
+      const adquirente = await criarAdquirente({
+        tabelaTarifas: [
+          { modalidade: "debito", parcelas: 1, percentual: 1.5 },
+          { modalidade: "credito", parcelas: 2, percentual: 4 },
+        ],
+      });
+      const produto = await criarProdutoComEstoque(300, 5);
+      const vendedor = await criarVendedor();
+      const cliente = await criarCliente();
+      const caixa = await abrirCaixa();
+
+      const venda = await service.criar(
+        {
+          clienteId: cliente.id,
+          vendedorId: vendedor.id,
+          caixaId: caixa.id,
+          itens: [item(produto)],
+          pagamentos: [
+            { forma: "DINHEIRO", valor: 50 },
+            { forma: "PIX", valor: 50 },
+            { forma: "CARTAO_DE_DEBITO", adquirenteId: adquirente.id, valor: 50 },
+            { forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 2, valor: 50 },
+            { forma: "FIADO", parcelas: 2, valor: 100 },
+          ],
+        },
+        null,
+      );
+
+      expect(venda.pagamentos.map((p) => [p.forma, p.modalidade])).toEqual([
+        ["DINHEIRO", "dinheiro"],
+        ["PIX", "pix"],
+        ["CARTAO_DE_DEBITO", "debito"],
+        ["CARTAO_DE_CREDITO", "credito"],
+      ]);
+      expect(venda.pagamentos[2]?.tarifaAplicada?.modalidade).toBe("debito");
+      expect(venda.pagamentos[3]?.tarifaAplicada?.parcelas).toBe(2);
+      expect(venda.valorPago).toBe(200);
+      expect(venda.valorPendente).toBe(100);
+      expect(venda.status).toBe("em_pagamento");
+      expect(venda.formaPagamento).toBe("DINHEIRO");
+      expect(venda.parcelas.map((p) => p.valor)).toEqual([50, 50]);
+      // Só as linhas RECEBIDAS movimentam o caixa — nunca a linha FIADO.
+      const formasNoCaixa = (await movimentosDaVenda(venda.id)).map((m) => m["formaPagamento"]).sort();
+      expect(formasNoCaixa).toEqual(["CARTAO_DE_CREDITO", "CARTAO_DE_DEBITO", "DINHEIRO", "PIX"]);
+      await fecharConferindoSaldo(caixa.id, 1200);
     });
 
-    it("reconhece variações de maiúsculas/minúsculas/acentos/espaços da mesma forma cadastrada", async () => {
+    it("recusa qualquer valor fora dos cinco códigos (texto livre, grafia antiga, sinônimo, espaços), sem baixar estoque nem gravar venda", async () => {
       const produto = await criarProdutoComEstoque(100, 10);
       const vendedor = await criarVendedor();
       const caixa = await abrirCaixa();
-      const venda = await service.criar(
-        {
-          vendedorId: vendedor.id,
-          caixaId: caixa.id,
-          itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "  DINHEIRO  ", valor: 100 }], // "Dinheiro" já está cadastrado (beforeAll)
-        },
-        null,
-      );
-      expect(venda.pagamentos[0]!.forma).toBe("  DINHEIRO  "); // apresentação original preservada, não reescrita
-      await fecharConferindoSaldo(caixa.id, 1100);
-    });
-
-    it("valida CADA forma em pagamentos[] individualmente — uma forma inexistente rejeita a venda mesmo com as demais válidas", async () => {
-      const produto = await criarProdutoComEstoque(300, 10);
-      const vendedor = await criarVendedor();
-      const caixa = await abrirCaixa();
-      const formaInexistente = `FormaArray-${Date.now()}`;
-
-      await expect(
-        service.criar(
-          {
-            vendedorId: vendedor.id,
-            caixaId: caixa.id,
-            itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-            pagamentos: [
-              { forma: "Dinheiro", valor: 100 },
-              { forma: formaInexistente, valor: 200 },
-            ],
-          },
-          null,
-        ),
-      ).rejects.toThrow(MENSAGEM_FORMA_NAO_CADASTRADA);
-      await fecharConferindoSaldo(caixa.id, 1000);
-    });
-
-    it("rejeita informar uma forma inexistente em baixarParcela() (nova forma introduzida na baixa)", async () => {
-      const produto = await criarProdutoComEstoque(300, 5);
-      const vendedor = await criarVendedor();
-      const cliente = await criarCliente();
-      const caixa = await abrirCaixa();
-      const venda = await service.criar(
-        {
-          clienteId: cliente.id,
-          vendedorId: vendedor.id,
-          caixaId: caixa.id,
-          itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 100 }],
-        },
-        null,
-      );
-      const parcelaId = String(venda.parcelas[0]!._id);
-      const formaInexistente = `FormaBaixa-${Date.now()}`;
-
-      await expect(service.baixarParcela(venda.id, parcelaId, { formaPagamento: formaInexistente }, null)).rejects.toThrow(
-        MENSAGEM_FORMA_NAO_CADASTRADA,
-      );
-
-      const vendaFinal = await service.obterPorId(venda.id);
-      expect(vendaFinal.parcelas[0]!.pagoEm).toBeNull(); // nada foi alterado
-      // Só a venda à vista (100) entrou no caixa — a baixa da parcela foi rejeitada, nenhum segundo movimento.
-      await fecharConferindoSaldo(caixa.id, 1100);
-    });
-
-    it("rejeita informar uma forma inexistente em receberPagamento() (sempre validada, nunca um fallback histórico)", async () => {
-      const produto = await criarProdutoComEstoque(300, 5);
-      const vendedor = await criarVendedor();
-      const cliente = await criarCliente();
-      const caixa = await abrirCaixa();
-      const venda = await service.criar(
-        {
-          clienteId: cliente.id,
-          vendedorId: vendedor.id,
-          caixaId: caixa.id,
-          itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 100 }],
-        },
-        null,
-      );
-      const formaInexistente = `FormaRecebimento-${Date.now()}`;
-
-      await expect(service.receberPagamento(venda.id, { forma: formaInexistente, valor: 50 }, null)).rejects.toThrow(
-        MENSAGEM_FORMA_NAO_CADASTRADA,
-      );
-
-      const vendaFinal = await service.obterPorId(venda.id);
-      expect(vendaFinal.valorPago).toBe(100); // nada foi alterado
-      // Só a venda à vista (100) entrou no caixa — o recebimento foi rejeitado, nenhum segundo movimento.
-      await fecharConferindoSaldo(caixa.id, 1100);
-    });
-
-    it("preserva operação histórica: baixarParcela SEM informar formaPagamento nunca revalida, mesmo com a forma da venda já fora das configurações", async () => {
-      const formaHistorica = `FormaHistoricaBaixa-${Date.now()}`;
-      await configuracoesService.adicionarItem("formasPagamento", formaHistorica, null);
-      const produto = await criarProdutoComEstoque(300, 5);
-      const vendedor = await criarVendedor();
-      const cliente = await criarCliente();
-      const caixa = await abrirCaixa();
-      const venda = await service.criar(
-        {
-          clienteId: cliente.id,
-          vendedorId: vendedor.id,
-          caixaId: caixa.id,
-          itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: formaHistorica, valor: 100 }],
-        },
-        null,
-      );
-      // Simula dado histórico: a forma deixou de existir em
-      // `configuracoes.formasPagamento` por algum outro meio que não
-      // `removerItem` (a proteção de exclusão da Fase 55.2 bloquearia a
-      // remoção normal enquanto a venda existir).
-      await connection
-        .collection<Configuracao>("configuracoes")
-        .updateOne({}, { $pull: { formasPagamento: formaHistorica, formasPagamentoNormalizadas: formaHistorica.toLowerCase() } });
-
-      const parcelaId = String(venda.parcelas[0]!._id);
-      // Omitir `formaPagamento` cai no fallback para `venda.formaPagamento` (a MESMA forma histórica) — nunca revalida.
-      const atualizada = await service.baixarParcela(venda.id, parcelaId, {}, null);
-      expect(atualizada.status).toBe("concluida");
-      expect(atualizada.parcelas[0]!.formaPagamento).toBe(formaHistorica);
-      await fecharConferindoSaldo(caixa.id, 1300);
-    });
-
-    it("reenviar em baixarParcela() a MESMA forma já registrada na venda (comparação normalizada) nunca revalida, mesmo se ela estiver fora das configurações", async () => {
-      const formaHistorica = `FormaMesmaGrafia-${Date.now()}`;
-      await configuracoesService.adicionarItem("formasPagamento", formaHistorica, null);
-      const produto = await criarProdutoComEstoque(300, 5);
-      const vendedor = await criarVendedor();
-      const cliente = await criarCliente();
-      const caixa = await abrirCaixa();
-      const venda = await service.criar(
-        {
-          clienteId: cliente.id,
-          vendedorId: vendedor.id,
-          caixaId: caixa.id,
-          itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: formaHistorica, valor: 100 }],
-        },
-        null,
-      );
-      await connection
-        .collection<Configuracao>("configuracoes")
-        .updateOne({}, { $pull: { formasPagamento: formaHistorica, formasPagamentoNormalizadas: formaHistorica.toLowerCase() } });
-
-      const parcelaId = String(venda.parcelas[0]!._id);
-      // Reenvia a MESMA forma, só com grafia diferente — normaliza para o
-      // MESMO valor já salvo na venda: não é uma mudança efetiva, não revalida.
-      const atualizada = await service.baixarParcela(venda.id, parcelaId, { formaPagamento: formaHistorica.toUpperCase() }, null);
-      expect(atualizada.status).toBe("concluida");
-      await fecharConferindoSaldo(caixa.id, 1300);
-    });
-
-    it("`modalidade` continua independente de `forma`: forma cadastrada + modalidade/adquirente inválidos é rejeitado pela regra de modalidade, nunca pela de forma", async () => {
-      const produto = await criarProdutoComEstoque(300, 10);
-      const vendedor = await criarVendedor();
-      const caixa = await abrirCaixa();
-
-      // "Crédito" está cadastrado em `configuracoes.formasPagamento` (beforeAll) — a
-      // rejeição abaixo tem que vir exclusivamente da regra de adquirente/modalidade
-      // (mensagem específica só em `errors[]`, não no `.message` top-level —
-      // comportamento pré-existente de `validarPagamentoEstruturado`, Etapa 10.4,
-      // fora do escopo desta fase; por isso aqui só confirmamos o TIPO do erro,
-      // nunca a confusão com a mensagem de forma de pagamento).
-      let erroCapturado: unknown;
-      try {
-        await service.criar(
-          {
-            vendedorId: vendedor.id,
-            caixaId: caixa.id,
-            itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-            pagamentos: [{ forma: "Crédito", valor: 300, modalidade: "credito", parcelas: 1 }], // sem adquirenteId
-          },
-          null,
+      for (const forma of ["Dinheiro", "dinheiro", "Pix", "Boleto", "CARTAO_DEBITO", "CARTAO_CREDITO", "  DINHEIRO  ", ""]) {
+        const motivo = await motivoDaRecusa(
+          service.criar({ vendedorId: vendedor.id, caixaId: caixa.id, itens: [item(produto)], pagamentos: [{ forma, valor: 100 }] }, null),
         );
-      } catch (erro) {
-        erroCapturado = erro;
+        expect(motivo).toContain("Forma de pagamento inválida");
       }
-      expect(erroCapturado).toBeInstanceOf(ApiException);
-      expect((erroCapturado as ApiException).message).not.toBe(MENSAGEM_FORMA_NAO_CADASTRADA);
+      expect(await estoqueDe(produto)).toBe(10);
+      expect(await connection.collection("vendas").countDocuments({ caixaId: caixa.id })).toBe(0);
       await fecharConferindoSaldo(caixa.id, 1000);
     });
 
-    it("`modalidade` continua independente de `forma`: modalidade/adquirente válidos não dispensam a validação de forma — forma inexistente ainda é rejeitada", async () => {
-      const produto = await criarProdutoComEstoque(300, 10);
+    it("DINHEIRO e PIX: sem adquirente e sempre em 1 parcela", async () => {
+      const adquirente = await criarAdquirente({ tabelaTarifas: [{ modalidade: "debito", parcelas: 1, percentual: 1 }] });
+      const produto = await criarProdutoComEstoque(100, 10);
       const vendedor = await criarVendedor();
       const caixa = await abrirCaixa();
-      const adquirente = await criarAdquirente({ tabelaTarifas: [{ modalidade: "credito", parcelas: 1, percentual: 3 }] });
-      const formaInexistente = `FormaComModalidadeValida-${Date.now()}`;
+      const base = { vendedorId: vendedor.id, caixaId: caixa.id, itens: [item(produto)] };
 
-      await expect(
-        service.criar(
-          {
-            vendedorId: vendedor.id,
-            caixaId: caixa.id,
-            itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-            pagamentos: [{ forma: formaInexistente, valor: 300, modalidade: "credito", adquirenteId: adquirente.id, parcelas: 1 }],
-          },
-          null,
+      for (const forma of ["DINHEIRO", "PIX"]) {
+        expect(await motivoDaRecusa(service.criar({ ...base, pagamentos: [{ forma, adquirenteId: adquirente.id, valor: 100 }] }, null))).toContain(
+          "Adquirente não deve ser informado",
+        );
+        expect(await motivoDaRecusa(service.criar({ ...base, pagamentos: [{ forma, parcelas: 2, valor: 100 }] }, null))).toContain("deve ser em 1 parcela");
+      }
+      const venda = await service.criar({ ...base, pagamentos: [{ forma: "PIX", valor: 100 }] }, null);
+      expect(venda.pagamentos[0]?.adquirenteId).toBeNull();
+      expect(venda.pagamentos[0]?.tarifaAplicada).toBeNull();
+      await fecharConferindoSaldo(caixa.id, 1100);
+    });
+
+    it("CARTAO_DE_DEBITO: exige adquirente ativa com tarifa de débito e exatamente 1 parcela", async () => {
+      const soCredito = await criarAdquirente({ tabelaTarifas: [{ modalidade: "credito", parcelas: 1, percentual: 3 }] });
+      const comDebito = await criarAdquirente({ tabelaTarifas: [{ modalidade: "debito", parcelas: 1, percentual: 1.2 }] });
+      const produto = await criarProdutoComEstoque(100, 10);
+      const vendedor = await criarVendedor();
+      const caixa = await abrirCaixa();
+      const base = { vendedorId: vendedor.id, caixaId: caixa.id, itens: [item(produto)] };
+
+      expect(await motivoDaRecusa(service.criar({ ...base, pagamentos: [{ forma: "CARTAO_DE_DEBITO", valor: 100 }] }, null))).toContain(
+        "Adquirente é obrigatório para pagamento no débito",
+      );
+      expect(
+        await motivoDaRecusa(service.criar({ ...base, pagamentos: [{ forma: "CARTAO_DE_DEBITO", adquirenteId: soCredito.id, valor: 100 }] }, null)),
+      ).toContain("Pagamento no débito não está configurado para esta adquirente");
+      expect(
+        await motivoDaRecusa(
+          service.criar({ ...base, pagamentos: [{ forma: "CARTAO_DE_DEBITO", adquirenteId: comDebito.id, parcelas: 2, valor: 100 }] }, null),
         ),
-      ).rejects.toThrow(MENSAGEM_FORMA_NAO_CADASTRADA);
+      ).toContain("Pagamento no débito deve ser em 1 parcela");
+
+      const venda = await service.criar({ ...base, pagamentos: [{ forma: "CARTAO_DE_DEBITO", adquirenteId: comDebito.id, valor: 100 }] }, null);
+      expect(venda.pagamentos[0]?.parcelas).toBe(1);
+      expect(venda.pagamentos[0]?.tarifaAplicada?.valorTarifa).toBe(1.2);
+      await fecharConferindoSaldo(caixa.id, 1100);
+    });
+
+    it("CARTAO_DE_CREDITO: aceita só as parcelas configuradas na adquirente (o limite é a tabela da adquirente)", async () => {
+      const adquirente = await criarAdquirente({
+        tabelaTarifas: [
+          { modalidade: "credito", parcelas: 1, percentual: 3 },
+          { modalidade: "credito", parcelas: 3, percentual: 5 },
+        ],
+      });
+      const produto = await criarProdutoComEstoque(100, 10);
+      const vendedor = await criarVendedor();
+      const caixa = await abrirCaixa();
+      const base = { vendedorId: vendedor.id, caixaId: caixa.id, itens: [item(produto)] };
+
+      expect(
+        await motivoDaRecusa(service.criar({ ...base, pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 4, valor: 100 }] }, null)),
+      ).toContain("Crédito em 4x não está configurado para esta adquirente");
+      expect(await motivoDaRecusa(service.criar({ ...base, pagamentos: [{ forma: "CARTAO_DE_CREDITO", parcelas: 1, valor: 100 }] }, null))).toContain(
+        "Adquirente é obrigatório para pagamento no crédito",
+      );
+      const venda = await service.criar(
+        { ...base, pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 3, valor: 100 }] },
+        null,
+      );
+      expect(venda.pagamentos[0]?.parcelas).toBe(3);
+      expect(venda.pagamentos[0]?.tarifaAplicada?.percentual).toBe(5);
+      await fecharConferindoSaldo(caixa.id, 1100);
+    });
+
+    it("FIADO: exige cliente, no máximo uma linha, sem adquirente, de 1 a 12 parcelas (12 aceito, 13 recusado)", async () => {
+      const adquirente = await criarAdquirente({ tabelaTarifas: [{ modalidade: "credito", parcelas: 1, percentual: 3 }] });
+      const produto = await criarProdutoComEstoque(120, 10);
+      const vendedor = await criarVendedor();
+      const cliente = await criarCliente();
+      const caixa = await abrirCaixa();
+      const base = { vendedorId: vendedor.id, caixaId: caixa.id, itens: [item(produto)] };
+
+      expect(await motivoDaRecusa(service.criar({ ...base, pagamentos: [{ forma: "FIADO", valor: 120 }] }, null))).toContain(
+        "Cliente é obrigatório para vendas com saldo pendente",
+      );
+      expect(
+        await motivoDaRecusa(
+          service.criar(
+            {
+              ...base,
+              clienteId: cliente.id,
+              pagamentos: [
+                { forma: "FIADO", valor: 60 },
+                { forma: "FIADO", valor: 60 },
+              ],
+            },
+            null,
+          ),
+        ),
+      ).toContain("no máximo uma linha FIADO");
+      expect(
+        await motivoDaRecusa(service.criar({ ...base, clienteId: cliente.id, pagamentos: [{ forma: "FIADO", adquirenteId: adquirente.id, valor: 120 }] }, null)),
+      ).toContain("Adquirente não deve ser informada para FIADO");
+      expect(
+        await motivoDaRecusa(service.criar({ ...base, clienteId: cliente.id, pagamentos: [{ forma: "FIADO", parcelas: 13, valor: 120 }] }, null)),
+      ).toContain("FIADO deve ter de 1 a 12 parcelas");
+      expect(await estoqueDe(produto)).toBe(10);
+
+      const venda = await service.criar({ ...base, clienteId: cliente.id, pagamentos: [{ forma: "FIADO", parcelas: 12, valor: 120 }] }, null);
+      expect(venda.parcelas).toHaveLength(12);
+      expect(venda.parcelas.every((p) => p.valor === 10)).toBe(true);
+      expect(venda.valorPago).toBe(0);
+      expect(venda.valorPendente).toBe(120);
+      expect(venda.pagamentos).toHaveLength(0);
+      expect(venda.formaPagamento).toBe("FIADO");
+      expect(await movimentosDaVenda(venda.id)).toHaveLength(0); // fiado nunca movimenta o caixa
       await fecharConferindoSaldo(caixa.id, 1000);
     });
 
-    it("uma venda com forma e modalidade válidas (crédito com adquirente/tarifa configurados) é criada normalmente — as duas regras convivem sem interferência", async () => {
-      const produto = await criarProdutoComEstoque(300, 10);
+    it("a soma das linhas, incluindo FIADO, precisa ser exatamente o valor final (nem a menos, nem a mais)", async () => {
+      const produto = await criarProdutoComEstoque(100, 10);
       const vendedor = await criarVendedor();
+      const cliente = await criarCliente();
       const caixa = await abrirCaixa();
-      const adquirente = await criarAdquirente({ tabelaTarifas: [{ modalidade: "credito", parcelas: 1, percentual: 3 }] });
+      const base = { clienteId: cliente.id, vendedorId: vendedor.id, caixaId: caixa.id, itens: [item(produto)] };
 
+      for (const pagamentos of [
+        [{ forma: "DINHEIRO", valor: 60 }],
+        [{ forma: "DINHEIRO", valor: 120 }],
+        [
+          { forma: "DINHEIRO", valor: 60 },
+          { forma: "FIADO", valor: 30 },
+        ],
+        [],
+      ]) {
+        expect(await motivoDaRecusa(service.criar({ ...base, pagamentos }, null))).toContain("deve ser igual ao valor final da venda (100.00)");
+      }
+      expect(await estoqueDe(produto)).toBe(10);
       const venda = await service.criar(
         {
-          vendedorId: vendedor.id,
-          caixaId: caixa.id,
-          itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Crédito", valor: 300, modalidade: "credito", adquirenteId: adquirente.id, parcelas: 1 }],
+          ...base,
+          pagamentos: [
+            { forma: "DINHEIRO", valor: 60 },
+            { forma: "FIADO", valor: 40 },
+          ],
         },
         null,
       );
-      expect(venda.pagamentos[0]!.forma).toBe("Crédito");
-      expect(venda.pagamentos[0]!.modalidade).toBe("credito");
-      expect(venda.pagamentos[0]!.tarifaAplicada?.percentual).toBe(3);
-      // O movimento de caixa sempre usa o valor BRUTO do pagamento (300), nunca o líquido pós-tarifa.
+      expect(venda.valorPago).toBe(60);
+      expect(venda.valorPendente).toBe(40);
+      await fecharConferindoSaldo(caixa.id, 1060);
+    });
+
+    it("troco: só DINHEIRO aceita troco (lista publicada); o valor da linha nunca passa do valor final", async () => {
+      const regras = listarFormasPagamento();
+      expect(regras.filter((r) => r.troco).map((r) => r.codigo)).toEqual(["DINHEIRO"]);
+      expect(regras.filter((r) => r.gaveta).map((r) => r.codigo)).toEqual(["DINHEIRO"]);
+      expect(regras.map((r) => r.codigo)).toEqual(["DINHEIRO", "PIX", "CARTAO_DE_DEBITO", "CARTAO_DE_CREDITO", "FIADO"]);
+      expect(regras.find((r) => r.codigo === "FIADO")?.parcelasMax).toBe(12);
+      expect(regras.find((r) => r.codigo === "CARTAO_DE_CREDITO")?.parcelasMax).toBeNull();
+
+      // O troco é calculado no PDV: a linha DINHEIRO chega com o valor da venda, nunca com o valor entregue pela cliente.
+      const produto = await criarProdutoComEstoque(100, 5);
+      const vendedor = await criarVendedor();
+      const caixa = await abrirCaixa();
+      expect(
+        await motivoDaRecusa(service.criar({ vendedorId: vendedor.id, caixaId: caixa.id, itens: [item(produto)], pagamentos: [{ forma: "DINHEIRO", valor: 150 }] }, null)),
+      ).toContain("deve ser igual ao valor final");
+      await fecharConferindoSaldo(caixa.id, 1000);
+    });
+
+    it("FIADO é recusado no recebimento posterior e na baixa de parcela; as formas recebidas gravam o código e entram no caixa", async () => {
+      const produto = await criarProdutoComEstoque(200, 5);
+      const vendedor = await criarVendedor();
+      const cliente = await criarCliente();
+      const caixa = await abrirCaixa();
+      const venda = await service.criar(
+        { clienteId: cliente.id, vendedorId: vendedor.id, caixaId: caixa.id, itens: [item(produto)], pagamentos: [{ forma: "FIADO", parcelas: 2, valor: 200 }] },
+        null,
+      );
+      const parcelaId = String(venda.parcelas[0]!._id);
+
+      expect(await motivoDaRecusa(service.receberPagamento(venda.id, { forma: "FIADO", valor: 50, idempotencyKey: `fiado-rec-${venda.id}` }, null))).toContain(
+        "FIADO só é aceito na criação da venda",
+      );
+      expect(await motivoDaRecusa(service.receberPagamento(venda.id, { forma: "Dinheiro", valor: 50, idempotencyKey: `txt-rec-${venda.id}` }, null))).toContain(
+        "Forma de pagamento inválida",
+      );
+      expect(
+        await motivoDaRecusa(service.baixarParcela(venda.id, parcelaId, { formaPagamento: "FIADO" as never, idempotencyKey: `fiado-bx-${venda.id}` }, null)),
+      ).toContain("FIADO só é aceito na criação da venda");
+      expect(
+        await motivoDaRecusa(service.baixarParcela(venda.id, parcelaId, { idempotencyKey: `sem-forma-${venda.id}` } as never, null)),
+      ).toContain("Forma de pagamento inválida");
+
+      const recebida = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 50, idempotencyKey: `rec-${venda.id}` }, null);
+      expect(recebida.pagamentos.at(-1)?.forma).toBe("DINHEIRO");
+      expect(recebida.pagamentos.at(-1)?.modalidade).toBe("dinheiro");
+      const baixada = await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "PIX", idempotencyKey: `bx-${venda.id}` }, null);
+      expect(baixada.parcelas[0]?.formaPagamento).toBe("PIX");
+      const formasNoCaixa = (await movimentosDaVenda(venda.id)).map((m) => m["formaPagamento"]).sort();
+      expect(formasNoCaixa).toEqual(["DINHEIRO", "PIX"]);
+      await fecharConferindoSaldo(caixa.id, 1150);
+    });
+
+    it("cancelamento de venda inteiramente fiada, depois de um recebimento: o estorno sai na forma recebida, nunca em FIADO", async () => {
+      const produto = await criarProdutoComEstoque(100, 5);
+      const vendedor = await criarVendedor();
+      const cliente = await criarCliente();
+      const caixa = await abrirCaixa();
+      const venda = await service.criar(
+        { clienteId: cliente.id, vendedorId: vendedor.id, caixaId: caixa.id, itens: [item(produto)], pagamentos: [{ forma: "FIADO", valor: 100 }] },
+        null,
+      );
+      await service.receberPagamento(venda.id, { forma: "PIX", valor: 40, idempotencyKey: `rec-cancel-${venda.id}` }, null);
+      await service.cancelar(venda.id, { tipo: "integral", motivo: "Desistência" }, null);
+
+      const estorno = (await movimentosDaVenda(venda.id)).find((m) => m["tipo"] === "cancelamento");
+      expect(estorno?.["formaPagamento"]).toBe("PIX");
+      expect(estorno?.["valor"]).toBe(40);
+      await fecharConferindoSaldo(caixa.id, 1000);
+    });
+
+    it("leitura de registros antigos: texto conhecido sai como código, desconhecido sai como está marcado como antigo; o documento gravado e a modalidade não mudam", async () => {
+      const produto = await criarProdutoComEstoque(100, 5);
+      const vendedor = await criarVendedor();
+      const cliente = await criarCliente();
+      const caixa = await abrirCaixa();
+      const venda = await service.criar(
+        {
+          clienteId: cliente.id,
+          vendedorId: vendedor.id,
+          caixaId: caixa.id,
+          itens: [item(produto)],
+          pagamentos: [
+            { forma: "DINHEIRO", valor: 50 },
+            { forma: "PIX", valor: 30 },
+            { forma: "FIADO", valor: 20 },
+          ],
+        },
+        null,
+      );
+      // Simula uma venda gravada ANTES da Fase 5.1 (texto livre), direto no banco.
+      const colecao = connection.collection("vendas");
+      await colecao.updateOne(
+        { _id: new Types.ObjectId(venda.id) },
+        {
+          $set: {
+            formaPagamento: "Dinheiro",
+            "pagamentos.0.forma": "  dinheiro ",
+            "pagamentos.0.modalidade": null,
+            "pagamentos.1.forma": "Vale-presente",
+            "pagamentos.1.modalidade": "pix",
+            "parcelas.0.formaPagamento": "Crédito",
+          },
+        },
+      );
+
+      const json = (await service.obterPorId(venda.id)).toJSON() as unknown as {
+        formaPagamento: string;
+        formaPagamentoAntiga: boolean;
+        pagamentos: { forma: string; formaAntiga: boolean; modalidade: string | null }[];
+        parcelas: { formaPagamento: string | null; formaPagamentoAntiga: boolean }[];
+      };
+      expect([json.formaPagamento, json.formaPagamentoAntiga]).toEqual(["DINHEIRO", false]);
+      expect(json.pagamentos.map((p) => [p.forma, p.formaAntiga, p.modalidade])).toEqual([
+        ["DINHEIRO", false, null],
+        ["Vale-presente", true, "pix"],
+      ]);
+      expect([json.parcelas[0]?.formaPagamento, json.parcelas[0]?.formaPagamentoAntiga]).toEqual(["CARTAO_DE_CREDITO", false]);
+
+      const cru = await colecao.findOne({ _id: new Types.ObjectId(venda.id) });
+      expect(cru?.["formaPagamento"]).toBe("Dinheiro");
+      expect(cru?.["pagamentos"][0].forma).toBe("  dinheiro ");
+      expect(cru?.["pagamentos"][1].forma).toBe("Vale-presente");
+      expect(cru?.["pagamentos"][1].modalidade).toBe("pix");
+      await fecharConferindoSaldo(caixa.id, 1080);
+    });
+
+    it("filtro e busca: o código também encontra a venda antiga gravada com o texto equivalente; as opções do filtro agrupam por código", async () => {
+      const produto = await criarProdutoComEstoque(100, 5);
+      const vendedor = await criarVendedor();
+      const caixa = await abrirCaixa();
+      const nova = await service.criar({ vendedorId: vendedor.id, caixaId: caixa.id, itens: [item(produto)], pagamentos: [{ forma: "DINHEIRO", valor: 100 }] }, null);
+      const antiga = await service.criar({ vendedorId: vendedor.id, caixaId: caixa.id, itens: [item(produto)], pagamentos: [{ forma: "DINHEIRO", valor: 100 }] }, null);
+      const cartao = await service.criar({ vendedorId: vendedor.id, caixaId: caixa.id, itens: [item(produto)], pagamentos: [{ forma: "PIX", valor: 100 }] }, null);
+      await connection.collection("vendas").updateOne({ _id: new Types.ObjectId(antiga.id) }, { $set: { formaPagamento: "Dinheiro" } });
+      await connection.collection("vendas").updateOne({ _id: new Types.ObjectId(cartao.id) }, { $set: { formaPagamento: "CARTAO_DE_CREDITO" } });
+
+      const porDinheiro = await service.listar(queryPadrao({ pagamento: ["DINHEIRO"], limit: 100 }));
+      const ids = porDinheiro.data.map((v) => v.id);
+      expect(ids).toContain(nova.id);
+      expect(ids).toContain(antiga.id);
+      expect(ids).not.toContain(cartao.id);
+      const opcoes = porDinheiro.facets["pagamento"] ?? [];
+      expect(opcoes.some((o) => o.valor === "Dinheiro")).toBe(false);
+      expect(opcoes.find((o) => o.valor === "DINHEIRO")?.count).toBeGreaterThanOrEqual(2);
+
+      const busca = await service.listar(queryPadrao({ busca: "cartão", limit: 100 }));
+      expect(busca.data.map((v) => v.id)).toContain(cartao.id);
       await fecharConferindoSaldo(caixa.id, 1300);
     });
   });
 
-  /**
-   * Fase 56.3.2 — esgotamento das tentativas de
-   * `VendasRepository.salvarComRetentativa` (mesmo comportamento da Fase
-   * 56.3.1 em Produtos). A operação sob teste é um `receberPagamento`; durante
-   * cada pausa, um `receberPagamento` concorrente REAL na mesma venda avança o
-   * `__v`. A leitura prévia do service (fora do retry) não conta como tentativa.
-   */
   describe("conflito de versão no salvarComRetentativa (Fase 56.3.2)", () => {
     const MENSAGEM_CONFLITO = "Não foi possível salvar as alterações: a venda foi modificada por outra operação simultânea. Tente novamente.";
     // `VendasRepository` é provido por Vendas, Caixas, Clientes e Vendedores, e no grafo de
@@ -6539,7 +6647,7 @@ describe("VendasService (integração — MongoDB real)", () => {
             vendedorId: vendedor.id,
             caixaId: caixa.id,
             itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-            pagamentos: [{ forma: "Dinheiro", valor: 500 }],
+            pagamentos: [{ forma: "DINHEIRO", valor: 500 }, { forma: "FIADO", valor: 500 }],
           },
           null,
         );
@@ -6565,8 +6673,8 @@ describe("VendasService (integração — MongoDB real)", () => {
         const { resultado, tentativas } = await executarComConflitosDeVersao(
           repositorio,
           1,
-          () => service.receberPagamento(venda.id, { forma: "Dinheiro", valor: 100 }, null),
-          () => service.receberPagamento(venda.id, { forma: "Dinheiro", valor: 50 }, null),
+          () => service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 100 }, null),
+          () => service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 50 }, null),
         );
         expect(resultado.ok).toBe(true);
         expect(tentativas).toBe(2);
@@ -6586,8 +6694,8 @@ describe("VendasService (integração — MongoDB real)", () => {
         const { resultado, tentativas } = await executarComConflitosDeVersao(
           repositorio,
           3,
-          () => service.receberPagamento(venda.id, { forma: "Dinheiro", valor: 100 }, null),
-          () => service.receberPagamento(venda.id, { forma: "Dinheiro", valor: 50 }, null),
+          () => service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 100 }, null),
+          () => service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 50 }, null),
         );
         expect(resultado.ok).toBe(false);
         const erro = erroDe(resultado);
@@ -6632,8 +6740,8 @@ describe("VendasService (integração — MongoDB real)", () => {
         const { resultado, tentativas } = await executarComConflitosDeVersao(
           repositorio,
           1,
-          () => service.receberPagamento(venda.id, { forma: "Dinheiro", valor: 300 }, null),
-          () => service.receberPagamento(venda.id, { forma: "Dinheiro", valor: 300 }, null), // pendente cai para 200
+          () => service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 300 }, null),
+          () => service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 300 }, null), // pendente cai para 200
         );
         expect(resultado.ok).toBe(false);
         const erro = erroDe(resultado);
@@ -6704,7 +6812,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade }],
-          pagamentos: [{ forma: "Dinheiro", valor: 100 * quantidade }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 100 * quantidade }],
         },
         null,
       );
@@ -6724,7 +6832,7 @@ describe("VendasService (integração — MongoDB real)", () => {
             { produtoId: a.produtoId, varianteId: a.varianteId, tamanhoId: a.tamanhoId, quantidade: 2 },
             { produtoId: b.produtoId, varianteId: b.varianteId, tamanhoId: b.tamanhoId, quantidade: 1 },
           ],
-          pagamentos: [{ forma: "Dinheiro", valor: 250 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 250 }],
         },
         null,
       );
@@ -6966,7 +7074,7 @@ describe("VendasService (integração — MongoDB real)", () => {
         vendedorId: vendedor.id,
         caixaId,
         itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-        pagamentos: [{ forma: "Dinheiro", valor: 100 }],
+        pagamentos: [{ forma: "DINHEIRO", valor: 100 }],
       };
       const primeira = await service.criar(dados, null);
       const venda = await service.criar(dados, null);
@@ -7050,7 +7158,7 @@ describe("VendasService (integração — MongoDB real)", () => {
               vendedorId: vendedor.id,
               caixaId: caixa.id,
               itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 2 }],
-              pagamentos: [{ forma: "Dinheiro", valor: 200 }],
+              pagamentos: [{ forma: "DINHEIRO", valor: 200 }],
             },
             null,
           );
@@ -7402,7 +7510,7 @@ describe("VendasService (integração — MongoDB real)", () => {
         vendedorId: vendedor.id,
         caixaId,
         itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 2 }],
-        pagamentos: [{ forma: "Dinheiro", valor: 100 }],
+        pagamentos: [{ forma: "DINHEIRO", valor: 100 }],
       };
       await service.criar(dados, null);
       const venda = await service.criar(dados, null);

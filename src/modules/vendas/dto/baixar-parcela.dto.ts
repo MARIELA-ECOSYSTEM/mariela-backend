@@ -1,33 +1,28 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { Type } from "class-transformer";
 import { IsIn, IsInt, IsNotEmpty, IsNumber, IsOptional, IsPositive, IsString, Max, MaxLength, Min } from "class-validator";
-import { MODALIDADES_PAGAMENTO, type ModalidadePagamento } from "../vendas.constants.js";
+import {
+  FORMAS_PAGAMENTO_RECEBIMENTO,
+  LIMITE_PARCELAS_CREDITO,
+  MENSAGEM_FORMA_RECEBIMENTO_INVALIDA,
+  type FormaPagamentoRecebimento,
+} from "../formas-pagamento.js";
 
 /**
- * Espelha `BaixaParcelaPayload` (`src/types/venda.ts`). `formaPagamento`
- * (campo legado) continua funcionando sozinho — payload
- * `{ formaPagamento, idempotencyKey }` segue aceito exatamente como antes
- * (Etapa 10.11 é ADITIVA); um `{}` totalmente vazio não é mais aceito a
- * partir da Etapa 10.22 (ver `idempotencyKey` abaixo — passou a ser
- * obrigatória).
+ * Espelha `BaixaParcelaPayload` (`src/types/venda.ts`).
  *
- * Campos novos (Etapa 10.11) — todos opcionais, mesma forma de
- * `PagamentoVendaPdvDto`/`RegistrarRecebimentoDto`: quando `modalidade` é
- * informada, `VendasService.baixarParcela` reaproveita
- * `validarPagamentoEstruturado` (mesma regra de dinheiro/PIX/débito/crédito
- * já usada por `criar()`/`receberPagamento()` — nenhuma duplicação). Sem
- * `modalidade`, o comportamento é o legado: `tarifaAplicada` fica `null`.
+ * Fase 5.1 — `formaPagamento` passou a ser OBRIGATÓRIA e um dos códigos fechados de `formas-pagamento.ts`, menos FIADO.
+ * Antes, ausente = "a forma já registrada na venda"; com a forma fechada esse atalho deixou de existir (a forma da
+ * venda pode ser FIADO, ou um texto histórico, e nenhum dos dois pode quitar uma parcela). O Backoffice já envia a
+ * forma em toda baixa desde a v0.1.7. A modalidade técnica deixou de ser informada: decorre da forma.
  *
- * `valor`, quando informado, é validado contra o valor da própria parcela
- * (uma parcela é quitada por inteiro ou não é quitada — ver relatório da
- * Etapa 10.11 sobre por que não existe baixa parcial de uma parcela).
+ * `valor`, quando informado, é validado contra o valor da própria parcela (uma parcela é quitada por inteiro ou não é
+ * quitada — ver relatório da Etapa 10.11 sobre por que não existe baixa parcial de uma parcela).
  */
 export class BaixarParcelaDto {
-  @ApiPropertyOptional({ description: "Ausente = mantém a forma de pagamento já registrada na venda." })
-  @IsOptional()
-  @IsString()
-  @MaxLength(60)
-  formaPagamento?: string;
+  @ApiProperty({ enum: FORMAS_PAGAMENTO_RECEBIMENTO, example: "PIX" })
+  @IsIn(FORMAS_PAGAMENTO_RECEBIMENTO, { message: MENSAGEM_FORMA_RECEBIMENTO_INVALIDA })
+  formaPagamento!: FormaPagamentoRecebimento;
 
   @ApiPropertyOptional({ description: "Deve corresponder exatamente ao valor da parcela quando informado." })
   @IsOptional()
@@ -36,22 +31,17 @@ export class BaixarParcelaDto {
   @IsPositive({ message: "Valor deve ser maior que zero." })
   valor?: number;
 
-  @ApiPropertyOptional({ enum: MODALIDADES_PAGAMENTO, example: "credito" })
-  @IsOptional()
-  @IsIn(MODALIDADES_PAGAMENTO, { message: 'Modalidade deve ser "dinheiro", "pix", "debito" ou "credito".' })
-  modalidade?: ModalidadePagamento;
-
-  @ApiPropertyOptional({ description: "Obrigatório quando modalidade é débito ou crédito." })
+  @ApiPropertyOptional({ description: "Obrigatório nos cartões (débito e crédito); proibido nas demais formas." })
   @IsOptional()
   @IsString()
   adquirenteId?: string;
 
-  @ApiPropertyOptional({ example: 1, minimum: 1, maximum: 24 })
+  @ApiPropertyOptional({ example: 1, minimum: 1, maximum: LIMITE_PARCELAS_CREDITO, description: "Crédito: até o limite da adquirente. Demais: 1." })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(1)
-  @Max(24)
+  @Max(LIMITE_PARCELAS_CREDITO)
   parcelas?: number;
 
   @ApiPropertyOptional()
@@ -61,14 +51,9 @@ export class BaixarParcelaDto {
   observacao?: string;
 
   /**
-   * Etapa 10.22 — OBRIGATÓRIA (era opcional até esta etapa): operação
-   * financeira administrativa, sem proteção nenhuma contra duplo-clique/retry
-   * de rede sem uma chave. O Backoffice já sempre envia esta chave desde a
-   * Etapa 18.30 (`gerarIdempotencyKey()`, `vendas.$id.tsx`) — esta mudança
-   * não quebra o contrato real com o frontend, só fecha a lacuna de quem
-   * chamasse a API diretamente sem ela. Tipo TS permanece opcional de
-   * propósito (`?:`), não `!:` — `VendasService.baixarParcela` também é
-   * chamado internamente (testes, reconciliação) fora do `ValidationPipe`.
+   * Etapa 10.22 — OBRIGATÓRIA: operação financeira administrativa, sem proteção nenhuma contra duplo-clique/retry de
+   * rede sem uma chave. Tipo TS permanece opcional de propósito (`?:`) — `VendasService.baixarParcela` também é chamado
+   * internamente (testes, reconciliação) fora do `ValidationPipe`.
    */
   @ApiProperty({ description: "Protege contra retry duplicado — obrigatória desde a Etapa 10.22." })
   @IsString()

@@ -1,8 +1,12 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { Type } from "class-transformer";
-import { IsNotEmpty, IsNumber, IsOptional, IsString, MaxLength, Min } from "class-validator";
+import { IsIn, IsNotEmpty, IsNumber, IsOptional, IsString, MaxLength, Min } from "class-validator";
+import { FORMAS_PAGAMENTO_RECEBIMENTO, MENSAGEM_FORMA_RECEBIMENTO_INVALIDA, type FormaPagamentoRecebimento } from "../../vendas/formas-pagamento.js";
 
-/** Espelha `EntradaCaixaPayload` (`src/types/caixa.ts`). */
+/**
+ * Espelha `EntradaCaixaPayload` (`src/types/caixa.ts`). Fase 5.1 — `formaPagamento` é um dos códigos fechados de
+ * `formas-pagamento.ts`, menos FIADO (fiado nunca movimenta o caixa).
+ */
 export class EntradaCaixaDto {
   @ApiProperty({ example: "Suprimento de troco" })
   @IsString()
@@ -16,11 +20,9 @@ export class EntradaCaixaDto {
   @Min(0.01, { message: "O valor deve ser maior que zero." })
   valor!: number;
 
-  @ApiProperty({ example: "Dinheiro" })
-  @IsString()
-  @IsNotEmpty({ message: "Informe a forma de pagamento." })
-  @MaxLength(60)
-  formaPagamento!: string;
+  @ApiProperty({ enum: FORMAS_PAGAMENTO_RECEBIMENTO, example: "DINHEIRO" })
+  @IsIn(FORMAS_PAGAMENTO_RECEBIMENTO, { message: MENSAGEM_FORMA_RECEBIMENTO_INVALIDA })
+  formaPagamento!: FormaPagamentoRecebimento;
 
   @ApiPropertyOptional({
     nullable: true,

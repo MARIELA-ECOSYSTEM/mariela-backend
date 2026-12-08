@@ -3,9 +3,8 @@ import { InjectModel } from "@nestjs/mongoose";
 import type { ClientSession, Model, Types } from "mongoose";
 import { ApiException } from "../../common/exceptions/api.exception.js";
 import type { ApiFacets, ApiMeta } from "../../common/types/api-response.interface.js";
-import { ConfiguracoesRepository } from "../configuracoes/configuracoes.repository.js";
-import { normalizarFormaPagamento } from "../produtos/utils/normalizacao.util.js";
 import { SequenciasService } from "../sequencias/sequencias.service.js";
+import { codigoDaForma, ehFormaPagamentoRecebimento, formaPagamentoParaResposta, MENSAGEM_FORMA_RECEBIMENTO_INVALIDA } from "../vendas/formas-pagamento.js";
 import type { VendaDocument } from "../vendas/schemas/venda.schema.js";
 import { VendasRepository } from "../vendas/vendas.repository.js";
 import {
@@ -156,9 +155,6 @@ export class CaixasService {
     private readonly movimentosRepository: MovimentosCaixaRepository,
     private readonly vendasRepository: VendasRepository,
     private readonly sequenciasService: SequenciasService,
-    // Fase 55.2 — validar `formaPagamento` contra `configuracoes.formasPagamento`
-    // em movimentações manuais (`registrarMovimento`).
-    private readonly configuracoesRepository: ConfiguracoesRepository,
     @InjectModel(EventoCaixa.name) private readonly eventoModel: Model<EventoCaixaDocument>,
   ) {}
 
@@ -391,6 +387,11 @@ export class CaixasService {
     observacao: string;
     idempotencyKey?: string | null;
   }, sessao?: ClientSession): Promise<void> {
+    // Fase 5.1 — invariante: FIADO nunca movimenta o caixa. `VendasService` só repassa formas de pagamentos RECEBIDOS
+    // (a linha FIADO nunca vira `PagamentoVenda`); chegar aqui com FIADO é um erro de programação, nunca do usuário.
+    if (codigoDaForma(dados.formaPagamento) === "FIADO") {
+      throw new Error(`Movimento de caixa com forma FIADO recusado (venda ${dados.vendaCodigo}).`);
+    }
     // Fase 60.4.3.4.15 (F04) — com `sessao` (criação de venda): leitura e gravação na transação da venda; quem chama
     // já travou o caixa aberto nela (`CaixasRepository.travarAbertoNaTransacao`), então a verificação posterior com
     // compensação (`garantirCaixaAindaAbertoOuReverter`) não se aplica — a atomicidade é da transação.
@@ -438,12 +439,11 @@ export class CaixasService {
     const caixa = await this.caixasRepository.encontrarPorIdOuFalhar(caixaId);
     this.exigirAberto(caixa);
 
-    // Fase 55.2 — antes de qualquer gravação: toda movimentação manual
-    // introduz um vínculo novo com a forma de pagamento informada (nunca um
-    // valor histórico herdado, diferente de `registrarMovimentoDeVenda`, que
-    // só repassa uma forma já validada pelo fluxo de Vendas — ver seção 6.3
-    // do relatório da Fase 55.2).
-    await this.validarFormaPagamentoCadastrada(dto.formaPagamento);
+    // Fase 5.1 — antes de qualquer gravação: a forma é um código fechado, nunca FIADO (fiado não movimenta o caixa).
+    // Validada também aqui, e não só no DTO: o serviço é chamado fora do `ValidationPipe` (testes e outros módulos).
+    if (!ehFormaPagamentoRecebimento(dto.formaPagamento)) {
+      throw ApiException.validation(MENSAGEM_FORMA_RECEBIMENTO_INVALIDA, [{ field: "formaPagamento", message: MENSAGEM_FORMA_RECEBIMENTO_INVALIDA }]);
+    }
 
     const valor = arredondar(dto.valor);
     const motivo = tipo === "sangria" ? (dto as SaidaCaixaDto).motivo.trim() : null;
@@ -457,7 +457,7 @@ export class CaixasService {
       referencia: null,
       vendaId: null,
       vendaCodigo: null,
-      formaPagamento: dto.formaPagamento.trim(),
+      formaPagamento: dto.formaPagamento,
       valor,
       sentido: SENTIDO_POR_TIPO[tipo],
       observacao: dto.observacao?.trim() ?? "",
@@ -582,29 +582,6 @@ export class CaixasService {
   }
 
   /**
-   * Fase 55.2 — mesmo papel/mesma mensagem de
-   * `VendasService.validarFormaPagamentoCadastrada` (ver lá a justificativa
-   * de não compartilhar a implementação entre os dois serviços — mesmo
-   * princípio já aplicado a `validarCorCadastrada`/`validarTamanhoCadastrado`/
-   * `validarCategoriaCadastrada`, nunca unificadas numa função genérica
-   * única). Usada SÓ por `registrarMovimento` (entrada/saída manual) — nunca
-   * por `registrarMovimentoDeVenda`, que sempre repassa uma forma já
-   * validada pelo fluxo de Vendas (confirmado pelos 4 chamadores reais em
-   * `VendasService`, todos usando `pagamento.forma`/`atual.formaPagamento`
-   * de um documento já persistido).
-   */
-  private async validarFormaPagamentoCadastrada(forma: string): Promise<void> {
-    const configuracao = await this.configuracoesRepository.obter();
-    const formaNormalizada = normalizarFormaPagamento(forma);
-    const existe = configuracao.formasPagamento.some((item) => normalizarFormaPagamento(item) === formaNormalizada);
-    if (!existe) {
-      const mensagem =
-        "Esta forma de pagamento não está cadastrada nas configurações da loja. Cadastre a forma de pagamento antes de utilizá-la em uma operação financeira.";
-      throw ApiException.validation(mensagem, [{ field: "formaPagamento", message: mensagem }]);
-    }
-  }
-
-  /**
    * Camada de CONSULTA (Etapa 18.2, princípio "Vendas = autoridade
    * comercial"): resolve as vendas distintas referenciadas pelos movimentos
    * `venda`/`cancelamento` deste caixa. Nunca duplica dado de Venda no
@@ -645,7 +622,7 @@ export class CaixasService {
       valorDevolvido: venda.valorDevolvido,
       temPromocao: venda.temPromocao,
       temDesconto: venda.temDesconto,
-      formaPagamento: venda.formaPagamento,
+      ...formaPagamentoParaResposta(venda.formaPagamento),
       totalParcelas: venda.totalParcelas,
       parcelasPagas: venda.parcelasPagas,
       status: venda.status,

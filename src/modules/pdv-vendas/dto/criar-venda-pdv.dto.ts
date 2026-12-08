@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { plainToInstance, Transform, Type } from "class-transformer";
-import { ArrayMinSize, IsArray, IsInt, IsNotEmpty, IsOptional, IsString, Min, ValidateNested } from "class-validator";
+import { ArrayMinSize, IsArray, IsNotEmpty, IsOptional, IsString, ValidateNested } from "class-validator";
 import { DescontoDto } from "./desconto-pdv.dto.js";
 import { ItemVendaPdvDto } from "./item-venda-pdv.dto.js";
 import { PagamentoVendaPdvDto } from "./pagamento-venda-pdv.dto.js";
@@ -65,18 +65,16 @@ export class CriarVendaPdvDto {
   @ValidateNested()
   descontoVenda?: DescontoDto;
 
+  /**
+   * Fase 5.1 — as linhas somam EXATAMENTE o valor final da venda, incluindo a linha FIADO (o saldo que a cliente fica
+   * devendo, com as suas parcelas em `parcelas`). `totalParcelas` deixou de existir: o parcelamento do saldo vem da
+   * própria linha FIADO.
+   */
   @ApiProperty({ type: [PagamentoVendaPdvDto] })
   @IsArray()
   @ValidateNested({ each: true })
   @Type(() => PagamentoVendaPdvDto)
   pagamentos!: PagamentoVendaPdvDto[];
-
-  @ApiPropertyOptional({ example: 1, minimum: 1 })
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  @Min(1)
-  totalParcelas?: number;
 
   @ApiPropertyOptional()
   @IsOptional()

@@ -8,65 +8,16 @@ import { mongooseModuloDeTeste } from "../../test-utils/mongo-teste.util.js";
 import { garantirItemConfiguracao } from "../../test-utils/configuracoes-teste.util.js";
 import { liberarTudo, novoPonto, type PontoDeParada } from "../../test-utils/barreira.util.js";
 import { ApiException } from "../../common/exceptions/api.exception.js";
-import { CaixasService } from "../caixas/caixas.service.js";
-import { MovimentoCaixa, type MovimentoCaixaDocument } from "../caixas/schemas/movimento-caixa.schema.js";
 import type { CriarProdutoDto } from "../produtos/dto/criar-produto.dto.js";
 import { ProdutosRepository } from "../produtos/produtos.repository.js";
 import { ProdutosService } from "../produtos/produtos.service.js";
-import { normalizarCor, normalizarFormaPagamento, normalizarTamanho } from "../produtos/utils/normalizacao.util.js";
-import { SequenciasService } from "../sequencias/sequencias.service.js";
-import { Venda, type PagamentoVenda, type ParcelaVenda, type VendaDocument } from "../vendas/schemas/venda.schema.js";
-import { VendasService } from "../vendas/vendas.service.js";
+import { normalizarCor, normalizarTamanho } from "../produtos/utils/normalizacao.util.js";
 import { VendedoresService } from "../vendedores/vendedores.service.js";
 import { ConfiguracoesModule } from "./configuracoes.module.js";
 import { ConfiguracoesRepository } from "./configuracoes.repository.js";
 import { ConfiguracoesService } from "./configuracoes.service.js";
 import type { AtualizarLojaDto } from "./dto/atualizar-loja.dto.js";
 import type { Configuracao, ConfiguracaoDocument } from "./schemas/configuracao.schema.js";
-
-let contadorVenda = 0;
-/** Documento MÍNIMO válido de Venda, inserido via o próprio Model do Mongoose (defaults do schema aplicados) — usado SÓ para testar os vínculos de forma de pagamento, nunca para exercitar regra de negócio de Vendas (isso é feito em `vendas.service.spec.ts`). */
-/**
- * Fase 55.9 — formato de ENTRADA da fixture (o que `Model.create` grava), não o
- * tipo hidratado: em `Venda`, `pagamentos`/`parcelas` são `DocumentArray`, mas
- * a fixture passa objetos simples (antes forçados com `as never`).
- */
-type DadosVendaFixture = Omit<Partial<Venda>, "pagamentos" | "parcelas"> & {
-  pagamentos?: Partial<PagamentoVenda>[];
-  parcelas?: Partial<ParcelaVenda>[];
-};
-
-function dadosVendaMinima(extra: DadosVendaFixture = {}): DadosVendaFixture {
-  contadorVenda += 1;
-  const sufixo = `${Date.now()}-${contadorVenda}`;
-  return {
-    codigo: `VENDA-CONFIG-TESTE-${sufixo}`,
-    numero: `9${String(contadorVenda).padStart(5, "0")}`,
-    dataVenda: new Date(),
-    clienteNome: "Consumidor final",
-    vendedorId: "000000000000000000000001",
-    vendedorNome: "Vendedora Teste",
-    totalItens: 1,
-    valorBruto: 100,
-    valorFinal: 100,
-    formaPagamento: "SemVinculoFormaPagamento",
-    ...extra,
-  };
-}
-
-function dadosMovimentoMinimo(extra: Partial<MovimentoCaixa> = {}): Partial<MovimentoCaixa> {
-  return {
-    caixaId: new Types.ObjectId(),
-    dataHora: new Date(),
-    tipo: "injecao",
-    origem: "manual",
-    descricao: "Movimento de teste (vínculo de forma de pagamento)",
-    formaPagamento: "SemVinculoFormaPagamento",
-    valor: 10,
-    sentido: "entrada",
-    ...extra,
-  } as Partial<MovimentoCaixa>;
-}
 
 function payloadProduto(sufixo: string, extra: Partial<CriarProdutoDto> = {}): CriarProdutoDto {
   return {
@@ -110,8 +61,6 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
   let service: ConfiguracoesService;
   let produtosService: ProdutosService;
   let connection: Connection;
-  let vendaModel: Model<VendaDocument>;
-  let movimentoModel: Model<MovimentoCaixaDocument>;
 
   beforeAll(async () => {
     moduleRef = await Test.createTestingModule({
@@ -123,22 +72,12 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
     // produtos/variantes de teste da seção de vínculo.
     produtosService = moduleRef.get(ProdutosService);
     connection = moduleRef.get(getConnectionToken());
-    // Fase 55.2 — `ConfiguracoesModule` registra os próprios bindings dos
-    // models `Venda`/`MovimentoCaixa` (ver o módulo) só para a checagem de
-    // vínculo; reaproveitados aqui para montar os documentos mínimos de
-    // teste da seção de formaPagamento, sem precisar importar
-    // `VendasModule`/`CaixasModule` completos (que arrastariam Produtos/
-    // Clientes/Vendedores/Adquirentes só para inserir um documento simples).
-    vendaModel = moduleRef.get(getModelToken(Venda.name));
-    movimentoModel = moduleRef.get(getModelToken(MovimentoCaixa.name));
   });
 
   afterAll(async () => {
     await connection.collection<Configuracao>("configuracoes").deleteMany({});
     await connection.collection("eventos_configuracao").deleteMany({ usuarioId: { $in: [USUARIO_ID, USUARIO_AUDITORIA_ID] } });
     await connection.collection("produtos").deleteMany({ nome: /^Produto Config Teste / });
-    await connection.collection("vendas").deleteMany({ codigo: /^VENDA-CONFIG-TESTE-/ });
-    await connection.collection("movimentos_caixa").deleteMany({ descricao: "Movimento de teste (vínculo de forma de pagamento)" });
     await moduleRef.close();
   });
 
@@ -207,7 +146,7 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
   });
 
   describe("listas: adicionar/remover", () => {
-    it("adiciona categoria, tamanho, cor e forma de pagamento", async () => {
+    it("adiciona categoria, tamanho e cor", async () => {
       const chave = Date.now();
       const apos1 = await service.adicionarItem("categorias", `Vestidos-${chave}`, USUARIO_ID);
       expect(apos1.categorias).toContain(`Vestidos-${chave}`);
@@ -218,8 +157,6 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
       const apos3 = await service.adicionarItem("cores", `Azul-${chave}`, USUARIO_ID);
       expect(apos3.cores).toContain(`Azul-${chave}`);
 
-      const apos4 = await service.adicionarItem("formasPagamento", `PIX-${chave}`, USUARIO_ID);
-      expect(apos4.formasPagamento).toContain(`PIX-${chave}`);
     });
 
     it("aplica trim no valor antes de adicionar", async () => {
@@ -260,9 +197,9 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
 
     it("listas ficam vazias novamente após remover o único item — contrato permite listas vazias", async () => {
       const chave = `Sozinho-${Date.now()}`;
-      await service.adicionarItem("formasPagamento", chave, USUARIO_ID);
-      const apos = await service.removerItem("formasPagamento", chave, USUARIO_ID);
-      expect(apos.formasPagamento).not.toContain(chave);
+      await service.adicionarItem("cores", chave, USUARIO_ID);
+      const apos = await service.removerItem("cores", chave, USUARIO_ID);
+      expect(apos.cores).not.toContain(chave);
     });
   });
 
@@ -742,281 +679,6 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
     });
   });
 
-  describe("forma de pagamento: unicidade, proteção de exclusão e campo-espelho (Fase 55.2)", () => {
-    it("cadastra uma forma de pagamento normalmente", async () => {
-      const chave = `Vale-${Date.now()}`;
-      const resultado = await service.adicionarItem("formasPagamento", chave, USUARIO_ID);
-      expect(resultado.formasPagamento).toContain(chave);
-    });
-
-    it("rejeita cadastrar a mesma forma em minúsculas", async () => {
-      const chave = `Transferencia-${Date.now()}`;
-      await service.adicionarItem("formasPagamento", chave, USUARIO_ID);
-      await expect(service.adicionarItem("formasPagamento", chave.toLowerCase(), USUARIO_ID)).rejects.toThrow(ApiException);
-
-      const final = await service.obter();
-      expect(final.formasPagamento).toContain(chave);
-      expect(final.formasPagamento).not.toContain(chave.toLowerCase());
-    });
-
-    it("rejeita cadastrar a mesma forma em MAIÚSCULAS", async () => {
-      const chave = `Cheque-${Date.now()}`;
-      await service.adicionarItem("formasPagamento", chave, USUARIO_ID);
-      await expect(service.adicionarItem("formasPagamento", chave.toUpperCase(), USUARIO_ID)).rejects.toThrow(ApiException);
-    });
-
-    it("rejeita cadastrar a mesma forma com acentuação diferente ('Débito Á vista' vs 'Debito A vista')", async () => {
-      const chave = `DebitoAVista-${Date.now()}-Á`;
-      await service.adicionarItem("formasPagamento", chave, USUARIO_ID);
-      const semAcento = chave.replace("Á", "A");
-      await expect(service.adicionarItem("formasPagamento", semAcento, USUARIO_ID)).rejects.toThrow(ApiException);
-    });
-
-    it("rejeita cadastrar a mesma forma com espaços periféricos excedentes", async () => {
-      const chave = `Fiado-${Date.now()}`;
-      await service.adicionarItem("formasPagamento", chave, USUARIO_ID);
-      await expect(service.adicionarItem("formasPagamento", `   ${chave}   `, USUARIO_ID)).rejects.toThrow(ApiException);
-    });
-
-    it("exclusão de forma de pagamento sem vínculo funciona normalmente", async () => {
-      const chave = `SemVinculoForma-${Date.now()}`;
-      await service.adicionarItem("formasPagamento", chave, USUARIO_ID);
-      const resultado = await service.removerItem("formasPagamento", chave, USUARIO_ID);
-      expect(resultado.formasPagamento).not.toContain(chave);
-    });
-
-    it("o campo-espelho 'formasPagamentoNormalizadas' nunca é exposto na serialização pública", async () => {
-      const chave = `EspelhoFormaInterno-${Date.now()}`;
-      await service.adicionarItem("formasPagamento", chave, USUARIO_ID);
-      const documento = await service.obter();
-      const serializado: object = documento.toJSON();
-      expect(Object.keys(serializado).sort()).toEqual(["atualizadoEm", "categorias", "cores", "formasPagamento", "loja", "mensagensWhatsapp", "tamanhos"].sort());
-      expect(Reflect.get(serializado, "formasPagamentoNormalizadas")).toBeUndefined();
-    });
-
-    it("autocorrige (idempotente, aditivo) um documento antigo sem o campo-espelho 'formasPagamentoNormalizadas'", async () => {
-      const chave = `LegadoFormaSemEspelho-${Date.now()}`;
-      await connection.collection<Configuracao>("configuracoes").updateOne({ _id: "global" }, { $addToSet: { formasPagamento: chave } });
-      const antes = await connection.collection<Configuracao>("configuracoes").findOne({ _id: "global" });
-      expect((antes?.["formasPagamentoNormalizadas"] as string[] | undefined) ?? []).not.toContain(chave.toLowerCase());
-
-      await service.adicionarItem("formasPagamento", `GatilhoForma-${Date.now()}`, USUARIO_ID);
-
-      const depois = await connection.collection<Configuracao>("configuracoes").findOne({ _id: "global" });
-      expect(depois?.["formasPagamentoNormalizadas"] as string[]).toContain(chave.toLowerCase());
-      await expect(service.adicionarItem("formasPagamento", chave.toUpperCase(), USUARIO_ID)).rejects.toThrow(ApiException);
-    });
-
-    describe("bloqueio com vínculo histórico (vendas e movimentos de caixa)", () => {
-      // Mesmo motivo do describe "proteção contra exclusão com vínculo" (cor)
-      // e do describe de categoria acima: o describe "singleton" apaga o
-      // documento inteiro de `configuracoes` mid-suite.
-      beforeEach(async () => {
-        await garantirItemConfiguracao(service, "formasPagamento", "Pix-Base");
-      });
-
-      it("bloqueia a exclusão de forma vinculada a 'vendas.formaPagamento' (campo raiz), com a mensagem de negócio exata, e preserva os dados", async () => {
-        const chave = `VendaRaiz-${Date.now()}`;
-        await service.adicionarItem("formasPagamento", chave, USUARIO_ID);
-        const venda = await vendaModel.create(dadosVendaMinima({ formaPagamento: chave }));
-
-        await expect(service.removerItem("formasPagamento", chave, USUARIO_ID)).rejects.toThrow(
-          "Não foi possível excluir esta forma de pagamento porque existem vendas ou movimentações financeiras vinculadas a ela. Verifique os vínculos antes de tentar novamente.",
-        );
-
-        const final = await service.obter();
-        expect(final.formasPagamento).toContain(chave); // nada foi modificado
-        const vendaBruta = await connection.collection("vendas").findOne({ _id: venda._id });
-        expect(vendaBruta?.["formaPagamento"]).toBe(chave);
-      });
-
-      it("bloqueia a exclusão de forma vinculada a 'vendas.pagamentos[].forma'", async () => {
-        const chave = `PagamentoArray-${Date.now()}`;
-        await service.adicionarItem("formasPagamento", chave, USUARIO_ID);
-        await vendaModel.create(
-          dadosVendaMinima({
-            formaPagamento: "Pix-Base",
-            pagamentos: [{ forma: chave, valor: 100, dataPagamento: new Date(), parcelas: 1 }],
-          }),
-        );
-
-        await expect(service.removerItem("formasPagamento", chave, USUARIO_ID)).rejects.toThrow(ApiException);
-      });
-
-      it("bloqueia a exclusão de forma vinculada a 'vendas.parcelas[].formaPagamento'", async () => {
-        const chave = `ParcelaArray-${Date.now()}`;
-        await service.adicionarItem("formasPagamento", chave, USUARIO_ID);
-        await vendaModel.create(
-          dadosVendaMinima({
-            formaPagamento: "Pix-Base",
-            parcelas: [{ numero: 1, total: 1, valor: 100, vencimento: new Date(), pagoEm: new Date(), formaPagamento: chave }],
-          }),
-        );
-
-        await expect(service.removerItem("formasPagamento", chave, USUARIO_ID)).rejects.toThrow(ApiException);
-      });
-
-      it("bloqueia a exclusão de forma vinculada a 'movimentos_caixa.formaPagamento'", async () => {
-        const chave = `MovimentoCaixa-${Date.now()}`;
-        await service.adicionarItem("formasPagamento", chave, USUARIO_ID);
-        await movimentoModel.create(dadosMovimentoMinimo({ formaPagamento: chave }));
-
-        await expect(service.removerItem("formasPagamento", chave, USUARIO_ID)).rejects.toThrow(ApiException);
-      });
-
-      it("bloqueia a exclusão mesmo quando a venda está CANCELADA — venda cancelada também é histórico", async () => {
-        const chave = `VendaCancelada-${Date.now()}`;
-        await service.adicionarItem("formasPagamento", chave, USUARIO_ID);
-        await vendaModel.create(dadosVendaMinima({ formaPagamento: chave, status: "cancelada" }));
-
-        await expect(service.removerItem("formasPagamento", chave, USUARIO_ID)).rejects.toThrow(ApiException);
-      });
-
-      it("bloqueia a exclusão mesmo quando o movimento pertence a um caixa já FECHADO — não há exclusão lógica para ignorar histórico", async () => {
-        const chave = `CaixaFechado-${Date.now()}`;
-        await service.adicionarItem("formasPagamento", chave, USUARIO_ID);
-        // `MovimentoCaixa` nunca referencia o status do Caixa (é histórico
-        // imutável por natureza, independente do caixa estar aberto ou
-        // fechado) — `caixaId` aqui aponta para um ObjectId que não
-        // corresponde a nenhum documento de `caixas`, de propósito: a
-        // checagem de vínculo nunca precisa (nem deve) resolver o Caixa para
-        // decidir se bloqueia a exclusão.
-        await movimentoModel.create(dadosMovimentoMinimo({ formaPagamento: chave, caixaId: new Types.ObjectId() }));
-
-        await expect(service.removerItem("formasPagamento", chave, USUARIO_ID)).rejects.toThrow(ApiException);
-      });
-
-      it("reconhece vínculo mesmo com grafia diferente (caixa/acento/espaços) do valor cadastrado", async () => {
-        const chave = `  Crediario-${Date.now()}  `;
-        const chaveLimpa = chave.trim();
-        await service.adicionarItem("formasPagamento", chaveLimpa, USUARIO_ID);
-        await vendaModel.create(dadosVendaMinima({ formaPagamento: chaveLimpa.toUpperCase() }));
-
-        await expect(service.removerItem("formasPagamento", chaveLimpa, USUARIO_ID)).rejects.toThrow(ApiException);
-      });
-
-      describe("normalização completa do vínculo histórico — espaços consecutivos (Fase 55.2.1)", () => {
-        // A collation do MongoDB (usada numa primeira versão desta fase)
-        // resolve caixa/acentuação mas NUNCA colapsa espaços internos
-        // consecutivos nem remove espaços periféricos — só a comparação em
-        // memória via `normalizarFormaPagamento` (a MESMA função usada no
-        // cadastro) reconhece esses quatro testes como vínculo. Cada teste
-        // combina as QUATRO variações exigidas (acento + caixa + espaços
-        // periféricos + espaços consecutivos) no valor HISTÓRICO
-        // armazenado, nunca no valor cadastrado (que permanece limpo) —
-        // provando que a proteção funciona mesmo com dado antigo nunca
-        // normalizado, sem alterar esse dado histórico em nenhum momento.
-        // Suja de propósito: SEM acento, MAIÚSCULAS, espaços periféricos E
-        // consecutivos — as quatro variações exigidas, combinadas no MESMO
-        // valor histórico, para cada um dos quatro caminhos. Cada teste usa
-        // sua PRÓPRIA chave cadastrada (sufixo único) para não colidir com
-        // os outros três — todos exercitam a mesma função de normalização.
-        function historicaSuja(baseLimpa: string): string {
-          return `  ${baseLimpa.replace(/[ãé]/g, (c) => (c === "ã" ? "a" : "e")).toUpperCase().replace(/ /g, "   ")}  `;
-        }
-
-        it("bloqueia a exclusão com vínculo em 'vendas.formaPagamento' (campo raiz) armazenado com grafia suja", async () => {
-          const cadastrada = `Cartão de Crédito ${Date.now()}`;
-          const suja = historicaSuja(cadastrada);
-          await service.adicionarItem("formasPagamento", cadastrada, USUARIO_ID);
-          const venda = await vendaModel.create(dadosVendaMinima({ formaPagamento: suja }));
-
-          await expect(service.removerItem("formasPagamento", cadastrada, USUARIO_ID)).rejects.toThrow(ApiException);
-
-          // Confirma que o valor histórico NUNCA foi alterado/normalizado.
-          const vendaBruta = await connection.collection("vendas").findOne({ _id: venda._id });
-          expect(vendaBruta?.["formaPagamento"]).toBe(suja);
-        });
-
-        it("bloqueia a exclusão com vínculo em 'vendas.pagamentos[].forma' armazenado com grafia suja", async () => {
-          const cadastrada = `Cartão de Crédito Pagto ${Date.now()}`;
-          const suja = historicaSuja(cadastrada);
-          await service.adicionarItem("formasPagamento", cadastrada, USUARIO_ID);
-          await vendaModel.create(
-            dadosVendaMinima({
-              formaPagamento: "Pix-Base",
-              pagamentos: [{ forma: suja, valor: 100, dataPagamento: new Date(), parcelas: 1 }],
-            }),
-          );
-
-          await expect(service.removerItem("formasPagamento", cadastrada, USUARIO_ID)).rejects.toThrow(ApiException);
-        });
-
-        it("bloqueia a exclusão com vínculo em 'vendas.parcelas[].formaPagamento' armazenado com grafia suja", async () => {
-          const cadastrada = `Cartão de Crédito Parcela ${Date.now()}`;
-          const suja = historicaSuja(cadastrada);
-          await service.adicionarItem("formasPagamento", cadastrada, USUARIO_ID);
-          await vendaModel.create(
-            dadosVendaMinima({
-              formaPagamento: "Pix-Base",
-              parcelas: [{ numero: 1, total: 1, valor: 100, vencimento: new Date(), pagoEm: new Date(), formaPagamento: suja }],
-            }),
-          );
-
-          await expect(service.removerItem("formasPagamento", cadastrada, USUARIO_ID)).rejects.toThrow(ApiException);
-        });
-
-        it("bloqueia a exclusão com vínculo em 'movimentos_caixa.formaPagamento' armazenado com grafia suja", async () => {
-          const cadastrada = `Cartão de Crédito Caixa ${Date.now()}`;
-          const suja = historicaSuja(cadastrada);
-          await service.adicionarItem("formasPagamento", cadastrada, USUARIO_ID);
-          const movimento = await movimentoModel.create(dadosMovimentoMinimo({ formaPagamento: suja }));
-
-          await expect(service.removerItem("formasPagamento", cadastrada, USUARIO_ID)).rejects.toThrow(ApiException);
-
-          // `MovimentoCaixa.formaPagamento` já tem `trim: true` no schema
-          // (pré-existente, não tocado nesta fase) — o Mongoose remove os
-          // espaços PERIFÉRICOS na própria gravação; os espaços CONSECUTIVOS
-          // internos (o que de fato está sendo testado aqui) permanecem
-          // intactos, provando que o histórico não foi alterado por esta
-          // fase além do que o schema já fazia antes dela.
-          const movimentoBruto = await connection.collection("movimentos_caixa").findOne({ _id: movimento._id });
-          expect(movimentoBruto?.["formaPagamento"]).toBe(suja.trim());
-        });
-
-        it("exclusão funciona normalmente quando NENHUM registro (limpo ou sujo) usa a forma", async () => {
-          const semVinculo = `SemVinculoNormalizacao-${Date.now()}`;
-          await service.adicionarItem("formasPagamento", semVinculo, USUARIO_ID);
-          const resultado = await service.removerItem("formasPagamento", semVinculo, USUARIO_ID);
-          expect(resultado.formasPagamento).not.toContain(semVinculo);
-        });
-      });
-
-      it("uma tentativa de exclusão bloqueada não altera a venda vinculada", async () => {
-        const chave = `PreservaVenda-${Date.now()}`;
-        await service.adicionarItem("formasPagamento", chave, USUARIO_ID);
-        const venda = await vendaModel.create(dadosVendaMinima({ formaPagamento: chave }));
-
-        await expect(service.removerItem("formasPagamento", chave, USUARIO_ID)).rejects.toThrow(ApiException);
-
-        const vendaFinal = await connection.collection("vendas").findOne({ _id: venda._id });
-        expect(vendaFinal?.["formaPagamento"]).toBe(chave);
-        expect(vendaFinal?.["status"]).toBe(venda.status);
-      });
-
-      it("depois que a venda vinculada é removida (compensação de teste), a exclusão da forma passa a funcionar", async () => {
-        const chave = `LiberaDepois-${Date.now()}`;
-        await service.adicionarItem("formasPagamento", chave, USUARIO_ID);
-        const venda = await vendaModel.create(dadosVendaMinima({ formaPagamento: chave }));
-
-        await expect(service.removerItem("formasPagamento", chave, USUARIO_ID)).rejects.toThrow(ApiException);
-
-        // Não existe exclusão lógica de venda no domínio real (decisão da
-        // Fase 55.2) — este `deleteOne` é só para provar, isoladamente, que
-        // `existeVinculo` reflete corretamente a AUSÊNCIA de vínculo quando
-        // ele de fato não existe mais, nunca para simular um fluxo de
-        // produção real.
-        await vendaModel.deleteOne({ _id: venda._id });
-        const resultado = await service.removerItem("formasPagamento", chave, USUARIO_ID);
-        expect(resultado.formasPagamento).not.toContain(chave);
-      });
-
-      // Fase 56.2 — concorrência exclusão × criação de venda (antes com
-      // `vendaModel.create` cru, sem a validação de `VendasService`): ver o
-      // describe "concorrência determinística — exclusão × criação de vínculo (Fase 56.2)".
-    });
-  });
-
   /**
    * Fase 56.2 — concorrência DETERMINÍSTICA entre excluir um item da
    * configuração e criar um vínculo com ele em outra coleção.
@@ -1024,7 +686,7 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
    * O que a implementação faz (`ConfiguracoesService.removerItem`): checa
    * vínculos → `$pull` atômico no documento de configuração → RECHECA →
    * se achou vínculo, COMPENSA (readiciona) e rejeita. Os consumidores
-   * (`ProdutosService.criar`/`adicionarVariante`, `VendasService.criar`)
+   * (`ProdutosService.criar`/`adicionarVariante`)
    * validam o item contra a configuração e SÓ DEPOIS gravam em outra
    * coleção, sem reconferir. Sem transação multi-documento (MongoDB
    * standalone), isso é MITIGAÇÃO, não garantia:
@@ -1077,27 +739,6 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
         ponto.chegou.liberar();
         await ponto.liberacao.promessa;
         return original(produtoId, variante);
-      });
-    }
-
-    /**
-     * `VendasService.criar`: pausa em `proximoValor("venda")` — DEPOIS da
-     * validação da forma e da baixa de estoque, ANTES do insert da venda e do
-     * movimento de caixa. (`SequenciasService` é singleton; `VendasRepository`
-     * é declarado em vários módulos, então um spy nele poderia cair numa
-     * instância diferente da usada por `VendasService`.)
-     */
-    function pausarInsercaoDeVenda(ponto: PontoDeParada) {
-      const sequencias = moduleRef.get(SequenciasService, { strict: false });
-      const original = sequencias.proximoValor.bind(sequencias);
-      // Fase 60.4.3.4.15 (F04) — a criação de venda chama `proximoValor` DENTRO da transação: a sessão recebida é
-      // repassada ao original (sem ela, o incremento sairia da transação e o teste não exercitaria o fluxo real).
-      return spyOn(sequencias, "proximoValor").mockImplementation(async (chave, sessao) => {
-        if (chave === "venda") {
-          ponto.chegou.liberar();
-          await ponto.liberacao.promessa;
-        }
-        return original(chave, sessao);
       });
     }
 
@@ -1302,127 +943,6 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
       });
     });
 
-    describe("forma de pagamento × criação de venda (VendasService real)", () => {
-      type CenarioVenda = { produtoId: string; varianteId: string; tamanhoId: string; vendedorId: string; caixaId: string };
-
-      /** Produto com estoque, vendedor e caixa aberto — tudo pelos serviços reais. */
-      async function prepararVenda(sufixo: string): Promise<CenarioVenda> {
-        await garantirItemConfiguracao(service, "categorias", "Vestidos");
-        await garantirItemConfiguracao(service, "cores", "Azul");
-        await garantirItemConfiguracao(service, "tamanhos", "M");
-        const produto = await produtosService.criar(payloadProduto(`DET-VENDA-${sufixo}`), null);
-        const variante = await produtosService.adicionarVariante(produto.id, { cor: "Azul" }, null);
-        const { tamanhoId } = await produtosService.ajustarQuantidadeTamanho(produto.id, String(variante._id), {
-          tamanho: "M",
-          delta: 5,
-          exigirExistente: false,
-        });
-        const vendedor = await moduleRef
-          .get(VendedoresService, { strict: false })
-          .criar({ nome: `Vendedora Config ${sufixo}`, telefone: `1193${String(Date.now()).slice(-6)}`, ativo: true, senha: "senha123" }, null);
-        const caixa = await moduleRef.get(CaixasService, { strict: false }).abrir({ valorInicial: 0 }, null);
-        return { produtoId: produto.id, varianteId: String(variante._id), tamanhoId, vendedorId: vendedor.id, caixaId: caixa.id };
-      }
-
-      function criarVenda(cenario: CenarioVenda, forma: string) {
-        return moduleRef.get(VendasService, { strict: false }).criar(
-          {
-            vendedorId: cenario.vendedorId,
-            caixaId: cenario.caixaId,
-            itens: [{ produtoId: cenario.produtoId, varianteId: cenario.varianteId, tamanhoId: cenario.tamanhoId, quantidade: 1 }],
-            pagamentos: [{ forma, valor: 100 }],
-          },
-          null,
-        );
-      }
-
-      /** Remove só o que este cenário criou (venda, movimentos, caixa, vendedor); o produto sai no afterAll pelo prefixo do nome. */
-      async function limparCenario(cenario: CenarioVenda | null, vendaId: string | null): Promise<void> {
-        if (vendaId) {
-          await connection.collection("vendas").deleteOne({ _id: new Types.ObjectId(vendaId) });
-          await connection.collection("eventos_venda").deleteMany({ vendaId: new Types.ObjectId(vendaId) });
-        }
-        if (!cenario) return;
-        const caixaId = new Types.ObjectId(cenario.caixaId);
-        await connection.collection("movimentos_caixa").deleteMany({ caixaId });
-        await connection.collection("eventos_caixa").deleteMany({ caixaId });
-        await connection.collection("caixas").deleteOne({ _id: caixaId });
-        await connection.collection("vendedores").deleteOne({ _id: new Types.ObjectId(cenario.vendedorId) });
-        await connection.collection("eventos_vendedor").deleteMany({ vendedorId: new Types.ObjectId(cenario.vendedorId) });
-      }
-
-      it("garantia (compensação): venda gravada ENTRE o $pull e a rechecagem → a forma é readicionada e a exclusão é rejeitada", async () => {
-        const chave = `FormaComp-${Date.now()}`;
-        await service.adicionarItem("formasPagamento", chave, USUARIO_ID);
-        let cenario: CenarioVenda | null = null;
-        let vendaId: string | null = null;
-        const pausaVenda = novoPonto();
-        const pausaExclusao = novoPonto();
-        try {
-          cenario = await prepararVenda("1");
-          const espiaoVenda = pausarInsercaoDeVenda(pausaVenda);
-          const espiaoExclusao = pausarExclusaoAntesDaRechecagem(pausaExclusao);
-          try {
-            const criacao = criarVenda(cenario, chave);
-            await pausaVenda.chegou.promessa; // forma já validada por VendasService (e estoque baixado)
-            const exclusao = service.removerItem("formasPagamento", chave, USUARIO_ID);
-            await pausaExclusao.chegou.promessa;
-            expect((await service.obter()).formasPagamento).not.toContain(chave);
-
-            pausaVenda.liberacao.liberar();
-            const venda = await criacao; // venda (e movimento de caixa) gravados ANTES da rechecagem
-            vendaId = venda.id;
-            pausaExclusao.liberacao.liberar();
-
-            await expect(exclusao).rejects.toThrow("Não foi possível excluir esta forma de pagamento porque existem vendas ou movimentações financeiras vinculadas a ela.");
-            expect((await service.obter()).formasPagamento).toContain(chave);
-            const vendaNoBanco = await connection.collection("vendas").findOne({ _id: new Types.ObjectId(venda.id) });
-            expect((vendaNoBanco?.["pagamentos"] as { forma: string }[] | undefined)?.[0]?.forma).toBe(chave);
-          } finally {
-            liberarTudo(pausaVenda, pausaExclusao);
-            espiaoVenda.mockRestore();
-            espiaoExclusao.mockRestore();
-          }
-        } finally {
-          await limparCenario(cenario, vendaId);
-        }
-      });
-
-      it("limitação residual documentada: venda validada ANTES e gravada DEPOIS da rechecagem fica com uma forma não cadastrada", async () => {
-        const chave = `FormaResidual-${Date.now()}`;
-        await service.adicionarItem("formasPagamento", chave, USUARIO_ID);
-        let cenario: CenarioVenda | null = null;
-        let vendaId: string | null = null;
-        const pausaVenda = novoPonto();
-        try {
-          cenario = await prepararVenda("2");
-          const espiaoVenda = pausarInsercaoDeVenda(pausaVenda);
-          try {
-            const criacao = criarVenda(cenario, chave);
-            await pausaVenda.chegou.promessa;
-            // A exclusão inteira não vê venda nem movimento com esta forma.
-            expect((await service.removerItem("formasPagamento", chave, USUARIO_ID)).formasPagamento).not.toContain(chave);
-
-            pausaVenda.liberacao.liberar();
-            const venda = await criacao;
-            vendaId = venda.id;
-
-            // Resultado REAL: venda concluída, com pagamento e movimento de caixa
-            // usando uma forma que já não está cadastrada.
-            expect((await service.obter()).formasPagamento).not.toContain(chave);
-            expect(venda.status).toBe("concluida");
-            expect(venda.pagamentos[0]?.forma).toBe(chave);
-            const movimentos = await connection.collection("movimentos_caixa").countDocuments({ caixaId: new Types.ObjectId(cenario.caixaId), formaPagamento: chave });
-            expect(movimentos).toBe(1);
-          } finally {
-            liberarTudo(pausaVenda);
-            espiaoVenda.mockRestore();
-          }
-        } finally {
-          await limparCenario(cenario, vendaId);
-        }
-      });
-    });
   });
 
   /**
@@ -2365,39 +1885,6 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
       expect(lista.slice(lista.indexOf(chave) - 1, lista.indexOf(chave) + 2)).toEqual([antes, chave, depois]);
     });
 
-    it("13 e 16. forma de pagamento com venda e movimento gravados na janela: espelho íntegro e registros financeiros intactos", async () => {
-      contador += 1;
-      const forma = `Forma Pend ${Date.now()}-${contador}`;
-      await service.adicionarItem("formasPagamento", forma, USUARIO_ID);
-      const original = repositorio.removerItemComPendencia.bind(repositorio);
-      const criados: { vendaId?: Types.ObjectId; movimentoId?: Types.ObjectId } = {};
-      const espiao = spyOn(repositorio, "removerItemComPendencia").mockImplementation(async (campo, valor, dados) => {
-        await original(campo, valor, dados);
-        criados.vendaId = (await vendaModel.create(dadosVendaMinima({ formaPagamento: forma })))._id;
-        criados.movimentoId = (await movimentoModel.create(dadosMovimentoMinimo({ formaPagamento: forma })))._id;
-        throw new Error("processo interrompido (simulado)");
-      });
-      try {
-        await capturarErro(service.removerItem("formasPagamento", forma, USUARIO_ID));
-      } finally {
-        espiao.mockRestore();
-      }
-      const vendaAntes = await connection.collection("vendas").findOne({ _id: criados.vendaId });
-      const movimentoAntes = await connection.collection("movimentos_caixa").findOne({ _id: criados.movimentoId });
-      expect(vendaAntes).not.toBeNull();
-      expect(movimentoAntes).not.toBeNull();
-      const pendencia = ((await documentoCru())?.remocoesPendentes ?? []).find((item) => item.valor === forma);
-      expect(pendencia?.lista).toBe("formasPagamento");
-
-      expect(desfechoDe(await service.processarRemocoesPendentes(), pendencia?.opId ?? "")).toEqual(["restaurada"]);
-      const documento = await documentoCru();
-      expect(documento?.formasPagamento.filter((item) => item === forma)).toHaveLength(1);
-      expect(documento?.formasPagamentoNormalizadas.filter((item) => item === normalizarFormaPagamento(forma))).toHaveLength(1);
-      expect(documento?.remocoesPendentes).toEqual([]);
-      expect(await connection.collection("vendas").findOne({ _id: criados.vendaId })).toEqual(vendaAntes);
-      expect(await connection.collection("movimentos_caixa").findOne({ _id: criados.movimentoId })).toEqual(movimentoAntes);
-    });
-
     it("14. documento legado sem o campo: o processamento não grava nada (o campo continua ausente) e a remoção funciona normalmente", async () => {
       await colecaoConfiguracoes().updateOne({ _id: "global" }, { $unset: { remocoesPendentes: "" } });
       expect(await documentoCru()).not.toHaveProperty("remocoesPendentes");
@@ -2437,6 +1924,23 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
         expect(String(logs.erro.mock.calls[0]?.[0])).toContain(`opId=${opIdMalformada} motivo=lista ausente ou desconhecida`);
         const restantes = (await colecaoCrua.findOne({ _id: "global" }))?.remocoesPendentes;
         expect(restantes).toEqual([{ opId: opIdMalformada, lista: "inexistente", valor: 42 }, { semOpId: true }]); // intactas
+      } finally {
+        logs.restaurar();
+        await colecaoConfiguracoes().updateOne({ _id: "global" }, { $set: { remocoesPendentes: [] } });
+      }
+    });
+
+    it("Fase 5.1 — remoção pendente antiga da lista de formas de pagamento: mantida intacta como malformada, nunca processada", async () => {
+      const opId = `forma-antiga-${Date.now()}`;
+      const pendenciaAntiga = { opId, lista: "formasPagamento", valor: "Vale-presente", normalizado: "vale-presente", posicao: 0, em: new Date() };
+      const colecaoCrua = connection.collection<{ _id: string; remocoesPendentes?: unknown[] }>("configuracoes");
+      await colecaoCrua.updateOne({ _id: "global" }, { $set: { remocoesPendentes: [pendenciaAntiga] } });
+      const logs = silenciarLogs();
+      try {
+        const resultado = await service.processarRemocoesPendentes();
+        expect(resultado.processadas).toEqual([]);
+        expect(resultado.malformadas).toEqual([{ indice: 0, opId, motivo: "lista ausente ou desconhecida" }]);
+        expect((await colecaoCrua.findOne({ _id: "global" }))?.remocoesPendentes).toEqual([pendenciaAntiga]); // intacta
       } finally {
         logs.restaurar();
         await colecaoConfiguracoes().updateOne({ _id: "global" }, { $set: { remocoesPendentes: [] } });
@@ -2538,6 +2042,33 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
           await colecaoConfiguracoes().updateOne({ _id: "global" }, { $set: { remocoesPendentes: [] } });
         }
       });
+    });
+  });
+
+  describe("formas de pagamento fixas (Fase 5.1)", () => {
+    it("formasPagamento deixou de ser lista editável: incluir e remover são recusados como lista inválida", async () => {
+      for (const tentativa of [service.adicionarItem("formasPagamento", "Vale-presente", USUARIO_ID), service.removerItem("formasPagamento", "Dinheiro", USUARIO_ID)]) {
+        const erro = await tentativa.then(
+          () => null,
+          (e: unknown) => e,
+        );
+        expect(erro).toBeInstanceOf(ApiException);
+        expect(JSON.stringify((erro as ApiException).getResponse())).toContain("Lista inválida");
+      }
+    });
+
+    it("a resposta expõe só os códigos aceitos fora da venda; o campo histórico do documento é preservado, nunca apagado", async () => {
+      await service.obter(); // garante o singleton
+      const colecao = connection.collection<Configuracao>("configuracoes");
+      const anterior = (await colecao.findOne({ _id: "global" }))?.formasPagamento;
+      try {
+        await colecao.updateOne({ _id: "global" }, { $set: { formasPagamento: ["Dinheiro", "Pix", "Vale-presente"] } });
+        const json = (await service.obter()).toJSON() as unknown as { formasPagamento: string[] };
+        expect(json.formasPagamento).toEqual(["DINHEIRO", "PIX", "CARTAO_DE_DEBITO", "CARTAO_DE_CREDITO"]);
+        expect((await colecao.findOne({ _id: "global" }))?.formasPagamento).toEqual(["Dinheiro", "Pix", "Vale-presente"]);
+      } finally {
+        await colecao.updateOne({ _id: "global" }, { $set: { formasPagamento: anterior ?? [] } });
+      }
     });
   });
 });

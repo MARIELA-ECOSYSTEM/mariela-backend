@@ -40,20 +40,20 @@ describe("EntradaCaixaDto", () => {
     const dto = plainToInstance(EntradaCaixaDto, {
       descricao: "Suprimento de troco",
       valor: 50,
-      formaPagamento: "Dinheiro",
+      formaPagamento: "DINHEIRO",
     });
     const erros = await validate(dto);
     expect(erros).toHaveLength(0);
   });
 
   it("rejeita descrição vazia", async () => {
-    const dto = plainToInstance(EntradaCaixaDto, { descricao: "", valor: 50, formaPagamento: "Dinheiro" });
+    const dto = plainToInstance(EntradaCaixaDto, { descricao: "", valor: 50, formaPagamento: "DINHEIRO" });
     const erros = await validate(dto);
     expect(erros.some((erro) => erro.property === "descricao")).toBe(true);
   });
 
   it("rejeita valor zero ou negativo", async () => {
-    const dto = plainToInstance(EntradaCaixaDto, { descricao: "Ajuste", valor: 0, formaPagamento: "Dinheiro" });
+    const dto = plainToInstance(EntradaCaixaDto, { descricao: "Ajuste", valor: 0, formaPagamento: "DINHEIRO" });
     const erros = await validate(dto);
     expect(erros.some((erro) => erro.property === "valor")).toBe(true);
   });
@@ -70,7 +70,7 @@ describe("SaidaCaixaDto", () => {
     const dto = plainToInstance(SaidaCaixaDto, {
       descricao: "Compra de material",
       valor: 30,
-      formaPagamento: "Dinheiro",
+      formaPagamento: "DINHEIRO",
       motivo: "Material de limpeza",
     });
     const erros = await validate(dto);
@@ -78,7 +78,7 @@ describe("SaidaCaixaDto", () => {
   });
 
   it("rejeita motivo ausente", async () => {
-    const dto = plainToInstance(SaidaCaixaDto, { descricao: "Compra", valor: 30, formaPagamento: "Dinheiro" });
+    const dto = plainToInstance(SaidaCaixaDto, { descricao: "Compra", valor: 30, formaPagamento: "DINHEIRO" });
     const erros = await validate(dto);
     expect(erros.some((erro) => erro.property === "motivo")).toBe(true);
   });

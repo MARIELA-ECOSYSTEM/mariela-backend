@@ -8,7 +8,7 @@ function payloadValido(extra: Record<string, unknown> = {}): Record<string, unkn
   return {
     idempotencyKey: "3fa85f64-5717-4562-b3fc-2c963f66afa6",
     itens: [{ produtoId: "a", varianteId: "b", tamanhoId: "c", quantidade: 1 }],
-    pagamentos: [{ forma: "Dinheiro", valor: 100 }],
+    pagamentos: [{ forma: "DINHEIRO", valor: 100 }],
     ...extra,
   };
 }
@@ -53,7 +53,7 @@ describe("CriarVendaPdvDto", () => {
   });
 
   it("rejeita pagamento com valor zero ou negativo", async () => {
-    const dto = plainToInstance(CriarVendaPdvDto, payloadValido({ pagamentos: [{ forma: "Dinheiro", valor: 0 }] }));
+    const dto = plainToInstance(CriarVendaPdvDto, payloadValido({ pagamentos: [{ forma: "DINHEIRO", valor: 0 }] }));
     const erros = await validate(dto);
     expect(erros.length).toBeGreaterThan(0);
   });
@@ -64,7 +64,7 @@ describe("CriarVendaPdvDto", () => {
     expect(erros.length).toBeGreaterThan(0);
   });
 
-  it("aceita pagamentos vazios (venda 100% pendente, gera parcela)", async () => {
+  it("aceita pagamentos vazios no FORMATO (a soma contra o valor final, com FIADO para o saldo, é regra do serviço)", async () => {
     const dto = plainToInstance(CriarVendaPdvDto, payloadValido({ pagamentos: [] }));
     const erros = await validate(dto);
     expect(erros).toHaveLength(0);
@@ -147,30 +147,32 @@ describe("CriarVendaPdvDto", () => {
     });
   });
 
-  describe("modalidade/adquirenteId do pagamento — Etapa 10.4 (validação de FORMATO apenas)", () => {
-    it("aceita pagamento sem modalidade (legado)", async () => {
-      const dto = plainToInstance(CriarVendaPdvDto, payloadValido({ pagamentos: [{ forma: "Dinheiro", valor: 100 }] }));
+  describe("forma (códigos fechados, Fase 5.1) e adquirenteId do pagamento — validação de FORMATO apenas", () => {
+    it("aceita pagamento só com forma e valor", async () => {
+      const dto = plainToInstance(CriarVendaPdvDto, payloadValido({ pagamentos: [{ forma: "DINHEIRO", valor: 100 }] }));
       expect(await validate(dto)).toHaveLength(0);
     });
 
-    it("aceita modalidade dinheiro/pix/debito/credito", async () => {
-      for (const modalidade of ["dinheiro", "pix", "debito", "credito"]) {
-        const dto = plainToInstance(CriarVendaPdvDto, payloadValido({ pagamentos: [{ forma: "X", modalidade, valor: 100 }] }));
+    it("aceita os cinco códigos (inclusive FIADO, só na criação da venda)", async () => {
+      for (const forma of ["DINHEIRO", "PIX", "CARTAO_DE_DEBITO", "CARTAO_DE_CREDITO", "FIADO"]) {
+        const dto = plainToInstance(CriarVendaPdvDto, payloadValido({ pagamentos: [{ forma, valor: 100 }] }));
         const erros = await validate(dto);
         expect(erros).toHaveLength(0);
       }
     });
 
-    it("rejeita modalidade fora do conjunto permitido", async () => {
-      const dto = plainToInstance(CriarVendaPdvDto, payloadValido({ pagamentos: [{ forma: "Boleto", modalidade: "boleto", valor: 100 }] }));
-      const erros = await validate(dto, { validationError: { target: false } });
-      expect(erros.some((erro) => erro.property === "pagamentos")).toBe(true);
+    it("rejeita forma fora dos cinco códigos (texto livre, grafia antiga, sinônimo)", async () => {
+      for (const forma of ["Boleto", "Dinheiro", "dinheiro", "Pix", "CARTAO_DEBITO", "Crédito"]) {
+        const dto = plainToInstance(CriarVendaPdvDto, payloadValido({ pagamentos: [{ forma, valor: 100 }] }));
+        const erros = await validate(dto, { validationError: { target: false } });
+        expect(erros.some((erro) => erro.property === "pagamentos")).toBe(true);
+      }
     });
 
     it("aceita adquirenteId como string", async () => {
       const dto = plainToInstance(
         CriarVendaPdvDto,
-        payloadValido({ pagamentos: [{ forma: "Crédito", modalidade: "credito", adquirenteId: "66f...", parcelas: 3, valor: 100 }] }),
+        payloadValido({ pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: "66f...", parcelas: 3, valor: 100 }] }),
       );
       expect(await validate(dto)).toHaveLength(0);
     });

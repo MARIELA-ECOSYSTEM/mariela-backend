@@ -18,8 +18,8 @@ export class PdvPagamentosController {
   constructor(private readonly pdvPagamentosService: PdvPagamentosService) {}
 
   @Get("formas")
-  @ApiOperation({ summary: "Formas de pagamento aceitas na venda (pagamentos[].forma), na ordem do cadastro." })
-  async listarFormas() {
+  @ApiOperation({ summary: "Formas de pagamento aceitas na venda (pagamentos[].forma): códigos fixos, com rótulo e regras." })
+  listarFormas() {
     return this.pdvPagamentosService.listarFormas();
   }
 

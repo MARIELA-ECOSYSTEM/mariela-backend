@@ -177,7 +177,6 @@ describe("Reconciliação persistente de estoque em cancelamentos (Fase 60.4.3.4
     await garantirItemConfiguracao(configuracoes, "cores", "Azul");
     await garantirItemConfiguracao(configuracoes, "tamanhos", "M");
     await garantirItemConfiguracao(configuracoes, "categorias", "Vestidos");
-    await garantirItemConfiguracao(configuracoes, "formasPagamento", "Dinheiro");
   });
 
   afterEach(async () => {
@@ -264,7 +263,7 @@ describe("Reconciliação persistente de estoque em cancelamentos (Fase 60.4.3.4
         vendedorId: vendedor.id,
         caixaId: caixa.id,
         itens: produtos.map((produto, indice) => ({ ...produto, quantidade: quantidades[indice] ?? 1 })),
-        pagamentos: [{ forma: "Dinheiro", valor: 100 * quantidades.reduce((total, q) => total + q, 0) }],
+        pagamentos: [{ forma: "DINHEIRO", valor: 100 * quantidades.reduce((total, q) => total + q, 0) }],
       },
       null,
     );

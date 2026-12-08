@@ -32,6 +32,7 @@ import {
   resolverMesReferencia,
   somarValorFinal,
 } from "./dashboard.util.js";
+import { formaPagamentoParaResposta } from "../vendas/formas-pagamento.js";
 
 /** Vendas contabilizadas nos indicadores comerciais: canceladas nunca entram no faturamento. */
 function faturaveis(vendas: VendaResumoFinanceiro[]): VendaResumoFinanceiro[] {
@@ -61,7 +62,7 @@ function paraResumoVenda(venda: VendaDocument): VendaResumoDashboard {
     valorDevolvido: venda.valorDevolvido,
     temPromocao: venda.temPromocao,
     temDesconto: venda.temDesconto,
-    formaPagamento: venda.formaPagamento,
+    ...formaPagamentoParaResposta(venda.formaPagamento),
     totalParcelas: venda.totalParcelas,
     parcelasPagas: venda.parcelasPagas,
     status: venda.status,

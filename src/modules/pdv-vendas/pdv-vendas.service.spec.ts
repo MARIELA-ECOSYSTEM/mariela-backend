@@ -92,9 +92,6 @@ describe("PdvVendasService (integração — MongoDB real)", () => {
     await garantirItemConfiguracao(configuracoesService, "cores", "Azul");
     await garantirItemConfiguracao(configuracoesService, "tamanhos", "M");
     await garantirItemConfiguracao(configuracoesService, "categorias", "Vestidos");
-    for (const forma of ["Dinheiro", "PIX"]) {
-      await garantirItemConfiguracao(configuracoesService, "formasPagamento", forma);
-    }
   });
 
   afterAll(async () => {
@@ -177,7 +174,7 @@ describe("PdvVendasService (integração — MongoDB real)", () => {
 
       const venda = await service.criar(
         vendedor.id,
-        payloadPadrao({ itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }], pagamentos: [{ forma: "Dinheiro", valor: 100 }] }),
+        payloadPadrao({ itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }], pagamentos: [{ forma: "DINHEIRO", valor: 100 }] }),
       );
       expect(venda.caixaId).toBe(caixa.id);
       await fecharConferindoSaldo(caixa.id, 1100);
@@ -196,7 +193,7 @@ describe("PdvVendasService (integração — MongoDB real)", () => {
       // única fonte usada.
       const venda = await service.criar(
         vendedor.id,
-        payloadPadrao({ itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }], pagamentos: [{ forma: "Dinheiro", valor: 100 }] }),
+        payloadPadrao({ itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }], pagamentos: [{ forma: "DINHEIRO", valor: 100 }] }),
       );
       expect(venda.vendedorId).toBe(vendedor.id);
       expect(venda.vendedorId).not.toBe(outroVendedor.id);
@@ -210,7 +207,7 @@ describe("PdvVendasService (integração — MongoDB real)", () => {
 
       const venda = await service.criar(
         vendedor.id,
-        payloadPadrao({ itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }], pagamentos: [{ forma: "Dinheiro", valor: 100 }] }),
+        payloadPadrao({ itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }], pagamentos: [{ forma: "DINHEIRO", valor: 100 }] }),
       );
       expect(venda.clienteId).toBeNull();
       expect(venda.clienteNome).toBe("Consumidor final");
@@ -225,7 +222,7 @@ describe("PdvVendasService (integração — MongoDB real)", () => {
 
       const venda = await service.criar(
         vendedor.id,
-        payloadPadrao({ clienteId: cliente.id, itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }], pagamentos: [{ forma: "Dinheiro", valor: 100 }] }),
+        payloadPadrao({ clienteId: cliente.id, itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }], pagamentos: [{ forma: "DINHEIRO", valor: 100 }] }),
       );
       expect(venda.clienteId).toBe(cliente.id);
       expect(venda.clienteNome).toBe(cliente.nome);
@@ -270,7 +267,7 @@ describe("PdvVendasService (integração — MongoDB real)", () => {
 
       await service.criar(
         vendedor.id,
-        payloadPadrao({ itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 2 }], pagamentos: [{ forma: "Dinheiro", valor: 200 }] }),
+        payloadPadrao({ itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 2 }], pagamentos: [{ forma: "DINHEIRO", valor: 200 }] }),
       );
 
       const atualizado = await produtosService.obterPorId(produto.produtoId);
@@ -344,7 +341,7 @@ describe("PdvVendasService (integração — MongoDB real)", () => {
           // Fase 55.9 — o service recebe o DTO já transformado (o `number` legado
           // vira `{ tipo: "valor", valor }` no `@Transform` de `CriarVendaPdvDto`).
           descontoVenda: { tipo: "valor", valor: 10 },
-          pagamentos: [{ forma: "Dinheiro", valor: 90 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 90 }],
         }),
       );
       expect(venda.valorBruto).toBe(100);
@@ -380,7 +377,7 @@ describe("PdvVendasService (integração — MongoDB real)", () => {
         payloadPadrao({
           clienteId: cliente.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 200 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 200 }, { forma: "FIADO", valor: 300 }],
         }),
       );
       expect(venda.status).toBe("em_pagamento");
@@ -401,7 +398,7 @@ describe("PdvVendasService (integração — MongoDB real)", () => {
 
       const venda = await service.criar(
         vendedor.id,
-        payloadPadrao({ itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }], pagamentos: [{ forma: "Dinheiro", valor: 500 }] }),
+        payloadPadrao({ itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }], pagamentos: [{ forma: "DINHEIRO", valor: 500 }] }),
       );
       expect(venda.status).toBe("concluida");
       expect(venda.valorPendente).toBe(0);
@@ -443,7 +440,7 @@ describe("PdvVendasService (integração — MongoDB real)", () => {
 
       const venda = await service.criar(
         vendedor.id,
-        payloadPadrao({ clienteId: cliente.id, itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }], pagamentos: [{ forma: "Dinheiro", valor: 150 }] }),
+        payloadPadrao({ clienteId: cliente.id, itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }], pagamentos: [{ forma: "DINHEIRO", valor: 150 }] }),
       );
 
       const clienteAtualizado = await clientesService.obterPorId(cliente.id);
@@ -466,7 +463,7 @@ describe("PdvVendasService (integração — MongoDB real)", () => {
 
       const venda = await service.criar(
         vendedor.id,
-        payloadPadrao({ itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }], pagamentos: [{ forma: "Dinheiro", valor: 200 }] }),
+        payloadPadrao({ itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }], pagamentos: [{ forma: "DINHEIRO", valor: 200 }] }),
       );
       const nomeOriginal = venda.itens[0]!.nome;
       const precoOriginal = venda.itens[0]!.precoPraticado;
@@ -486,7 +483,7 @@ describe("PdvVendasService (integração — MongoDB real)", () => {
       const produto = await criarProdutoComEstoque(100, 5);
       const vendedor = await criarVendedor();
       const caixa = await abrirCaixa();
-      const payload = payloadPadrao({ itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }], pagamentos: [{ forma: "Dinheiro", valor: 100 }] });
+      const payload = payloadPadrao({ itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }], pagamentos: [{ forma: "DINHEIRO", valor: 100 }] });
 
       const primeira = await service.criar(vendedor.id, payload);
       const segunda = await service.criar(vendedor.id, payload);
@@ -508,7 +505,7 @@ describe("PdvVendasService (integração — MongoDB real)", () => {
       const payload = payloadPadrao({
         clienteId: cliente.id,
         itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-        pagamentos: [{ forma: "Dinheiro", valor: 120 }],
+        pagamentos: [{ forma: "DINHEIRO", valor: 120 }],
       });
 
       const [a, b] = await Promise.all([service.criar(vendedor.id, payload), service.criar(vendedor.id, payload)]);
@@ -544,8 +541,8 @@ describe("PdvVendasService (integração — MongoDB real)", () => {
 
       const item = { produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 };
       const resultados = await Promise.allSettled([
-        service.criar(vendedorA.id, payloadPadrao({ itens: [item], pagamentos: [{ forma: "Dinheiro", valor: 100 }] })),
-        service.criar(vendedorB.id, payloadPadrao({ itens: [item], pagamentos: [{ forma: "Dinheiro", valor: 100 }] })),
+        service.criar(vendedorA.id, payloadPadrao({ itens: [item], pagamentos: [{ forma: "DINHEIRO", valor: 100 }] })),
+        service.criar(vendedorB.id, payloadPadrao({ itens: [item], pagamentos: [{ forma: "DINHEIRO", valor: 100 }] })),
       ]);
 
       const sucesso = resultados.filter((r) => r.status === "fulfilled");
@@ -567,7 +564,7 @@ describe("PdvVendasService (integração — MongoDB real)", () => {
 
       const venda = await service.criar(
         vendedor.id,
-        payloadPadrao({ itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }], pagamentos: [{ forma: "Dinheiro", valor: 80 }] }),
+        payloadPadrao({ itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }], pagamentos: [{ forma: "DINHEIRO", valor: 80 }] }),
       );
 
       expect(venda.id).toBeTruthy();
@@ -587,12 +584,12 @@ describe("PdvVendasService (integração — MongoDB real)", () => {
     });
   });
 
-  describe("validação de forma de pagamento contra configuracoes (Fase 55.2) — herdada de VendasService", () => {
-    it("rejeita forma de pagamento inexistente nas configurações, com a mensagem de negócio exata — mesma regra de VendasService, nenhuma implementação própria no PDV", async () => {
+  describe("formas de pagamento fechadas (Fase 5.1) — regra herdada de VendasService", () => {
+    it("rejeita forma fora dos códigos (texto livre) — mesma regra de VendasService, nenhuma implementação própria no PDV", async () => {
       const produto = await criarProdutoComEstoque(100, 5);
       const vendedor = await criarVendedor();
       const caixa = await abrirCaixa();
-      const formaInexistente = `FormaPdvNuncaCadastrada-${Date.now()}`;
+      const formaInexistente = "Dinheiro"; // grafia antiga: não é mais aceita em operação nova
 
       // Fase 55.2.1 — `.rejects.toThrow()` encadeado diretamente após várias
       // operações reais de MongoDB nesta mesma suíte já era conhecido como
@@ -615,16 +612,14 @@ describe("PdvVendasService (integração — MongoDB real)", () => {
         erroCapturado = erro;
       }
       expect(erroCapturado).toBeInstanceOf(ApiException);
-      expect((erroCapturado as ApiException).message).toBe(
-        "Esta forma de pagamento não está cadastrada nas configurações da loja. Cadastre a forma de pagamento antes de utilizá-la em uma operação financeira.",
-      );
+      expect(JSON.stringify((erroCapturado as ApiException).getResponse())).toContain("Forma de pagamento inválida");
 
       const atualizado = await produtosService.obterPorId(produto.produtoId);
       expect(atualizado.variantes[0]!.tamanhos.find((t) => String(t._id) === produto.tamanhoId)!.quantidade).toBe(5); // nenhum efeito parcial
       await fecharConferindoSaldo(caixa.id, 1000);
     });
 
-    it("cria venda normalmente quando a forma está cadastrada — comportamento idêntico ao de VendasService.criar", async () => {
+    it("cria venda normalmente com um código válido — comportamento idêntico ao de VendasService.criar", async () => {
       const produto = await criarProdutoComEstoque(100, 5);
       const vendedor = await criarVendedor();
       const caixa = await abrirCaixa();

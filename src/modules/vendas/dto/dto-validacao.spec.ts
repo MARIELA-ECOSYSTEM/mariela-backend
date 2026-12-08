@@ -8,10 +8,21 @@ import { ListarVendasQueryDto } from "./listar-vendas-query.dto.js";
 import { RegistrarRecebimentoDto } from "./registrar-recebimento.dto.js";
 
 describe("BaixarParcelaDto", () => {
-  it("aceita payload só com idempotencyKey (mantém a forma de pagamento da venda)", async () => {
+  // Fase 5.1 — a forma da baixa passou a ser obrigatória (não existe mais "a forma já registrada na venda").
+  it("rejeita payload só com idempotencyKey — formaPagamento é obrigatória", async () => {
     const dto = plainToInstance(BaixarParcelaDto, { idempotencyKey: "chave-123" });
     const erros = await validate(dto);
-    expect(erros).toHaveLength(0);
+    expect(erros.some((erro) => erro.property === "formaPagamento")).toBe(true);
+  });
+
+  it("aceita os quatro códigos recebíveis e recusa FIADO e texto livre", async () => {
+    for (const formaPagamento of ["DINHEIRO", "PIX", "CARTAO_DE_DEBITO", "CARTAO_DE_CREDITO"]) {
+      expect(await validate(plainToInstance(BaixarParcelaDto, { formaPagamento, idempotencyKey: "chave-123" }))).toHaveLength(0);
+    }
+    for (const formaPagamento of ["FIADO", "Pix", "Dinheiro", "cartão", ""]) {
+      const erros = await validate(plainToInstance(BaixarParcelaDto, { formaPagamento, idempotencyKey: "chave-123" }));
+      expect(erros.some((erro) => erro.property === "formaPagamento")).toBe(true);
+    }
   });
 
   it("aceita formaPagamento informada junto com idempotencyKey", async () => {
@@ -34,13 +45,13 @@ describe("BaixarParcelaDto", () => {
   });
 
   it("rejeita idempotencyKey vazia quando informada (Etapa 10.17)", async () => {
-    const dto = plainToInstance(BaixarParcelaDto, { idempotencyKey: "" });
+    const dto = plainToInstance(BaixarParcelaDto, { formaPagamento: "PIX", idempotencyKey: "" });
     const erros = await validate(dto);
     expect(erros.some((erro) => erro.property === "idempotencyKey")).toBe(true);
   });
 
   it("rejeita idempotencyKey acima de 200 caracteres", async () => {
-    const dto = plainToInstance(BaixarParcelaDto, { idempotencyKey: "a".repeat(201) });
+    const dto = plainToInstance(BaixarParcelaDto, { formaPagamento: "PIX", idempotencyKey: "a".repeat(201) });
     const erros = await validate(dto);
     expect(erros.some((erro) => erro.property === "idempotencyKey")).toBe(true);
   });
@@ -88,7 +99,7 @@ describe("CancelamentoDto", () => {
 
 describe("RegistrarRecebimentoDto", () => {
   it("aceita recebimento simples em dinheiro com idempotencyKey", async () => {
-    const dto = plainToInstance(RegistrarRecebimentoDto, { forma: "Dinheiro", valor: 100, idempotencyKey: "chave-123" });
+    const dto = plainToInstance(RegistrarRecebimentoDto, { forma: "DINHEIRO", valor: 100, idempotencyKey: "chave-123" });
     const erros = await validate(dto);
     expect(erros).toHaveLength(0);
   });
@@ -100,22 +111,21 @@ describe("RegistrarRecebimentoDto", () => {
   });
 
   it("rejeita valor zero ou negativo", async () => {
-    const dto = plainToInstance(RegistrarRecebimentoDto, { forma: "Dinheiro", valor: 0, idempotencyKey: "chave-123" });
+    const dto = plainToInstance(RegistrarRecebimentoDto, { forma: "DINHEIRO", valor: 0, idempotencyKey: "chave-123" });
     const erros = await validate(dto);
     expect(erros.some((erro) => erro.property === "valor")).toBe(true);
   });
 
   it("rejeita valor ausente", async () => {
-    const dto = plainToInstance(RegistrarRecebimentoDto, { forma: "Dinheiro", idempotencyKey: "chave-123" });
+    const dto = plainToInstance(RegistrarRecebimentoDto, { forma: "DINHEIRO", idempotencyKey: "chave-123" });
     const erros = await validate(dto);
     expect(erros.some((erro) => erro.property === "valor")).toBe(true);
   });
 
-  it("aceita modalidade credito com adquirenteId e parcelas", async () => {
+  it("aceita CARTAO_DE_CREDITO com adquirenteId e parcelas", async () => {
     const dto = plainToInstance(RegistrarRecebimentoDto, {
-      forma: "Crédito",
+      forma: "CARTAO_DE_CREDITO",
       valor: 300,
-      modalidade: "credito",
       adquirenteId: "65f1a2b3c4d5e6f7a8b9c0d1",
       parcelas: 3,
       idempotencyKey: "chave-123",
@@ -124,27 +134,28 @@ describe("RegistrarRecebimentoDto", () => {
     expect(erros).toHaveLength(0);
   });
 
-  it("rejeita modalidade fora do enum", async () => {
-    const dto = plainToInstance(RegistrarRecebimentoDto, { forma: "Cartão", valor: 100, modalidade: "boleto", idempotencyKey: "chave-123" });
-    const erros = await validate(dto);
-    expect(erros.some((erro) => erro.property === "modalidade")).toBe(true);
+  it("rejeita forma fora dos códigos recebíveis (texto livre, grafia antiga e FIADO)", async () => {
+    for (const forma of ["Cartão", "Dinheiro", "dinheiro", "FIADO", "BOLETO"]) {
+      const erros = await validate(plainToInstance(RegistrarRecebimentoDto, { forma, valor: 100, idempotencyKey: "chave-123" }));
+      expect(erros.some((erro) => erro.property === "forma")).toBe(true);
+    }
   });
 
   // Etapa 10.22 — idempotencyKey passou de opcional para OBRIGATÓRIA (correção 6.4).
   it("rejeita quando idempotencyKey está ausente mesmo com forma/valor válidos", async () => {
-    const dto = plainToInstance(RegistrarRecebimentoDto, { forma: "Dinheiro", valor: 100 });
+    const dto = plainToInstance(RegistrarRecebimentoDto, { forma: "DINHEIRO", valor: 100 });
     const erros = await validate(dto);
     expect(erros.some((erro) => erro.property === "idempotencyKey")).toBe(true);
   });
 
   it("rejeita idempotencyKey acima de 200 caracteres", async () => {
-    const dto = plainToInstance(RegistrarRecebimentoDto, { forma: "Dinheiro", valor: 100, idempotencyKey: "a".repeat(201) });
+    const dto = plainToInstance(RegistrarRecebimentoDto, { forma: "DINHEIRO", valor: 100, idempotencyKey: "a".repeat(201) });
     const erros = await validate(dto);
     expect(erros.some((erro) => erro.property === "idempotencyKey")).toBe(true);
   });
 
   it("rejeita idempotencyKey vazia quando informada", async () => {
-    const dto = plainToInstance(RegistrarRecebimentoDto, { forma: "Dinheiro", valor: 100, idempotencyKey: "" });
+    const dto = plainToInstance(RegistrarRecebimentoDto, { forma: "DINHEIRO", valor: 100, idempotencyKey: "" });
     const erros = await validate(dto);
     expect(erros.some((erro) => erro.property === "idempotencyKey")).toBe(true);
   });

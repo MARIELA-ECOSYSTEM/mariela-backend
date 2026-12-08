@@ -89,8 +89,6 @@ describe("HTTP — Caixas (integração — servidor real)", () => {
     await authService.criarAdminSeed({ nome: "HTTP Caixas", email, senha: "senha-forte-123" });
     const login = await authService.login({ usuario: email, senha: "senha-forte-123" }, { ip: null, userAgent: null });
     accessToken = login.accessToken;
-    // Fase 55.2 — pré-requisito para `POST /caixas/:id/entrada|saida` (forma de pagamento passou a ser validada).
-    await garantirItemConfiguracao(app.get(ConfiguracoesService), "formasPagamento", "Dinheiro");
   });
 
   afterAll(async () => {
@@ -165,7 +163,7 @@ describe("HTTP — Caixas (integração — servidor real)", () => {
     const entrada = await fetch(`${baseUrl}/api/v1/caixas/${caixaId}/entrada`, {
       method: "POST",
       headers: authHeaders(),
-      body: JSON.stringify({ descricao: "Suprimento", valor: 100, formaPagamento: "Dinheiro" }),
+      body: JSON.stringify({ descricao: "Suprimento", valor: 100, formaPagamento: "DINHEIRO" }),
     });
     const corpoEntrada = (await entrada.json()) as { data: { resumo: { saldoEsperado: number }; movimentacoes: { tipo: string }[] } };
     expect(entrada.status).toBe(201);
@@ -176,7 +174,7 @@ describe("HTTP — Caixas (integração — servidor real)", () => {
     const sangriaNegativa = await fetch(`${baseUrl}/api/v1/caixas/${caixaId}/saida`, {
       method: "POST",
       headers: authHeaders(),
-      body: JSON.stringify({ descricao: "Retirada grande", valor: 1000, formaPagamento: "Dinheiro", motivo: "Teste" }),
+      body: JSON.stringify({ descricao: "Retirada grande", valor: 1000, formaPagamento: "DINHEIRO", motivo: "Teste" }),
     });
     const corpoSangriaNegativa = (await sangriaNegativa.json()) as { data: { resumo: { saldoEsperado: number } } };
     expect(sangriaNegativa.status).toBe(201);
@@ -185,7 +183,7 @@ describe("HTTP — Caixas (integração — servidor real)", () => {
     const saida = await fetch(`${baseUrl}/api/v1/caixas/${caixaId}/saida`, {
       method: "POST",
       headers: authHeaders(),
-      body: JSON.stringify({ descricao: "Compra", valor: 50, formaPagamento: "Dinheiro", motivo: "Material" }),
+      body: JSON.stringify({ descricao: "Compra", valor: 50, formaPagamento: "DINHEIRO", motivo: "Material" }),
     });
     const corpoSaida = (await saida.json()) as { data: { resumo: { saldoEsperado: number }; movimentacoes: { tipo: string }[] } };
     expect(saida.status).toBe(201);
@@ -220,7 +218,7 @@ describe("HTTP — Caixas (integração — servidor real)", () => {
     const entradaAposFechado = await fetch(`${baseUrl}/api/v1/caixas/${caixaId}/entrada`, {
       method: "POST",
       headers: authHeaders(),
-      body: JSON.stringify({ descricao: "Tarde demais", valor: 10, formaPagamento: "Dinheiro" }),
+      body: JSON.stringify({ descricao: "Tarde demais", valor: 10, formaPagamento: "DINHEIRO" }),
     });
     expect(entradaAposFechado.status).toBe(400);
 
@@ -251,34 +249,35 @@ describe("HTTP — Caixas (integração — servidor real)", () => {
     await fecharTudoQueEstiverAberto();
   });
 
-  it("Fase 55.2 — forma de pagamento não cadastrada em configuracoes retorna 400 com a mensagem de negócio exata", async () => {
+  it("Fase 5.1 — forma fora dos códigos (texto livre ou FIADO) retorna 400 e nenhuma movimentação é gravada", async () => {
     const abertura = await fetch(`${baseUrl}/api/v1/caixas`, { method: "POST", headers: authHeaders(), body: JSON.stringify({ valorInicial: 100 }) });
     const { data: caixa } = (await abertura.json()) as { data: { id: string } };
 
-    const resposta = await fetch(`${baseUrl}/api/v1/caixas/${caixa.id}/entrada`, {
-      method: "POST",
-      headers: authHeaders(),
-      body: JSON.stringify({ descricao: "Suprimento", valor: 50, formaPagamento: `FormaCaixaHttpNuncaCadastrada-${Date.now()}` }),
-    });
-    expect(resposta.status).toBe(400);
-    const corpo = (await resposta.json()) as { message: string };
-    expect(corpo.message).toBe(
-      "Esta forma de pagamento não está cadastrada nas configurações da loja. Cadastre a forma de pagamento antes de utilizá-la em uma operação financeira.",
-    );
+    for (const formaPagamento of ["Dinheiro", "FIADO", `FormaCaixaHttpNuncaCadastrada-${Date.now()}`]) {
+      const resposta = await fetch(`${baseUrl}/api/v1/caixas/${caixa.id}/entrada`, {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({ descricao: "Suprimento", valor: 50, formaPagamento }),
+      });
+      expect(resposta.status).toBe(400);
+      expect(JSON.stringify(await resposta.json())).toContain("Forma de pagamento inválida");
+    }
+    const detalhe = await fetch(`${baseUrl}/api/v1/caixas/${caixa.id}`, { headers: authHeaders() });
+    const { data } = (await detalhe.json()) as { data: { movimentacoes: unknown[] } };
+    expect(data.movimentacoes).toHaveLength(0);
 
     await fecharTudoQueEstiverAberto();
   });
 
   it("Fase 22.8.9.12 — resumo traz dinheiroEsperado + porFormaPagamento; o fechamento confere só o dinheiro físico", async () => {
     await fecharTudoQueEstiverAberto();
-    await garantirItemConfiguracao(app.get(ConfiguracoesService), "formasPagamento", "PIX");
     const abertura = await fetch(`${baseUrl}/api/v1/caixas`, { method: "POST", headers: authHeaders(), body: JSON.stringify({ valorInicial: 100 }) });
     const { data: caixa } = (await abertura.json()) as { data: { id: string; resumo: { dinheiroEsperado: number; porFormaPagamento: unknown[] } } };
     expect(caixa.resumo.dinheiroEsperado).toBe(100);
     expect(caixa.resumo.porFormaPagamento).toEqual([]);
 
     for (const corpo of [
-      { descricao: "Suprimento", valor: 50, formaPagamento: "Dinheiro" },
+      { descricao: "Suprimento", valor: 50, formaPagamento: "DINHEIRO" },
       { descricao: "Ajuste em PIX", valor: 30, formaPagamento: "PIX" },
     ]) {
       const resposta = await fetch(`${baseUrl}/api/v1/caixas/${caixa.id}/entrada`, { method: "POST", headers: authHeaders(), body: JSON.stringify(corpo) });
@@ -292,7 +291,7 @@ describe("HTTP — Caixas (integração — servidor real)", () => {
     expect(data.resumo.saldoEsperado).toBe(180);
     expect(data.resumo.dinheiroEsperado).toBe(150);
     expect(data.resumo.porFormaPagamento.map(({ forma, dinheiroFisico, saldo }) => ({ forma, dinheiroFisico, saldo }))).toEqual([
-      { forma: "Dinheiro", dinheiroFisico: true, saldo: 50 },
+      { forma: "DINHEIRO", dinheiroFisico: true, saldo: 50 },
       { forma: "PIX", dinheiroFisico: false, saldo: 30 },
     ]);
 
@@ -320,7 +319,7 @@ describe("HTTP — Caixas (integração — servidor real)", () => {
         await fetch(`${baseUrl}/api/v1/caixas/${caixa.id}/entrada`, {
           method: "POST",
           headers: authHeaders(),
-          body: JSON.stringify({ descricao: `Ajuste ${indice}`, valor: 1, formaPagamento: "Dinheiro" }),
+          body: JSON.stringify({ descricao: `Ajuste ${indice}`, valor: 1, formaPagamento: "DINHEIRO" }),
         });
       }
 
@@ -350,7 +349,7 @@ describe("HTTP — Caixas (integração — servidor real)", () => {
         await fetch(`${baseUrl}/api/v1/caixas/${caixa.id}/entrada`, {
           method: "POST",
           headers: authHeaders(),
-          body: JSON.stringify({ descricao: `Ajuste ${indice}`, valor: 1, formaPagamento: "Dinheiro" }),
+          body: JSON.stringify({ descricao: `Ajuste ${indice}`, valor: 1, formaPagamento: "DINHEIRO" }),
         });
       }
 
@@ -461,7 +460,7 @@ describe("HTTP — Caixas (integração — servidor real)", () => {
           fetch(`${baseUrl}/api/v1/caixas/${caixa.id}/entrada`, {
             method: "POST",
             headers: authHeaders(),
-            body: JSON.stringify({ descricao: `Injeção HTTP rodada ${rodada}`, valor: 10, formaPagamento: "Dinheiro" }),
+            body: JSON.stringify({ descricao: `Injeção HTTP rodada ${rodada}`, valor: 10, formaPagamento: "DINHEIRO" }),
           }),
           fetch(`${baseUrl}/api/v1/caixas/${caixa.id}/fechamento`, {
             method: "POST",
@@ -524,7 +523,7 @@ describe("HTTP — Caixas (integração — servidor real)", () => {
         body: JSON.stringify({
           descricao: "Tentativa de injeção de campo",
           valor: 50,
-          formaPagamento: "Dinheiro",
+          formaPagamento: "DINHEIRO",
           tipo: "sangria",
           sentido: "entrada",
           vendedorId: "65f1a2b3c4d5e6f7a8b9c0d1",

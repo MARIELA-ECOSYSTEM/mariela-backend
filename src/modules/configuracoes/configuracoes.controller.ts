@@ -4,6 +4,7 @@ import { CurrentUser } from "../../common/decorators/current-user.decorator.js";
 import { Roles } from "../../common/decorators/roles.decorator.js";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard.js";
 import { RolesGuard } from "../../common/guards/roles.guard.js";
+import { listarFormasPagamento } from "../vendas/formas-pagamento.js";
 import { ConfiguracoesService } from "./configuracoes.service.js";
 import { AdicionarItemListaDto } from "./dto/adicionar-item-lista.dto.js";
 import { AtualizarLojaDto } from "./dto/atualizar-loja.dto.js";
@@ -23,9 +24,19 @@ export class ConfiguracoesController {
   constructor(private readonly configuracoesService: ConfiguracoesService) {}
 
   @Get()
-  @ApiOperation({ summary: "Configuração global da loja (singleton) — dados da loja e listas de categorias/tamanhos/cores/formas de pagamento." })
+  @ApiOperation({
+    summary:
+      "Configuração global da loja (singleton) — dados da loja, listas de categorias/tamanhos/cores e os códigos de forma de pagamento aceitos fora da venda.",
+  })
   async obter() {
     return { data: await this.configuracoesService.obter() };
+  }
+
+  // Fase 5.1 — somente leitura: a lista fixa de formas (código, rótulo e regras). Não existe cadastro de formas.
+  @Get("formas-pagamento")
+  @ApiOperation({ summary: "Formas de pagamento fixas (códigos fechados), com rótulo e regras — somente leitura." })
+  obterFormasPagamento() {
+    return { data: listarFormasPagamento() };
   }
 
   @Put("loja")
@@ -59,7 +70,7 @@ export class ConfiguracoesController {
   }
 
   @Post(":lista")
-  @ApiOperation({ summary: "Adiciona um valor a uma das listas (categorias, tamanhos, cores, formasPagamento)." })
+  @ApiOperation({ summary: "Adiciona um valor a uma das listas (categorias, tamanhos, cores)." })
   async adicionarItem(@Param("lista") lista: string, @Body() dto: AdicionarItemListaDto, @CurrentUser("sub") usuarioId: string) {
     return { data: await this.configuracoesService.adicionarItem(lista, dto.valor, usuarioId) };
   }

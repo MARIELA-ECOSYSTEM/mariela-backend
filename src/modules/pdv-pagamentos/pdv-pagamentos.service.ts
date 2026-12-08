@@ -1,25 +1,26 @@
 import { Injectable } from "@nestjs/common";
 import { AdquirentesService, type AdquirenteRespostaPublica } from "../adquirentes/adquirentes.service.js";
-import { ConfiguracoesService } from "../configuracoes/configuracoes.service.js";
+import { listarFormasPagamento, type RegraFormaPagamento } from "../vendas/formas-pagamento.js";
 import type { AdquirentePdv } from "./pdv-pagamentos.types.js";
 
 /**
  * Fase 59 — camada de ADAPTAÇÃO entre o MARIELA PDV e a configuração de
  * pagamento (mesmo papel de `PdvClientesService`): NÃO é uma segunda fonte de
- * regras. As formas vêm de `configuracoes.formasPagamento` e as adquirentes de
+ * regras. As formas vêm da lista fixa `modules/vendas/formas-pagamento.ts` (Fase 5.1) e as adquirentes de
  * `AdquirentesService` — exatamente o que `VendasService` valida ao criar a
  * venda. Somente leitura: nada aqui cria, altera ou exclui configuração.
  */
 @Injectable()
 export class PdvPagamentosService {
-  constructor(
-    private readonly configuracoesService: ConfiguracoesService,
-    private readonly adquirentesService: AdquirentesService,
-  ) {}
+  constructor(private readonly adquirentesService: AdquirentesService) {}
 
-  /** Formas de pagamento aceitas em `POST /pdv/vendas` (`pagamentos[].forma`), na ordem do cadastro. */
-  async listarFormas(): Promise<string[]> {
-    return this.configuracoesService.listarFormasPagamento();
+  /**
+   * Fase 5.1 — as cinco formas aceitas em `POST /pdv/vendas` (`pagamentos[].forma`), na ordem oficial, com rótulo e
+   * regras (`exigeAdquirente`, `parcelasMax`, `troco`, `gaveta`). No crédito, `parcelasMax` é `null`: o limite é o da
+   * adquirente escolhida (ver `listarAdquirentes`).
+   */
+  listarFormas(): RegraFormaPagamento[] {
+    return listarFormasPagamento();
   }
 
   /**

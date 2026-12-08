@@ -3,7 +3,6 @@ import { MongooseModule } from "@nestjs/mongoose";
 import { AdquirentesModule } from "../adquirentes/adquirentes.module.js";
 import { CaixasModule } from "../caixas/caixas.module.js";
 import { ClientesModule } from "../clientes/clientes.module.js";
-import { ConfiguracoesModule } from "../configuracoes/configuracoes.module.js";
 import { ProdutosModule } from "../produtos/produtos.module.js";
 import { SequenciasModule } from "../sequencias/sequencias.module.js";
 import { MovimentacaoEstoque, MovimentacaoEstoqueSchema } from "../estoque/schemas/movimentacao-estoque.schema.js";
@@ -38,26 +37,17 @@ import { Venda, VendaSchema } from "./schemas/venda.schema.js";
     forwardRef(() => ProdutosModule),
     ClientesModule,
     VendedoresModule,
-    // Fase 55.2 — `forwardRef`: `CaixasModule` passou a fazer parte de um
-    // ciclo de TRÊS módulos (`VendasModule → CaixasModule →
-    // ConfiguracoesModule → VendasModule`, ver `forwardRef(() => ConfiguracoesModule)`
-    // abaixo) — sem isto, o import ESM simples de `CaixasModule` neste
-    // arquivo falha em tempo de carregamento ("Cannot access 'CaixasModule'
-    // before initialization"), porque o ciclo de 3 nunca termina de avaliar
-    // nenhuma das três classes antes de todas precisarem umas das outras.
+    // Fase 55.2 — `forwardRef` criado para o ciclo `VendasModule → CaixasModule → ConfiguracoesModule → VendasModule`.
+    // A Fase 5.1 desfez esse ciclo (retirou o cadastro de formas); o `forwardRef` foi mantido — inofensivo sem ciclo —
+    // para proteger a ordem de avaliação ESM caso um ciclo volte a existir.
     forwardRef(() => CaixasModule),
     // Consulta de adquirente/tabela de tarifas para validar pagamentos
     // estruturados (Etapa 10.4) — só leitura, nunca acesso direto ao Mongo de
     // Adquirentes a partir de Vendas (mesmo padrão de reuso cross-módulo já
     // usado para Produtos/Clientes/Vendedores/Caixa acima).
     AdquirentesModule,
-    // Fase 55.2 — validar `forma` contra `configuracoes.formasPagamento` ao
-    // criar/baixar parcela/receber pagamento. `forwardRef`: `ConfiguracoesModule`
-    // importa `VendasModule` de volta (para reusar `VendasRepository` na
-    // checagem de vínculo na exclusão, sem duplicar a classe) — dependência
-    // circular genuína, resolvida da forma padrão do NestJS, mesmo princípio
-    // já usado entre Produtos e Configuracoes desde a Fase 54.2.
-    forwardRef(() => ConfiguracoesModule),
+    // Fase 5.1 — `ConfiguracoesModule` saiu: a forma de pagamento é um código fechado (`formas-pagamento.ts`), não mais
+    // conferido contra a lista editável das Configurações.
   ],
   controllers: [VendasController],
   // Fase 60.4.3.4.18 — configuração e worker da reconciliação persistente de estoque em cancelamentos.

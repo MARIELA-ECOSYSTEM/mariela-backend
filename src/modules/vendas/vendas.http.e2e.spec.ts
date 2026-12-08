@@ -76,7 +76,11 @@ describe("HTTP — Vendas (integração — servidor real)", () => {
         vendedorId: vendedor.id,
         caixaId: caixaAtual.id,
         itens: [{ produtoId: produto.id, varianteId: String(variante._id), tamanhoId, quantidade: 1 }],
-        pagamentos: valorPagoNaCriacao > 0 ? [{ forma: "Dinheiro", valor: valorPagoNaCriacao }] : [],
+        // Fase 5.1 — o saldo a receber é a linha FIADO (as linhas somam o valor final).
+        pagamentos: [
+          ...(valorPagoNaCriacao > 0 ? [{ forma: "DINHEIRO", valor: valorPagoNaCriacao }] : []),
+          ...(valorItem > valorPagoNaCriacao ? [{ forma: "FIADO", valor: valorItem - valorPagoNaCriacao }] : []),
+        ],
       },
       null,
     );
@@ -128,7 +132,6 @@ describe("HTTP — Vendas (integração — servidor real)", () => {
     for (const cor of ["Preto", "Rosa", "Verde"]) await garantirItemConfiguracao(configuracoesService, "cores", cor);
     for (const tamanho of ["G", "M", "P"]) await garantirItemConfiguracao(configuracoesService, "tamanhos", tamanho);
     await garantirItemConfiguracao(configuracoesService, "categorias", "Vestidos");
-    for (const forma of ["Dinheiro", "PIX", "Crédito"]) await garantirItemConfiguracao(configuracoesService, "formasPagamento", forma);
 
     const produto = await produtosService.criar({ nome: "Produto HTTP Vendas", categoria: "Vestidos", precoCusto: 100, precoVenda: 200, ehNovidade: false }, null);
     const variante = await produtosService.adicionarVariante(produto.id, { cor: "Verde" }, null);
@@ -145,7 +148,7 @@ describe("HTTP — Vendas (integração — servidor real)", () => {
         vendedorId: vendedor.id,
         caixaId: caixa.id,
         itens: [{ produtoId: produto.id, varianteId: String(variante._id), tamanhoId, quantidade: 1 }],
-        pagamentos: [{ forma: "Dinheiro", valor: 100 }],
+        pagamentos: [{ forma: "DINHEIRO", valor: 100 }, { forma: "FIADO", valor: 100 }],
       },
       null,
     );
@@ -356,14 +359,14 @@ describe("HTTP — Vendas (integração — servidor real)", () => {
     const primeira = await fetch(urlBaixa, {
       method: "POST",
       headers: authHeaders(),
-      body: JSON.stringify({ idempotencyKey: `baixa-parcela-http-primeira-${Date.now()}` }),
+      body: JSON.stringify({ formaPagamento: "DINHEIRO", idempotencyKey: `baixa-parcela-http-primeira-${Date.now()}` }),
     });
     expect(primeira.status).toBe(201);
 
     const resposta = await fetch(urlBaixa, {
       method: "POST",
       headers: authHeaders(),
-      body: JSON.stringify({ idempotencyKey: `baixa-parcela-http-ja-paga-${Date.now()}` }),
+      body: JSON.stringify({ formaPagamento: "DINHEIRO", idempotencyKey: `baixa-parcela-http-ja-paga-${Date.now()}` }),
     });
     expect(resposta.status).toBe(400);
   });
@@ -378,7 +381,7 @@ describe("HTTP — Vendas (integração — servidor real)", () => {
     const resposta = await fetch(`${baseUrl}/api/v1/vendas/${venda.id}/parcelas/${String(parcela._id)}/baixa`, {
       method: "POST",
       headers: authHeaders(),
-      body: JSON.stringify({ modalidade: "credito", adquirenteId: adquirente.id, parcelas: 1, idempotencyKey: `baixa-parcela-http-tarifa-${Date.now()}` }),
+      body: JSON.stringify({ formaPagamento: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 1, idempotencyKey: `baixa-parcela-http-tarifa-${Date.now()}` }),
     });
     expect(resposta.status).toBe(201);
     const corpo = (await resposta.json()) as {
@@ -399,7 +402,7 @@ describe("HTTP — Vendas (integração — servidor real)", () => {
     const { venda, caixa } = await criarVendaFiadaViaHttpSetup(500, 300); // parcela = 200
     const parcela = venda.parcelas[0]!;
     const chave = `parcela-http-idem-${Date.now()}`;
-    const payload = JSON.stringify({ idempotencyKey: chave });
+    const payload = JSON.stringify({ formaPagamento: "DINHEIRO", idempotencyKey: chave });
     const antes = await fetch(`${baseUrl}/api/v1/caixas/${caixa.id}`, { headers: authHeaders() });
     const corpoAntes = (await antes.json()) as { data: { resumo: { totalVendas: number } } };
 
@@ -467,7 +470,7 @@ describe("HTTP — Vendas (integração — servidor real)", () => {
               desconto: { tipo: "valor", valor: 20 },
             },
           ],
-          pagamentos: [{ forma: "Dinheiro", valor: 80 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 80 }],
         },
         null,
       );
@@ -532,7 +535,7 @@ describe("HTTP — Vendas (integração — servidor real)", () => {
       const recebimento = await fetch(`${baseUrl}/api/v1/vendas/${venda.id}/recebimentos`, {
         method: "POST",
         headers: authHeaders(),
-        body: JSON.stringify({ forma: "Dinheiro", valor: 50 }),
+        body: JSON.stringify({ forma: "DINHEIRO", valor: 50 }),
       });
       expect(recebimento.status).toBe(400);
     });
@@ -670,7 +673,7 @@ describe("HTTP — Vendas (integração — servidor real)", () => {
       const resposta = await fetch(`${baseUrl}/api/v1/vendas/${vendaId}/recebimentos`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ forma: "Dinheiro", valor: 10 }),
+        body: JSON.stringify({ forma: "DINHEIRO", valor: 10 }),
       });
       expect(resposta.status).toBe(401);
     });
@@ -683,7 +686,7 @@ describe("HTTP — Vendas (integração — servidor real)", () => {
       const resposta = await fetch(`${baseUrl}/api/v1/vendas/${venda.id}/recebimentos`, {
         method: "POST",
         headers: authHeaders(),
-        body: JSON.stringify({ forma: "Dinheiro", valor: 250, idempotencyKey: `recebimento-http-parcial-${Date.now()}` }),
+        body: JSON.stringify({ forma: "DINHEIRO", valor: 250, idempotencyKey: `recebimento-http-parcial-${Date.now()}` }),
       });
       expect(resposta.status).toBe(201);
       const corpo = (await resposta.json()) as { data: { valorPago: number; valorPendente: number; status: string } };
@@ -714,7 +717,7 @@ describe("HTTP — Vendas (integração — servidor real)", () => {
       const resposta = await fetch(`${baseUrl}/api/v1/vendas/${venda.id}/recebimentos`, {
         method: "POST",
         headers: authHeaders(),
-        body: JSON.stringify({ forma: "Dinheiro", valor: 201, idempotencyKey: `recebimento-http-excede-${Date.now()}` }),
+        body: JSON.stringify({ forma: "DINHEIRO", valor: 201, idempotencyKey: `recebimento-http-excede-${Date.now()}` }),
       });
       const corpo = (await resposta.json()) as { code: string };
       expect(resposta.status).toBe(400);
@@ -736,8 +739,7 @@ describe("HTTP — Vendas (integração — servidor real)", () => {
         method: "POST",
         headers: authHeaders(),
         body: JSON.stringify({
-          forma: "Crédito",
-          modalidade: "credito",
+          forma: "CARTAO_DE_CREDITO",
           adquirenteId: adquirente.id,
           parcelas: 1,
           valor: 200,
@@ -761,7 +763,7 @@ describe("HTTP — Vendas (integração — servidor real)", () => {
     it("retry com a mesma idempotencyKey não duplica o recebimento nem o movimento de caixa", async () => {
       const { venda, caixa } = await criarVendaFiadaViaHttpSetup(500, 300);
       const chave = `recebimento-http-idem-${Date.now()}`;
-      const payload = JSON.stringify({ forma: "Dinheiro", valor: 100, idempotencyKey: chave });
+      const payload = JSON.stringify({ forma: "DINHEIRO", valor: 100, idempotencyKey: chave });
       const antes = await fetch(`${baseUrl}/api/v1/caixas/${caixa.id}`, { headers: authHeaders() });
       const corpoAntes = (await antes.json()) as { data: { resumo: { totalVendas: number } } };
 
@@ -784,7 +786,7 @@ describe("HTTP — Vendas (integração — servidor real)", () => {
       const resposta = await fetch(`${baseUrl}/api/v1/vendas/${venda.id}/recebimentos`, {
         method: "POST",
         headers: authHeaders(),
-        body: JSON.stringify({ forma: "Dinheiro", valor: 50 }),
+        body: JSON.stringify({ forma: "DINHEIRO", valor: 50 }),
       });
       expect(resposta.status).toBe(400);
     });
@@ -846,14 +848,14 @@ describe("HTTP — Vendas (integração — servidor real)", () => {
       const comCaixaId = await fetch(`${baseUrl}/api/v1/vendas/${venda.id}/recebimentos`, {
         method: "POST",
         headers: authHeaders(),
-        body: JSON.stringify({ forma: "Dinheiro", valor: 100, caixaId: "65f1a2b3c4d5e6f7a8b9c0d1" }),
+        body: JSON.stringify({ forma: "DINHEIRO", valor: 100, caixaId: "65f1a2b3c4d5e6f7a8b9c0d1" }),
       });
       expect(comCaixaId.status).toBe(400);
 
       const comVendedorId = await fetch(`${baseUrl}/api/v1/vendas/${venda.id}/recebimentos`, {
         method: "POST",
         headers: authHeaders(),
-        body: JSON.stringify({ forma: "Dinheiro", valor: 100, vendedorId: "65f1a2b3c4d5e6f7a8b9c0d1" }),
+        body: JSON.stringify({ forma: "DINHEIRO", valor: 100, vendedorId: "65f1a2b3c4d5e6f7a8b9c0d1" }),
       });
       expect(comVendedorId.status).toBe(400);
 
@@ -871,7 +873,7 @@ describe("HTTP — Vendas (integração — servidor real)", () => {
       const resposta = await fetch(`${baseUrl}/api/v1/vendas/${vendaA.id}/parcelas/${parcelaDeB}/baixa`, {
         method: "POST",
         headers: authHeaders(),
-        body: JSON.stringify({ idempotencyKey: `baixa-parcela-http-cross-venda-${Date.now()}` }),
+        body: JSON.stringify({ formaPagamento: "DINHEIRO", idempotencyKey: `baixa-parcela-http-cross-venda-${Date.now()}` }),
       });
       expect(resposta.status).toBe(404);
 
@@ -891,7 +893,7 @@ describe("HTTP — Vendas (integração — servidor real)", () => {
       const { venda: vendaA } = await criarVendaFiadaViaHttpSetup(500, 300);
       const { venda: vendaB } = await criarVendaFiadaViaHttpSetup(500, 300);
       const chave = `chave-cross-venda-${Date.now()}`;
-      const payload = JSON.stringify({ forma: "Dinheiro", valor: 100, idempotencyKey: chave });
+      const payload = JSON.stringify({ forma: "DINHEIRO", valor: 100, idempotencyKey: chave });
 
       const respostaA = await fetch(`${baseUrl}/api/v1/vendas/${vendaA.id}/recebimentos`, { method: "POST", headers: authHeaders(), body: payload });
       const respostaB = await fetch(`${baseUrl}/api/v1/vendas/${vendaB.id}/recebimentos`, { method: "POST", headers: authHeaders(), body: payload });

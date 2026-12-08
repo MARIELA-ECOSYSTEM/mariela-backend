@@ -1,21 +1,20 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { Logger } from "@nestjs/common";
 import { JwtModule } from "@nestjs/jwt";
-import { getConnectionToken, getModelToken, MongooseModule } from "@nestjs/mongoose";
+import { getConnectionToken, MongooseModule } from "@nestjs/mongoose";
 import { Test, type TestingModule } from "@nestjs/testing";
 import { createConnection, Types, type Connection, type Model } from "mongoose";
 import { garantirItemConfiguracao } from "../test-utils/configuracoes-teste.util.js";
 import { liberarTudo, novoPonto } from "../test-utils/barreira.util.js";
 import { MONGODB_URI_TESTE } from "../test-utils/mongo-teste.util.js";
-import { MovimentoCaixa, type MovimentoCaixaDocument } from "../modules/caixas/schemas/movimento-caixa.schema.js";
+import { CaixasModule } from "../modules/caixas/caixas.module.js";
 import { ConfiguracoesModule } from "../modules/configuracoes/configuracoes.module.js";
 import { ConfiguracoesRepository } from "../modules/configuracoes/configuracoes.repository.js";
 import { ConfiguracoesService } from "../modules/configuracoes/configuracoes.service.js";
 import type { Configuracao } from "../modules/configuracoes/schemas/configuracao.schema.js";
 import { ProdutosRepository } from "../modules/produtos/produtos.repository.js";
 import { ProdutosService } from "../modules/produtos/produtos.service.js";
-import { normalizarCor, normalizarFormaPagamento } from "../modules/produtos/utils/normalizacao.util.js";
-import { Venda, type VendaDocument } from "../modules/vendas/schemas/venda.schema.js";
+import { normalizarCor } from "../modules/produtos/utils/normalizacao.util.js";
 import { fileURLToPath } from "node:url";
 import {
   abrirContextoDoComando,
@@ -322,8 +321,6 @@ describe("comando processar-remocoes-pendentes (Fase 56.4.3)", () => {
     let produtosService: ProdutosService;
     let produtosRepositorio: ProdutosRepository;
     let connection: Connection;
-    let vendaModel: Model<VendaDocument>;
-    let movimentoModel: Model<MovimentoCaixaDocument>;
     let contador = 0;
     const colecaoConfiguracoes = () => connection.collection<Configuracao>("configuracoes");
 
@@ -334,8 +331,6 @@ describe("comando processar-remocoes-pendentes (Fase 56.4.3)", () => {
       produtosService = moduleRef.get(ProdutosService, { strict: false });
       produtosRepositorio = moduleRef.get(ProdutosRepository, { strict: false });
       connection = moduleRef.get(getConnectionToken());
-      vendaModel = moduleRef.get(getModelToken(Venda.name), { strict: false });
-      movimentoModel = moduleRef.get(getModelToken(MovimentoCaixa.name), { strict: false });
       expect(connection.name).toBe(BANCO_DE_TESTE);
     });
 
@@ -343,8 +338,6 @@ describe("comando processar-remocoes-pendentes (Fase 56.4.3)", () => {
       await connection.collection<Configuracao>("configuracoes").deleteMany({});
       await connection.collection("eventos_configuracao").deleteMany({ usuarioId: USUARIO_ID });
       await connection.collection("produtos").deleteMany({ nome: /^Produto Comando Teste / });
-      await connection.collection("vendas").deleteMany({ codigo: /^VENDA-COMANDO-TESTE-/ });
-      await connection.collection("movimentos_caixa").deleteMany({ descricao: "Movimento de teste (comando de remoções pendentes)" });
       await moduleRef.close();
     });
 
@@ -385,7 +378,7 @@ describe("comando processar-remocoes-pendentes (Fase 56.4.3)", () => {
     }
 
     /** Remoção interrompida logo depois do `$pull` (pendência fica no documento); `aposGravar` cria o vínculo na janela. */
-    async function pendenciaInterrompida(lista: "cores" | "formasPagamento", valor: string, aposGravar: () => Promise<void> = async () => undefined) {
+    async function pendenciaInterrompida(lista: "cores", valor: string, aposGravar: () => Promise<void> = async () => undefined) {
       const original = repositorio.removerItemComPendencia.bind(repositorio);
       const espiao = spyOn(repositorio, "removerItemComPendencia").mockImplementation(async (campo, item, dados) => {
         await original(campo, item, dados);
@@ -682,53 +675,6 @@ describe("comando processar-remocoes-pendentes (Fase 56.4.3)", () => {
         }
       });
 
-      it("26, 27. forma de pagamento com venda e movimento gravados na janela: restaurada; vendas e movimentos históricos intactos", async () => {
-        contador += 1;
-        const forma = `Forma Cmd ${Date.now()}-${contador}`;
-        await service.adicionarItem("formasPagamento", forma, USUARIO_ID);
-        const criados: { vendaId?: Types.ObjectId; movimentoId?: Types.ObjectId } = {};
-        const pendencia = await pendenciaInterrompida("formasPagamento", forma, async () => {
-          criados.vendaId = (
-            await vendaModel.create({
-              codigo: `VENDA-COMANDO-TESTE-${Date.now()}-${contador}`,
-              numero: `8${String(contador).padStart(5, "0")}`,
-              dataVenda: new Date(),
-              clienteNome: "Consumidor final",
-              vendedorId: "000000000000000000000001",
-              vendedorNome: "Vendedora Teste",
-              totalItens: 1,
-              valorBruto: 100,
-              valorFinal: 100,
-              formaPagamento: forma,
-            })
-          )._id;
-          criados.movimentoId = (
-            await movimentoModel.create({
-              caixaId: new Types.ObjectId(),
-              dataHora: new Date(),
-              tipo: "injecao",
-              origem: "manual",
-              descricao: "Movimento de teste (comando de remoções pendentes)",
-              formaPagamento: forma,
-              valor: 10,
-              sentido: "entrada",
-            })
-          )._id;
-        });
-        const vendaAntes = await connection.collection("vendas").findOne({ _id: criados.vendaId });
-        const movimentoAntes = await connection.collection("movimentos_caixa").findOne({ _id: criados.movimentoId });
-        expect(vendaAntes).not.toBeNull();
-        expect(movimentoAntes).not.toBeNull();
-
-        const { codigo, texto } = await executar(ARGS_APPLY, abrirContextoDeTeste());
-        expect(codigo).toBe(CODIGOS_DE_SAIDA.sucesso);
-        expect(texto).toContain(`opId=${pendencia.opId} lista=formasPagamento valor=${JSON.stringify(forma)} → restaurada`);
-        const documento = await documentoCru();
-        expect(documento?.formasPagamento.filter((item) => item === forma)).toHaveLength(1);
-        expect(documento?.formasPagamentoNormalizadas.filter((item) => item === normalizarFormaPagamento(forma))).toHaveLength(1);
-        expect(await connection.collection("vendas").findOne({ _id: criados.vendaId })).toEqual(vendaAntes);
-        expect(await connection.collection("movimentos_caixa").findOne({ _id: criados.movimentoId })).toEqual(movimentoAntes);
-      });
     });
 
     /**
@@ -791,7 +737,9 @@ describe("comando processar-remocoes-pendentes (Fase 56.4.3)", () => {
         };
       }
 
-      it("controle positivo: o grafo normal da aplicação (ConfiguracoesModule) EMITE comandos de índice na inicialização — a instrumentação os enxerga", async () => {
+      // Fase 5.1 — o `ConfiguracoesModule` deixou de importar `CaixasModule`/`VendasModule` (só serviam ao antigo cadastro
+      // de formas): o controle positivo inclui o `CaixasModule` explicitamente, cujo `onModuleInit` sincroniza índices.
+      it("controle positivo: um grafo normal da aplicação (ConfiguracoesModule + CaixasModule) EMITE comandos de índice na inicialização — a instrumentação os enxerga", async () => {
         const comandos: string[] = [];
         const moduloNormal = await Test.createTestingModule({
           imports: [
@@ -804,6 +752,7 @@ describe("comando processar-remocoes-pendentes (Fase 56.4.3)", () => {
             }),
             JWT_MODULO_DE_TESTE,
             ConfiguracoesModule,
+            CaixasModule,
           ],
         }).compile();
         await moduloNormal.init(); // dispara os onModuleInit (syncIndexes de caixas/movimentos)

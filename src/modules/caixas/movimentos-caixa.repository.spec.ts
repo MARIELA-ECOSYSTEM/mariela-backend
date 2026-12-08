@@ -48,7 +48,7 @@ describe("MovimentosCaixaRepository (integração — MongoDB real)", () => {
       referencia: null,
       vendaId: null,
       vendaCodigo: null,
-      formaPagamento: "Dinheiro",
+      formaPagamento: "DINHEIRO",
       valor: 100,
       sentido: "entrada",
       observacao: "",

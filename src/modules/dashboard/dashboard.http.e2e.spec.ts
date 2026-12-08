@@ -133,7 +133,6 @@ describe("HTTP — Dashboard (integração — servidor real)", () => {
       await garantirItemConfiguracao(configuracoesService, "cores", "Preto");
       await garantirItemConfiguracao(configuracoesService, "tamanhos", "P");
       await garantirItemConfiguracao(configuracoesService, "categorias", "Vestidos");
-      await garantirItemConfiguracao(configuracoesService, "formasPagamento", "Dinheiro");
 
       const fornecedor = await fornecedoresService.criar({ nome: "Fornecedor HTTP Dashboard" }, null);
       const produto = await produtosService.criar(
@@ -153,7 +152,7 @@ describe("HTTP — Dashboard (integração — servidor real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.id, varianteId: String(variante._id), tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Dinheiro", valor: valorVenda }],
+          pagamentos: [{ forma: "DINHEIRO", valor: valorVenda }],
         },
         null,
       );

@@ -64,7 +64,6 @@ describe("DashboardService (integração — MongoDB real)", () => {
     await garantirItemConfiguracao(configuracoesService, "cores", "Azul");
     await garantirItemConfiguracao(configuracoesService, "tamanhos", "M");
     await garantirItemConfiguracao(configuracoesService, "categorias", "Vestidos");
-    await garantirItemConfiguracao(configuracoesService, "formasPagamento", "Dinheiro");
   });
 
   async function limparDadosDeDominio(): Promise<void> {
@@ -139,7 +138,7 @@ describe("DashboardService (integração — MongoDB real)", () => {
         vendedorId,
         caixaId: caixa.id,
         itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-        pagamentos: [{ forma: "Dinheiro", valor }],
+        pagamentos: [{ forma: "DINHEIRO", valor }],
         ...extra,
       },
       null,
@@ -213,7 +212,7 @@ describe("DashboardService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 100 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 100 }, { forma: "FIADO", valor: 200 }],
         },
         null,
       );
@@ -248,7 +247,7 @@ describe("DashboardService (integração — MongoDB real)", () => {
             { produtoId: produtoA.produtoId, varianteId: produtoA.varianteId, tamanhoId: produtoA.tamanhoId, quantidade: 1 },
             { produtoId: produtoB.produtoId, varianteId: produtoB.varianteId, tamanhoId: produtoB.tamanhoId, quantidade: 1 },
           ],
-          pagamentos: [{ forma: "Dinheiro", valor: 200 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 200 }],
         },
         null,
       );
@@ -280,7 +279,7 @@ describe("DashboardService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 200 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 200 }],
         },
         null,
       );
@@ -447,7 +446,7 @@ describe("DashboardService (integração — MongoDB real)", () => {
             { produtoId: produtoA.produtoId, varianteId: produtoA.varianteId, tamanhoId: produtoA.tamanhoId, quantidade: 1 },
             { produtoId: produtoB.produtoId, varianteId: produtoB.varianteId, tamanhoId: produtoB.tamanhoId, quantidade: 1 },
           ],
-          pagamentos: [{ forma: "Dinheiro", valor: 200 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 200 }],
         },
         null,
       );

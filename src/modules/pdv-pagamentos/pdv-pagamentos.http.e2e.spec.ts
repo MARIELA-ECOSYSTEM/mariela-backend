@@ -17,7 +17,6 @@ import { CaixasService } from "../caixas/caixas.service.js";
 import { ConfiguracoesService } from "../configuracoes/configuracoes.service.js";
 import type { Configuracao } from "../configuracoes/schemas/configuracao.schema.js";
 import { PdvAuthService } from "../pdv-auth/pdv-auth.service.js";
-import { normalizarFormaPagamento } from "../produtos/utils/normalizacao.util.js";
 import { ProdutosService } from "../produtos/produtos.service.js";
 import { VendedoresService } from "../vendedores/vendedores.service.js";
 import type { AdquirentePdv } from "./pdv-pagamentos.types.js";
@@ -38,7 +37,6 @@ describe("HTTP — PDV Pagamentos (integração — servidor real)", () => {
   const produtosCriados: string[] = [];
   const vendasCriadas: string[] = [];
   const caixasCriados: string[] = [];
-  const FORMAS = ["Dinheiro", "PIX", "Débito", "Crédito"];
 
   function jsonHeaders(token?: string): Record<string, string> {
     return { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) };
@@ -72,7 +70,6 @@ describe("HTTP — PDV Pagamentos (integração — servidor real)", () => {
     await garantirItemConfiguracao(configuracoesService, "cores", "Azul");
     await garantirItemConfiguracao(configuracoesService, "tamanhos", "M");
     await garantirItemConfiguracao(configuracoesService, "categorias", "Vestidos");
-    for (const forma of FORMAS) await garantirItemConfiguracao(configuracoesService, "formasPagamento", forma);
   });
 
   afterAll(async () => {
@@ -175,16 +172,27 @@ describe("HTTP — PDV Pagamentos (integração — servidor real)", () => {
   });
 
   describe("GET /pdv/pagamentos/formas", () => {
-    it("200 { data: string[] }: exatamente as formas cadastradas, na ordem do cadastro, todas presentes no espelho normalizado", async () => {
+    it("Fase 5.1 — 200 { data }: a lista FIXA dos cinco códigos, na ordem oficial, com rótulo e regras; independe das Configurações", async () => {
       const vendedor = await criarELogarVendedor();
       const { status, corpo } = await get("/pdv/pagamentos/formas", vendedor);
       expect(status).toBe(200);
       expect(Object.keys(corpo)).toEqual(["data"]);
-      const formas = corpo["data"] as string[];
-      const configuracao = await connection.collection<Configuracao>("configuracoes").findOne({ _id: "global" });
-      expect(formas).toEqual(configuracao?.formasPagamento ?? []);
-      for (const forma of FORMAS) expect(formas).toContain(forma);
-      for (const forma of formas) expect(configuracao?.formasPagamentoNormalizadas).toContain(normalizarFormaPagamento(forma));
+      expect(corpo["data"]).toEqual([
+        { codigo: "DINHEIRO", rotulo: "Dinheiro", exigeAdquirente: false, parcelasMax: 1, troco: true, gaveta: true },
+        { codigo: "PIX", rotulo: "PIX", exigeAdquirente: false, parcelasMax: 1, troco: false, gaveta: false },
+        { codigo: "CARTAO_DE_DEBITO", rotulo: "Cartão de débito", exigeAdquirente: true, parcelasMax: 1, troco: false, gaveta: false },
+        { codigo: "CARTAO_DE_CREDITO", rotulo: "Cartão de crédito", exigeAdquirente: true, parcelasMax: null, troco: false, gaveta: false },
+        { codigo: "FIADO", rotulo: "Fiado", exigeAdquirente: false, parcelasMax: 12, troco: false, gaveta: false },
+      ]);
+      // A antiga lista editável das Configurações não influencia mais a resposta.
+      const colecao = connection.collection<Configuracao>("configuracoes");
+      const anterior = (await colecao.findOne({ _id: "global" }))?.formasPagamento;
+      try {
+        await colecao.updateOne({ _id: "global" }, { $set: { formasPagamento: ["Vale-presente"] } }, { upsert: true });
+        expect((await get("/pdv/pagamentos/formas", vendedor)).corpo["data"]).toEqual(corpo["data"]);
+      } finally {
+        await colecao.updateOne({ _id: "global" }, { $set: { formasPagamento: anterior ?? [] } });
+      }
     });
   });
 
@@ -265,12 +273,12 @@ describe("HTTP — PDV Pagamentos (integração — servidor real)", () => {
     const nome = `Adq Venda ${sufixo()}`;
     await criarAdquirente(nome, [{ modalidade: "credito", parcelas: 3, percentual: 3.7 }]);
     const vendedor = await criarELogarVendedor();
-    const formas = (await get("/pdv/pagamentos/formas", vendedor)).corpo["data"] as string[];
+    const formas = (await get("/pdv/pagamentos/formas", vendedor)).corpo["data"] as { codigo: string; exigeAdquirente: boolean }[];
     const adquirente = (await adquirentesDoPdv(vendedor)).find((item) => item.nome === nome);
     const opcao = adquirente?.modalidades.credito?.opcoes[0];
     expect(opcao).toEqual({ parcelas: 3, tarifaPercentual: 3.7 });
-    const forma = formas.find((item) => item === "Crédito");
-    expect(forma).toBe("Crédito");
+    const forma = formas.find((item) => item.codigo === "CARTAO_DE_CREDITO")?.codigo;
+    expect(forma).toBe("CARTAO_DE_CREDITO");
 
     const abertura = await fetch(`${baseUrl}/api/v1/pdv/caixa/abertura`, { method: "POST", headers: jsonHeaders(vendedor), body: JSON.stringify({ valorInicial: 0 }) });
     const caixaId = ((await abertura.json()) as { data: { id: string } }).data.id;
@@ -287,13 +295,13 @@ describe("HTTP — PDV Pagamentos (integração — servidor real)", () => {
       body: JSON.stringify({
         idempotencyKey: randomUUID(),
         itens: [{ produtoId: produto.id, varianteId: String(variante._id), tamanhoId, quantidade: 1 }],
-        pagamentos: [{ forma, modalidade: "credito", adquirenteId: adquirente?.id, parcelas: opcao?.parcelas, valor: 300 }],
+        pagamentos: [{ forma, adquirenteId: adquirente?.id, parcelas: opcao?.parcelas, valor: 300 }],
       }),
     });
     expect(venda.status).toBe(201);
     const corpo = (await venda.json()) as { data: { id: string; pagamentos: { forma: string; tarifaAplicada: { percentual: number } | null }[] } };
     vendasCriadas.push(corpo.data.id);
-    expect(corpo.data.pagamentos[0]?.forma).toBe("Crédito");
+    expect(corpo.data.pagamentos[0]?.forma).toBe("CARTAO_DE_CREDITO");
     expect(corpo.data.pagamentos[0]?.tarifaAplicada?.percentual).toBe(opcao?.tarifaPercentual ?? -1);
 
     // Fase 22.8.9.12 — venda no crédito não põe dinheiro na gaveta: abertura 0 → dinheiro esperado 0.

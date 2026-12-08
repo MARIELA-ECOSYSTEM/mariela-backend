@@ -1,5 +1,5 @@
 import type { ModalidadeTarifa } from "../adquirentes/adquirentes.constants.js";
-import type { ModalidadePagamento, TipoDesconto } from "./vendas.constants.js";
+import type { TipoDesconto } from "./vendas.constants.js";
 
 /**
  * Snapshot histórico da tarifa efetivamente aplicada a um pagamento
@@ -48,18 +48,16 @@ export interface ItemVendaSolicitado {
 }
 
 /**
- * `modalidade`/`adquirenteId` são ADITIVOS (Etapa 10.4) e opcionais — um
- * pagamento legado sem eles continua funcionando exatamente como antes
- * (`forma` livre, sem nenhuma das novas validações). Quando `modalidade` é
- * informada, ela — nunca `forma` — é a autoridade para as regras de
- * adquirente/parcelamento (ver `VendasService.validarPagamentoEstruturado`).
+ * Fase 5.1 — `forma` é um dos códigos fechados de `formas-pagamento.ts` e é a autoridade das regras (adquirente,
+ * parcelas, troco, gaveta). Tipada como `string` de propósito: `VendasService` também é chamado fora do
+ * `ValidationPipe` (testes, PDV) e valida o código ele mesmo, nunca confiando no chamador. A modalidade técnica não é
+ * mais informada: `VendasService` a deriva da forma e a grava no pagamento (`PagamentoVenda.modalidade`).
  */
 export interface PagamentoSolicitado {
   forma: string;
   valor: number;
   parcelas?: number;
   observacao?: string;
-  modalidade?: ModalidadePagamento;
   adquirenteId?: string;
 }
 
@@ -67,8 +65,8 @@ export interface PagamentoSolicitado {
  * Entrada de `VendasService.receberPagamento` (Etapa 10.8) — um RECEBIMENTO
  * POSTERIOR contra o saldo pendente (`valorPendente`) de uma venda já criada.
  * Estende `PagamentoSolicitado` exatamente (mesmos campos, mesma validação de
- * modalidade/adquirente/tarifa via `validarPagamentoEstruturado` — nenhuma
- * duplicação), acrescida só de `idempotencyKey`, opcional, para proteger o
+ * forma/adquirente/tarifa via `validarPagamentoEstruturado` — nenhuma
+ * duplicação; FIADO recusado), acrescida só de `idempotencyKey`, opcional, para proteger o
  * recebimento contra retry (mesmo padrão de `DadosCriarVenda.idempotencyKey`).
  */
 export interface DadosReceberPagamento extends PagamentoSolicitado {
@@ -94,15 +92,12 @@ export interface DadosCriarVenda {
    * (mesmo contrato que este campo sempre teve antes desta etapa).
    */
   descontoVenda?: number | Desconto;
-  /** Pagamentos recebidos NO MOMENTO da venda (pode ser parcial ou vazio). */
-  pagamentos: PagamentoSolicitado[];
   /**
-   * Quando informado, o valor pendente (se houver) é dividido nessa
-   * quantidade de parcelas (estilo Crediário). Quando ausente e ainda assim
-   * houver pendente, uma única parcela cobre o saldo inteiro — garante que
-   * todo valor a receber seja sempre cobrável via `POST .../parcelas/:id/baixa`.
+   * Fase 5.1 — TODAS as linhas da venda, que somam exatamente o valor final: as recebidas no momento (DINHEIRO, PIX,
+   * cartões) e, no máximo, uma linha FIADO com o saldo que a cliente fica devendo (dividido em `parcelas`, 1 a 12).
+   * Substitui o antigo `totalParcelas` e o saldo pendente implícito (pagamentos menores que o total).
    */
-  totalParcelas?: number;
+  pagamentos: PagamentoSolicitado[];
   observacao?: string;
   idempotencyKey?: string;
 }

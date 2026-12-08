@@ -9,11 +9,16 @@
 export const ID_CONFIGURACAO_GLOBAL = "global";
 
 /**
- * As quatro listas do contrato (Etapa 11.2) — exatamente estas quatro, sem
+ * As listas editáveis do contrato (Etapa 11.2) — exatamente estas três, sem
  * nenhuma outra. `CampoLista` é o tipo usado pelo repository/service para
  * indexar a lista certa dentro do documento sem duplicar lógica por lista.
+ *
+ * Fase 5.1 — `formasPagamento` deixou de ser lista editável: as formas são
+ * códigos fechados (`modules/vendas/formas-pagamento.ts`). O campo histórico
+ * continua no documento (nunca apagado), sem uso; incluir/remover uma forma
+ * pela rota de listas agora é recusado como lista inválida.
  */
-export const CAMPOS_LISTA = ["categorias", "tamanhos", "cores", "formasPagamento"] as const;
+export const CAMPOS_LISTA = ["categorias", "tamanhos", "cores"] as const;
 export type CampoLista = (typeof CAMPOS_LISTA)[number];
 
 /**

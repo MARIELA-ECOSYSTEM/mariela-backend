@@ -4,9 +4,8 @@ import type { ConfiguracoesService } from "../modules/configuracoes/configuracoe
  * Fase 54.2 — `ProdutosService.adicionarVariante`/`adicionarTamanho` passaram
  * a exigir que a cor/tamanho já exista em `configuracoes.cores`/`tamanhos`.
  * Fase 55.1 — mesma exigência estendida a `criar()`/`atualizar()` de produto
- * contra `configuracoes.categorias`. Fase 55.2 — mesma exigência estendida a
- * `VendasService.criar/baixarParcela/receberPagamento` e
- * `CaixasService.registrarMovimento` contra `configuracoes.formasPagamento`.
+ * contra `configuracoes.categorias`. (Fase 5.1 — formas de pagamento deixaram
+ * de ser lista editável: códigos fechados, sem pré-requisito de cadastro.)
  * Muitos testes de OUTROS módulos (Vendas, Estoque, Clientes, Vendedores,
  * Dashboard, Relatórios, PDV, Caixas) criam produto+variante ou venda só
  * como dado de apoio — nunca testaram essas regras, não deveriam precisar
@@ -16,7 +15,7 @@ import type { ConfiguracoesService } from "../modules/configuracoes/configuracoe
  */
 export async function garantirItemConfiguracao(
   configuracoesService: ConfiguracoesService,
-  lista: "cores" | "tamanhos" | "categorias" | "formasPagamento",
+  lista: "cores" | "tamanhos" | "categorias",
   valor: string,
 ): Promise<void> {
   try {

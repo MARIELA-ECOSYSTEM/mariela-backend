@@ -2,6 +2,11 @@
 
 > Fases 54.0, 54.1, 54.2, 55.1 e 55.2. Este documento descreve a arquitetura
 > vigente — não um registro histórico de decisões revisadas em cada fase.
+>
+> **Fase 5.1 — formas de pagamento saíram deste cadastro.** Agora são cinco
+> códigos fechados, sem lista editável, sem validação contra `configuracoes` e
+> sem proteção de exclusão: ver [`formas-pagamento.md`](formas-pagamento.md).
+> As partes deste documento sobre forma de pagamento valem só como histórico.
 
 ## 1. `configuracoes` como fonte central de valores disponíveis
 

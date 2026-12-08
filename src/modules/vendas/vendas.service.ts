@@ -6,15 +6,15 @@ import { emitirSeguro } from "./reconciliacao-estoque.observabilidade.js";
 import { MovimentacaoEstoque, type MovimentacaoEstoqueDocument } from "../estoque/schemas/movimentacao-estoque.schema.js";
 import { ApiException } from "../../common/exceptions/api.exception.js";
 import type { ApiFacets, ApiMeta } from "../../common/types/api-response.interface.js";
+import type { ModalidadeTarifa } from "../adquirentes/adquirentes.constants.js";
 import { AdquirentesService, type AdquirenteRespostaPublica } from "../adquirentes/adquirentes.service.js";
 import { CaixasRepository } from "../caixas/caixas.repository.js";
 import { CaixasService } from "../caixas/caixas.service.js";
 import { ClientesRepository } from "../clientes/clientes.repository.js";
-import { ConfiguracoesRepository } from "../configuracoes/configuracoes.repository.js";
 import { ProdutosRepository } from "../produtos/produtos.repository.js";
 import { ProdutosService } from "../produtos/produtos.service.js";
 import { fotoDaVariante } from "../produtos/utils/midias.util.js";
-import { normalizarFormaPagamento, normalizarTamanho } from "../produtos/utils/normalizacao.util.js";
+import { normalizarTamanho } from "../produtos/utils/normalizacao.util.js";
 import { precoEfetivo } from "../produtos/utils/precos.util.js";
 import { SequenciasService } from "../sequencias/sequencias.service.js";
 import { VendedoresRepository } from "../vendedores/vendedores.repository.js";
@@ -22,10 +22,23 @@ import {
   CHAVE_SEQUENCIA_VENDA,
   DIGITOS_CODIGO_VENDA,
   DIGITOS_NUMERO_VENDA,
-  MODALIDADES_PAGAMENTO,
   PREFIXO_CODIGO_VENDA,
   type ModalidadePagamento,
 } from "./vendas.constants.js";
+import {
+  ehFormaPagamento,
+  ehFormaPagamentoRecebimento,
+  FORMA_INDEFINIDA,
+  LIMITE_PARCELAS_CREDITO,
+  LIMITE_PARCELAS_FIADO,
+  MENSAGEM_FORMA_RECEBIMENTO_INVALIDA,
+  MENSAGEM_FORMA_VENDA_INVALIDA,
+  modalidadeDaForma,
+  regraDaForma,
+  rotuloDaForma,
+  valoresGravadosDaForma,
+  type FormaPagamentoRecebimento,
+} from "./formas-pagamento.js";
 import type { ReconciliacaoEstoqueConfig } from "../../config/configuration.js";
 import { RECONCILIACAO_ESTOQUE_CONFIG } from "./reconciliacao-estoque.config.js";
 import {
@@ -221,8 +234,6 @@ export class VendasService {
     private readonly caixasService: CaixasService,
     private readonly sequenciasService: SequenciasService,
     private readonly adquirentesService: AdquirentesService,
-    // Fase 55.2 — validar `forma` contra `configuracoes.formasPagamento`.
-    private readonly configuracoesRepository: ConfiguracoesRepository,
     @InjectModel(EventoVenda.name) private readonly eventoModel: Model<EventoVendaDocument>,
     // Fase 60.4.3.4.15 (F04) — ledger de estoque e conexão (sessões/transações).
     @InjectModel(MovimentacaoEstoque.name) private readonly movimentacaoEstoqueModel: Model<MovimentacaoEstoqueDocument>,
@@ -374,21 +385,16 @@ export class VendasService {
     // acima, para o mesmo tipo de motivo).
     const dataVenda = new Date();
     const adquirentesCache = new Map<string, AdquirenteRespostaPublica>();
-    // Fase 55.2.2 — a configuração é lida UMA vez por venda (na primeira
-    // iteração, mesmo ponto da leitura anterior), nunca uma vez por
-    // pagamento: as N leituras devolviam o mesmo documento singleton dentro
-    // da mesma operação. Escopo local à chamada — nunca um cache global.
-    let formasPagamentoCadastradas: string[] | undefined;
+    // Fase 5.1 — as linhas da venda (forma fechada, FIADO, soma = valor final) são validadas ANTES de qualquer consulta
+    // de adquirente e de qualquer escrita. A linha FIADO não vira `PagamentoVenda` (não é dinheiro recebido): ela é o
+    // saldo pendente da venda, dividido nas parcelas que a própria linha informa.
+    const linhaFiado = this.validarLinhasDaVenda(dados.pagamentos ?? [], valorFinal, dados.clienteId);
     const pagamentos: PagamentoVenda[] = [];
     for (const pagamento of dados.pagamentos ?? []) {
-      // Fase 55.2 — toda venda nova introduz um vínculo novo com cada forma
-      // de pagamento informada, igual a cor/tamanho/categoria na criação de
-      // produto (Fases 54.2/55.1).
-      formasPagamentoCadastradas ??= (await this.configuracoesRepository.obter()).formasPagamento;
-      this.exigirFormaPagamentoCadastrada(pagamento.forma, formasPagamentoCadastradas);
+      if (pagamento.forma === "FIADO") continue;
       const estruturado = await this.validarPagamentoEstruturado(pagamento, adquirentesCache);
       pagamentos.push({
-        forma: pagamento.forma,
+        forma: estruturado.forma,
         valor: arredondar(pagamento.valor),
         dataPagamento: dataVenda,
         parcelas: estruturado.parcelas,
@@ -399,26 +405,9 @@ export class VendasService {
       } as PagamentoVenda);
     }
     const valorPago = arredondar(pagamentos.reduce((total, item) => total + item.valor, 0));
-    if (valorPago > valorFinal) {
-      throw ApiException.validation("Dados inválidos.", [{ field: "pagamentos", message: "A soma dos pagamentos não pode exceder o valor final." }]);
-    }
-    const valorPendente = arredondar(Math.max(0, valorFinal - valorPago));
-
-    // Etapa 10.7: venda fiada exige um cliente identificável — nunca uma
-    // dívida lançada para "Consumidor final", que não é rastreável. Checado
-    // ANTES de baixar estoque/persistir (nenhuma escrita ainda ocorreu neste
-    // ponto — nem venda, nem movimento de caixa, nem estoque). `!dados.clienteId`
-    // cobre ausente/`null`/`""` uniformemente (mesmo critério de truthiness
-    // já usado para resolver `clienteNome` acima); a tarifa (Etapa 10.5)
-    // nunca entra nesta conta — `valorPendente` já é calculado sobre o valor
-    // BRUTO pago, exatamente como antes desta etapa.
-    if (valorPendente > 0 && !dados.clienteId) {
-      throw ApiException.validation("Dados inválidos.", [
-        { field: "clienteId", message: "Cliente é obrigatório para vendas com saldo pendente (venda fiada)." },
-      ]);
-    }
-
-    const parcelas = valorPendente > 0 ? this.montarParcelas(valorPendente, dados.totalParcelas ?? 1, dataVenda) : [];
+    // A soma das linhas já foi conferida contra `valorFinal`: o pendente é exatamente a linha FIADO (zero sem ela).
+    const valorPendente = linhaFiado ? arredondar(linhaFiado.valor) : 0;
+    const parcelas = linhaFiado ? this.montarParcelas(valorPendente, linhaFiado.parcelas, dataVenda) : [];
 
     // Data no fuso local do servidor (America/Sao_Paulo, ver `main.ts`) — não `toISOString()`, que é UTC e
     // rotularia como "amanhã" uma venda feita à noite, divergindo do dia usado por Dashboard/Relatórios.
@@ -429,7 +418,7 @@ export class VendasService {
       ...pagamentos.map((pagamento) => ({
         dataHora: pagamento.dataPagamento,
         tipo: "pagamento" as const,
-        descricao: `Pagamento recebido em ${pagamento.forma}`,
+        descricao: `Pagamento recebido em ${rotuloDaForma(pagamento.forma)}`,
         autor: vendedor.nome,
       })),
     ];
@@ -498,7 +487,9 @@ export class VendasService {
             // da venda — mesmo princípio de `temPromocao`, mas para desconto
             // operado pelo vendedor em vez de automático.
             temDesconto: descontoItensTotal > 0 || descontoVenda > 0,
-            formaPagamento: pagamentos[0]?.forma ?? "A definir",
+            // Fase 5.1 — forma principal (listagem/filtro): a primeira linha RECEBIDA; só uma venda inteiramente fiada
+            // fica com "FIADO". Sem linha nenhuma (valor final zero), `FORMA_INDEFINIDA`.
+            formaPagamento: pagamentos[0]?.forma ?? (linhaFiado ? "FIADO" : FORMA_INDEFINIDA),
             totalParcelas: parcelas.length || 1,
             parcelasPagas: 0,
             observacao: dados.observacao?.trim() ?? "",
@@ -602,12 +593,16 @@ export class VendasService {
   }
 
   async listar(query: ListarVendasQueryDto): Promise<ResultadoListaVendas> {
+    // Fase 5.1 — filtrar por um código (ex.: DINHEIRO) também encontra as vendas antigas gravadas com o texto histórico
+    // equivalente ("Dinheiro"): o código é expandido nos valores GRAVADOS que o representam. Um texto antigo
+    // desconhecido continua filtrando só por ele mesmo.
+    const pagamento = query.pagamento.length > 0 ? await this.expandirFiltroDeForma(query.pagamento) : query.pagamento;
     const selecao: SelecaoFacetas = {
       status: query.status,
       periodo: query.periodo,
       vendedor: query.vendedor,
       cliente: query.cliente,
-      pagamento: query.pagamento,
+      pagamento,
       caixa: query.caixa,
       valor: query.valor,
       condicoes: query.condicoes,
@@ -628,6 +623,11 @@ export class VendasService {
       meta: { total, page: query.page, limit: query.limit, totalPages: Math.max(1, Math.ceil(total / query.limit)) },
       facets,
     };
+  }
+
+  private async expandirFiltroDeForma(valores: string[]): Promise<string[]> {
+    const distintos = await this.vendasRepository.distintosFormaPagamento();
+    return [...new Set(valores.flatMap((valor) => valoresGravadosDaForma(valor, distintos)))];
   }
 
   async obterPorId(id: string): Promise<VendaDocument> {
@@ -786,25 +786,16 @@ export class VendasService {
       }
     }
 
-    const forma = dto.formaPagamento?.trim() || vendaAtual.formaPagamento;
-    // Fase 55.2 — só valida contra `configuracoes.formasPagamento` quando a
-    // forma está REALMENTE mudando em relação à da venda (comparação por
-    // valor normalizado): omitir `dto.formaPagamento` (cai no fallback acima)
-    // ou reenviar a MESMA forma da venda nunca deve falhar por causa de um
-    // dado histórico cuja forma não está mais cadastrada — mesmo princípio
-    // de `atualizarVariante`/`ProdutosService.atualizar` para cor/categoria
-    // (Fases 54.2/55.1).
-    if (normalizarFormaPagamento(forma) !== normalizarFormaPagamento(vendaAtual.formaPagamento)) {
-      await this.validarFormaPagamentoCadastrada(forma);
-    }
-    // Reaproveita EXATAMENTE a mesma validação de modalidade/adquirente/tarifa
-    // de `criar()`/`receberPagamento()` — sem `modalidade`, devolve os nulls
-    // legados (mesmo contrato de sempre), sem nenhuma lógica duplicada aqui.
+    // Fase 5.1 — a forma da baixa é sempre informada (código fechado, nunca FIADO) e validada pela MESMA regra de
+    // `criar()`/`receberPagamento()` (adquirente, parcelas, tarifa) — sem o antigo atalho "ausente = a forma da venda",
+    // que podia ser FIADO ou um texto histórico.
     const adquirentesCache = new Map<string, AdquirenteRespostaPublica>();
     const estruturado = await this.validarPagamentoEstruturado(
-      { forma, valor: parcelaAtual.valor, modalidade: dto.modalidade, adquirenteId: dto.adquirenteId, parcelas: dto.parcelas, observacao: dto.observacao },
+      { forma: dto.formaPagamento, valor: parcelaAtual.valor, adquirenteId: dto.adquirenteId, parcelas: dto.parcelas, observacao: dto.observacao },
       adquirentesCache,
+      "formaPagamento",
     );
+    const forma = estruturado.forma;
 
     let pagamentoAplicado: PagamentoVenda | null = null;
 
@@ -864,7 +855,7 @@ export class VendasService {
       documento.historico.push({
         dataHora: agora,
         tipo: "baixa_parcela",
-        descricao: `Baixa da parcela ${parcela.numero}/${parcela.total} em ${forma}`,
+        descricao: `Baixa da parcela ${parcela.numero}/${parcela.total} em ${rotuloDaForma(forma)}`,
         autor: "Backoffice",
       });
 
@@ -968,14 +959,8 @@ export class VendasService {
       }
     }
 
-    // Fase 55.2 — `dados.forma` é sempre um valor explicitamente informado
-    // pelo chamador para este recebimento (nunca um fallback de valor
-    // histórico, diferente de `baixarParcela`) — sempre validado.
-    await this.validarFormaPagamentoCadastrada(dados.forma);
-
-    // Reaproveita EXATAMENTE a mesma validação de modalidade/adquirente/tarifa
-    // da criação (Etapas 10.4/10.5) — não depende de nada específico da
-    // criação da venda, por isso é seguro chamar aqui sem duplicar a regra.
+    // Reaproveita EXATAMENTE a mesma validação de forma/adquirente/tarifa da criação (Etapas 10.4/10.5, Fase 5.1) —
+    // FIADO é recusado: receber o saldo nunca gera um novo fiado.
     const adquirentesCache = new Map<string, AdquirenteRespostaPublica>();
     const estruturado = await this.validarPagamentoEstruturado(dados, adquirentesCache);
 
@@ -1010,7 +995,7 @@ export class VendasService {
       }
 
       documento.pagamentos.push({
-        forma: dados.forma,
+        forma: estruturado.forma,
         valor,
         dataPagamento: dataRecebimento,
         parcelas: estruturado.parcelas,
@@ -1028,7 +1013,7 @@ export class VendasService {
       documento.historico.push({
         dataHora: dataRecebimento,
         tipo: "pagamento",
-        descricao: `Recebimento posterior de ${valor.toFixed(2)} em ${dados.forma}`,
+        descricao: `Recebimento posterior de ${valor.toFixed(2)} em ${rotuloDaForma(estruturado.forma)}`,
         autor: "Backoffice",
       });
 
@@ -1784,7 +1769,11 @@ export class VendasService {
       referencia: atual.codigo,
       vendaId: atual.id,
       vendaCodigo: atual.codigo,
-      formaPagamento: atual.formaPagamento,
+      // Fase 5.1 — o estorno continua saindo na forma principal da venda (regra de sempre; a comparação de replay do
+      // movimento inclui a forma, então vendas antigas seguem idênticas). Exceção: venda inteiramente FIADA, cuja forma
+      // principal é FIADO — que nunca movimenta o caixa. Aí o estorno sai na forma do primeiro pagamento RECEBIDO
+      // depois (`valorParaCaixa` nunca passa do que foi recebido; sem nada recebido ele é zero e nem chega aqui).
+      formaPagamento: atual.formaPagamento === "FIADO" ? (atual.pagamentos[0]?.forma ?? atual.formaPagamento) : atual.formaPagamento,
       valor: valorParaCaixa,
       observacao: eventoAtual.motivo,
       idempotencyKey: eventoAtual.idempotencyKey ? `${venda.id}:cancelamento:${eventoAtual.idempotencyKey}` : null,
@@ -1867,53 +1856,116 @@ export class VendasService {
   }
 
   /**
-   * Resolve e valida a modalidade estruturada de um pagamento (Etapa 10.4) e,
-   * quando débito/crédito, calcula e devolve o snapshot da tarifa aplicada
-   * (Etapa 10.5). NUNCA confia no que o PDV exibiu como opções válidas —
-   * sempre consulta o `AdquirentesService` de novo (nunca acesso direto ao
-   * Mongo de Adquirentes a partir daqui). `forma` continua sendo só o texto
-   * histórico/apresentacional e nunca é usado para decidir nenhuma regra
-   * abaixo.
+   * Fase 5.1 — valida as LINHAS da venda antes de qualquer consulta ao banco e de qualquer escrita:
+   *   - cada linha usa um dos cinco códigos fechados (`formas-pagamento.ts`), nunca texto livre;
+   *   - no máximo uma linha FIADO; ela exige cliente identificável (nunca uma dívida de "Consumidor final", Etapa 10.7),
+   *     tem de 1 a `LIMITE_PARCELAS_FIADO` parcelas e não aceita adquirente;
+   *   - a soma de TODAS as linhas, incluindo FIADO, é exatamente o valor final (nem a menos — o saldo pendente implícito
+   *     deixou de existir —, nem a mais: troco é calculado no PDV, que envia só o valor da linha).
+   * Devolve a linha FIADO normalizada (ou `null`). As regras de cada linha recebida (adquirente, parcelas, tarifa) ficam
+   * em `validarPagamentoEstruturado`.
+   */
+  private validarLinhasDaVenda(
+    linhas: PagamentoSolicitado[],
+    valorFinal: number,
+    clienteId: string | null | undefined,
+  ): { valor: number; parcelas: number } | null {
+    for (const linha of linhas) {
+      if (!ehFormaPagamento(linha.forma)) {
+        throw ApiException.validation("Dados inválidos.", [{ field: "pagamentos", message: MENSAGEM_FORMA_VENDA_INVALIDA }]);
+      }
+      if (!Number.isFinite(linha.valor) || arredondar(linha.valor) <= 0) {
+        throw ApiException.validation("Dados inválidos.", [{ field: "pagamentos", message: "Valor do pagamento deve ser maior que zero." }]);
+      }
+    }
+
+    const fiados = linhas.filter((linha) => linha.forma === "FIADO");
+    if (fiados.length > 1) {
+      throw ApiException.validation("Dados inválidos.", [{ field: "pagamentos", message: "A venda aceita no máximo uma linha FIADO." }]);
+    }
+    const fiado = fiados[0];
+    if (fiado) {
+      if (!clienteId) {
+        throw ApiException.validation("Dados inválidos.", [
+          { field: "clienteId", message: "Cliente é obrigatório para vendas com saldo pendente (venda fiada)." },
+        ]);
+      }
+      if (fiado.adquirenteId) {
+        throw ApiException.validation("Dados inválidos.", [{ field: "pagamentos", message: "Adquirente não deve ser informada para FIADO." }]);
+      }
+      const parcelasFiado = fiado.parcelas ?? 1;
+      if (!Number.isInteger(parcelasFiado) || parcelasFiado < 1 || parcelasFiado > LIMITE_PARCELAS_FIADO) {
+        throw ApiException.validation("Dados inválidos.", [
+          { field: "pagamentos", message: `FIADO deve ter de 1 a ${LIMITE_PARCELAS_FIADO} parcelas.` },
+        ]);
+      }
+    }
+
+    const soma = arredondar(linhas.reduce((total, linha) => total + arredondar(linha.valor), 0));
+    if (soma !== valorFinal) {
+      throw ApiException.validation("Dados inválidos.", [
+        {
+          field: "pagamentos",
+          message: `A soma dos pagamentos (${soma.toFixed(2)}) deve ser igual ao valor final da venda (${valorFinal.toFixed(2)}). Use uma linha FIADO para o saldo que a cliente fica devendo.`,
+        },
+      ]);
+    }
+
+    return fiado ? { valor: arredondar(fiado.valor), parcelas: fiado.parcelas ?? 1 } : null;
+  }
+
+  /**
+   * Valida uma linha RECEBIDA (criação da venda, recebimento posterior e baixa de parcela) e, nos cartões, calcula e
+   * devolve o snapshot da tarifa aplicada (Etapa 10.5). NUNCA confia no que o PDV exibiu como opções válidas — sempre
+   * consulta o `AdquirentesService` de novo (nunca acesso direto ao Mongo de Adquirentes a partir daqui).
    *
-   * Retrocompatível: `modalidade` ausente/`null` = pagamento LEGADO — nenhuma
-   * das regras novas se aplica, `modalidade`/`adquirenteId`/`tarifaAplicada`
-   * são persistidos como `null` e `parcelas` mantém o comportamento de sempre
-   * (`?? 1`). Idem para "dinheiro"/"pix": nunca têm `tarifaAplicada` (nunca um
-   * objeto com percentual/valores zerados fingindo que houve tarifa).
+   * Fase 5.1 — a FORMA (código fechado) é a autoridade das regras; a modalidade técnica gravada no pagamento
+   * (`PagamentoVenda.modalidade`, mantida para o histórico e para a tarifa) decorre dela, nunca do chamador:
+   *   - DINHEIRO e PIX: sem adquirente, 1 parcela, nunca `tarifaAplicada` (nunca um objeto zerado fingindo tarifa);
+   *   - CARTAO_DE_DEBITO: adquirente ativa com tarifa de débito, exatamente 1 parcela;
+   *   - CARTAO_DE_CREDITO: adquirente ativa com tarifa de crédito para as parcelas informadas (o limite é a tabela da
+   *     adquirente, até `LIMITE_PARCELAS_CREDITO`);
+   *   - FIADO: recusado aqui (a linha FIADO só existe na criação da venda e é tratada por `validarLinhasDaVenda`).
    *
-   * O cálculo (`valorTarifa = valorBruto × percentual / 100`,
-   * `valorLiquido = valorBruto - valorTarifa`) NUNCA reduz `pagamento.valor`
-   * — `valorPago`/`valorPendente`/`valorFinal` continuam inteiramente sobre o
-   * valor BRUTO (seção 1 do pedido); a tarifa é só informação financeira
-   * adicional guardada dentro do próprio pagamento.
+   * O cálculo (`valorTarifa = valorBruto × percentual / 100`, `valorLiquido = valorBruto - valorTarifa`) NUNCA reduz
+   * `pagamento.valor` — `valorPago`/`valorPendente`/`valorFinal` continuam inteiramente sobre o valor BRUTO; a tarifa é
+   * só informação financeira adicional guardada dentro do próprio pagamento.
    */
   private async validarPagamentoEstruturado(
     pagamento: PagamentoSolicitado,
     adquirentesCache: Map<string, AdquirenteRespostaPublica>,
-  ): Promise<{ modalidade: ModalidadePagamento | null; adquirenteId: string | null; parcelas: number; tarifaAplicada: TarifaAplicada | null }> {
-    if (pagamento.modalidade === undefined || pagamento.modalidade === null) {
-      return { modalidade: null, adquirenteId: null, parcelas: pagamento.parcelas ?? 1, tarifaAplicada: null };
+    campoForma = "forma",
+  ): Promise<{
+    forma: FormaPagamentoRecebimento;
+    modalidade: ModalidadePagamento;
+    adquirenteId: string | null;
+    parcelas: number;
+    tarifaAplicada: TarifaAplicada | null;
+  }> {
+    if (!ehFormaPagamentoRecebimento(pagamento.forma)) {
+      const mensagem =
+        pagamento.forma === "FIADO"
+          ? "FIADO só é aceito na criação da venda, para o saldo que a cliente fica devendo."
+          : MENSAGEM_FORMA_RECEBIMENTO_INVALIDA;
+      throw ApiException.validation("Dados inválidos.", [{ field: campoForma, message: mensagem }]);
     }
+    const forma = pagamento.forma;
+    const regra = regraDaForma(forma);
+    const modalidade = modalidadeDaForma(forma);
 
-    if (!(MODALIDADES_PAGAMENTO as readonly string[]).includes(pagamento.modalidade)) {
-      throw ApiException.validation("Dados inválidos.", [{ field: "pagamentos", message: "Modalidade de pagamento inválida." }]);
-    }
-    const modalidade = pagamento.modalidade;
-
-    // "debito"/"credito" são exatamente as modalidades que existem na tabela
-    // de tarifas de um Adquirente (`MODALIDADES_TARIFA`) — é essa mesma lista
-    // (importada em `vendas.constants.ts`) que decide se a modalidade exige
-    // adquirente, nunca uma segunda lista hardcoded aqui.
-    const exigeAdquirente = modalidade === "debito" || modalidade === "credito";
-
-    if (!exigeAdquirente) {
+    if (!regra.exigeAdquirente) {
       if (pagamento.adquirenteId) {
         throw ApiException.validation("Dados inválidos.", [
-          { field: "pagamentos", message: `Adquirente não deve ser informado para pagamento em ${modalidade === "dinheiro" ? "dinheiro" : "PIX"}.` },
+          { field: "pagamentos", message: `Adquirente não deve ser informado para pagamento em ${regra.rotulo}.` },
         ]);
       }
-      return { modalidade, adquirenteId: null, parcelas: pagamento.parcelas ?? 1, tarifaAplicada: null };
+      if ((pagamento.parcelas ?? 1) !== 1) {
+        throw ApiException.validation("Dados inválidos.", [{ field: "pagamentos", message: `Pagamento em ${regra.rotulo} deve ser em 1 parcela.` }]);
+      }
+      return { forma, modalidade, adquirenteId: null, parcelas: 1, tarifaAplicada: null };
     }
+    // Só os cartões exigem adquirente: a modalidade aqui é sempre a de uma tarifa ("debito"/"credito").
+    const modalidadeTarifa: ModalidadeTarifa = modalidade === "debito" ? "debito" : "credito";
 
     if (!pagamento.adquirenteId) {
       throw ApiException.validation("Dados inválidos.", [
@@ -1942,21 +1994,18 @@ export class VendasService {
       if (pagamento.parcelas === undefined || pagamento.parcelas === null) {
         throw ApiException.validation("Dados inválidos.", [{ field: "pagamentos", message: "Parcelamento no crédito deve ser informado." }]);
       }
-      if (pagamento.parcelas < 1 || pagamento.parcelas > 24) {
+      if (pagamento.parcelas < 1 || pagamento.parcelas > LIMITE_PARCELAS_CREDITO) {
         throw ApiException.validation("Dados inválidos.", [
-          { field: "pagamentos", message: "Parcelamento no crédito deve estar entre 1 e 24 parcelas." },
+          { field: "pagamentos", message: `Parcelamento no crédito deve estar entre 1 e ${LIMITE_PARCELAS_CREDITO} parcelas.` },
         ]);
       }
       parcelas = pagamento.parcelas;
     }
 
-    // A CONFIGURAÇÃO é a autoridade (seção 5 do pedido) — 6x só é válido se a
-    // adquirente tiver, de fato, uma tarifa cadastrada para (modalidade,
-    // parcelas), mesmo que 6 esteja dentro do intervalo genérico 1–24. Usa
-    // `find` (não `some`) porque a Etapa 10.5 precisa do `percentual` da
-    // entrada encontrada para calcular a tarifa logo abaixo — mesma consulta,
-    // sem uma segunda busca.
-    const entradaTarifa = adquirente.tabelaTarifas.find((tarifa) => tarifa.modalidade === modalidade && tarifa.parcelas === parcelas);
+    // A CONFIGURAÇÃO é a autoridade — 6x só é válido se a adquirente tiver, de fato, uma tarifa cadastrada para
+    // (modalidade, parcelas), mesmo que 6 esteja dentro do intervalo genérico. Usa `find` (não `some`) porque a
+    // Etapa 10.5 precisa do `percentual` da entrada encontrada para calcular a tarifa logo abaixo.
+    const entradaTarifa = adquirente.tabelaTarifas.find((tarifa) => tarifa.modalidade === modalidadeTarifa && tarifa.parcelas === parcelas);
     if (!entradaTarifa) {
       const rotulo = modalidade === "credito" ? `Crédito em ${parcelas}x` : "Pagamento no débito";
       throw ApiException.validation("Dados inválidos.", [
@@ -1964,10 +2013,7 @@ export class VendasService {
       ]);
     }
 
-    // Etapa 10.5: `valorBruto` aqui é o mesmo `arredondar(pagamento.valor)`
-    // que o chamador (`criarInterno`) usa para `PagamentoVenda.valor` — a
-    // tarifa é calculada sobre o valor bruto DESTE pagamento, nunca sobre o
-    // total da venda (seção 10 do pedido: cada pagamento é independente).
+    // Etapa 10.5: a tarifa é calculada sobre o valor bruto DESTE pagamento, nunca sobre o total da venda.
     const valorBruto = arredondar(pagamento.valor);
     const valorTarifa = arredondar((valorBruto * entradaTarifa.percentual) / 100);
     const valorLiquido = arredondar(valorBruto - valorTarifa);
@@ -1975,7 +2021,7 @@ export class VendasService {
     const tarifaAplicada: TarifaAplicada = {
       adquirenteId: adquirente.id,
       adquirenteNome: adquirente.nome,
-      modalidade,
+      modalidade: modalidadeTarifa,
       parcelas,
       percentual: entradaTarifa.percentual,
       valorBruto,
@@ -1983,33 +2029,7 @@ export class VendasService {
       valorLiquido,
     };
 
-    return { modalidade, adquirenteId: pagamento.adquirenteId, parcelas, tarifaAplicada };
-  }
-
-  /**
-   * Fase 55.2 — valida `forma` (o rótulo configurável, nunca `modalidade` —
-   * classificação técnica fechada e independente, ver `validarPagamentoEstruturado`
-   * acima) contra `configuracoes.formasPagamento`. Mesmo padrão de
-   * `ProdutosService.validarCorCadastrada`/`validarCategoriaCadastrada`:
-   * compara sempre pelo valor normalizado, nunca pela string crua; é
-   * proteção PRÁTICA, não uma garantia matematicamente absoluta (mesma
-   * janela de concorrência já documentada e aceita nas Fases 54.1/55.0 —
-   * ver `docs/configuracoes-cores-tamanhos.md`).
-   */
-  private async validarFormaPagamentoCadastrada(forma: string): Promise<void> {
-    const configuracao = await this.configuracoesRepository.obter();
-    this.exigirFormaPagamentoCadastrada(forma, configuracao.formasPagamento);
-  }
-
-  /** Fase 55.2.2 — a comparação de `validarFormaPagamentoCadastrada`, contra uma lista já lida (ver `criarInterno`). */
-  private exigirFormaPagamentoCadastrada(forma: string, formasCadastradas: string[]): void {
-    const formaNormalizada = normalizarFormaPagamento(forma);
-    const existe = formasCadastradas.some((item) => normalizarFormaPagamento(item) === formaNormalizada);
-    if (!existe) {
-      const mensagem =
-        "Esta forma de pagamento não está cadastrada nas configurações da loja. Cadastre a forma de pagamento antes de utilizá-la em uma operação financeira.";
-      throw ApiException.validation(mensagem, [{ field: "forma", message: mensagem }]);
-    }
+    return { forma, modalidade, adquirenteId: pagamento.adquirenteId, parcelas, tarifaAplicada };
   }
 
   /**
@@ -2050,7 +2070,7 @@ export class VendasService {
       await this.caixasService.registrarMovimentoDeVenda({
         caixaId: venda.caixaId,
         tipo: "venda",
-        descricao: `Venda ${venda.codigo} · ${venda.clienteNome} · ${pagamento.forma}`,
+        descricao: `Venda ${venda.codigo} · ${venda.clienteNome} · ${rotuloDaForma(pagamento.forma)}`,
         referencia: venda.codigo,
         vendaId: venda.id,
         vendaCodigo: venda.codigo,
@@ -2084,7 +2104,7 @@ export class VendasService {
     await this.caixasService.registrarMovimentoDeVenda({
       caixaId,
       tipo: "venda",
-      descricao: `Recebimento posterior da venda ${venda.codigo} · ${venda.clienteNome} · ${pagamento.forma}`,
+      descricao: `Recebimento posterior da venda ${venda.codigo} · ${venda.clienteNome} · ${rotuloDaForma(pagamento.forma)}`,
       referencia: venda.codigo,
       vendaId: venda.id,
       vendaCodigo: venda.codigo,

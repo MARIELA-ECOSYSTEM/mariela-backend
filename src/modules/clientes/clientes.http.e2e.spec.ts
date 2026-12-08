@@ -74,7 +74,6 @@ describe("HTTP — Clientes (integração — servidor real)", () => {
     accessToken = login.accessToken;
     // Fase 55.1 — pré-requisito para `produtosService.criar` (categoria passou a ser validada).
     await garantirItemConfiguracao(app.get(ConfiguracoesService), "categorias", "Vestidos");
-    await garantirItemConfiguracao(app.get(ConfiguracoesService), "formasPagamento", "Dinheiro");
     // Fase 54.2 — pré-requisito para `produtosService.adicionarVariante` (`criarVendaParaCliente` usa cor "Azul").
     // Faltava neste arquivo especificamente (só `clientes.service.spec.ts` tinha sido coberto) — depender de
     // outro arquivo registrar "Azul" por timing é uma corrida real entre specs concorrentes, não uma garantia.
@@ -123,7 +122,7 @@ describe("HTTP — Clientes (integração — servidor real)", () => {
         vendedorId: vendedor.id,
         caixaId: caixaAtual.id,
         itens: [{ produtoId: produto.id, varianteId: String(variante._id), tamanhoId, quantidade: 1 }],
-        pagamentos: [{ forma: "Dinheiro", valor: 100 }],
+        pagamentos: [{ forma: "DINHEIRO", valor: 100 }],
       },
       null,
     );
@@ -330,7 +329,7 @@ describe("HTTP — Clientes (integração — servidor real)", () => {
         "id", "codigo", "numero", "dataVenda", "clienteId", "clienteNome", "vendedorId", "vendedorNome",
         "caixaId", "caixaCodigo", "totalItens", "valorBruto", "descontoPromocional", "descontoVenda",
         "descontoTotal", "valorFinal", "valorPago", "valorPendente", "valorDevolvido", "temPromocao",
-        "temDesconto", "formaPagamento", "totalParcelas", "parcelasPagas", "status",
+        "temDesconto", "formaPagamento", "formaPagamentoAntiga", "totalParcelas", "parcelasPagas", "status",
       ].sort();
       expect(Object.keys(corpo.data[0]!).sort()).toEqual(CAMPOS_ESPERADOS);
       // Nunca expõe detalhe pesado nem campos internos.

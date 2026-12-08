@@ -81,10 +81,6 @@ describe("HTTP — PDV Vendas (integração — servidor real)", () => {
     await garantirItemConfiguracao(app.get(ConfiguracoesService), "tamanhos", "M");
     // Fase 55.1 — pré-requisito para `produtosService.criar` (categoria passou a ser validada).
     await garantirItemConfiguracao(app.get(ConfiguracoesService), "categorias", "Vestidos");
-    // Fase 55.2 — pré-requisito para `VendasService.criar` (forma de pagamento passou a ser validada).
-    for (const forma of ["Dinheiro", "PIX", "Débito", "Crédito"]) {
-      await garantirItemConfiguracao(app.get(ConfiguracoesService), "formasPagamento", forma);
-    }
   });
 
   afterAll(async () => {
@@ -192,32 +188,49 @@ describe("HTTP — PDV Vendas (integração — servidor real)", () => {
       body: JSON.stringify({
         idempotencyKey: randomUUID(),
         itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-        pagamentos: [{ forma: "Dinheiro", valor: 100 }],
+        pagamentos: [{ forma: "DINHEIRO", valor: 100 }],
       }),
     });
     expect(resposta.status).toBe(400);
   });
 
-  it("Fase 55.2 — forma de pagamento não cadastrada em configuracoes retorna 400 com a mensagem de negócio exata", async () => {
+  it("Fase 5.1 — forma fora dos códigos ou soma diferente do total → 400; com a linha FIADO (e cliente) → 201 com o saldo pendente", async () => {
     await fecharCaixaAbertoSeExistir();
     const vendedor = await criarELogarVendedor();
     await abrirCaixaViaPdv(vendedor.accessToken);
     const produto = await criarProdutoComEstoque(100, 5);
 
-    const resposta = await fetch(`${baseUrl}/api/v1/pdv/vendas`, {
-      method: "POST",
-      headers: jsonHeaders(vendedor.accessToken),
-      body: JSON.stringify({
-        idempotencyKey: randomUUID(),
-        itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-        pagamentos: [{ forma: `FormaPdvHttpNuncaCadastrada-${Date.now()}`, valor: 100 }],
-      }),
+    const itens = [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }];
+    const vender = (corpo: Record<string, unknown>) =>
+      fetch(`${baseUrl}/api/v1/pdv/vendas`, {
+        method: "POST",
+        headers: jsonHeaders(vendedor.accessToken),
+        body: JSON.stringify({ idempotencyKey: randomUUID(), itens, ...corpo }),
+      });
+
+    for (const forma of ["Dinheiro", "Pix", `FormaPdvHttpNuncaCadastrada-${Date.now()}`]) {
+      const resposta = await vender({ pagamentos: [{ forma, valor: 100 }] });
+      expect(resposta.status).toBe(400);
+      expect(JSON.stringify(await resposta.json())).toContain("Forma de pagamento inválida");
+    }
+    const semFiado = await vender({ pagamentos: [{ forma: "DINHEIRO", valor: 60 }] });
+    expect(semFiado.status).toBe(400);
+    expect(JSON.stringify(await semFiado.json())).toContain("deve ser igual ao valor final da venda");
+
+    const cliente = await criarCliente();
+    const comFiado = await vender({
+      clienteId: cliente.id,
+      pagamentos: [
+        { forma: "DINHEIRO", valor: 60 },
+        { forma: "FIADO", valor: 40, parcelas: 2 },
+      ],
     });
-    expect(resposta.status).toBe(400);
-    const corpo = (await resposta.json()) as { message: string };
-    expect(corpo.message).toBe(
-      "Esta forma de pagamento não está cadastrada nas configurações da loja. Cadastre a forma de pagamento antes de utilizá-la em uma operação financeira.",
-    );
+    expect(comFiado.status).toBe(201);
+    const { data } = (await comFiado.json()) as { data: { valorPago: number; valorPendente: number; parcelas: unknown[]; status: string } };
+    expect(data.valorPago).toBe(60);
+    expect(data.valorPendente).toBe(40);
+    expect(data.parcelas).toHaveLength(2);
+    expect(data.status).toBe("em_pagamento");
 
     await fecharCaixaAbertoSeExistir();
   });
@@ -235,7 +248,7 @@ describe("HTTP — PDV Vendas (integração — servidor real)", () => {
         idempotencyKey: randomUUID(),
         vendedorId: "65f1a2b3c4d5e6f7a8b9c0d1",
         itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-        pagamentos: [{ forma: "Dinheiro", valor: 100 }],
+        pagamentos: [{ forma: "DINHEIRO", valor: 100 }],
       }),
     });
     expect(comVendedorId.status).toBe(400);
@@ -247,7 +260,7 @@ describe("HTTP — PDV Vendas (integração — servidor real)", () => {
         idempotencyKey: randomUUID(),
         caixaId: "65f1a2b3c4d5e6f7a8b9c0d1",
         itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-        pagamentos: [{ forma: "Dinheiro", valor: 100 }],
+        pagamentos: [{ forma: "DINHEIRO", valor: 100 }],
       }),
     });
     expect(comCaixaId.status).toBe(400);
@@ -314,6 +327,7 @@ describe("HTTP — PDV Vendas (integração — servidor real)", () => {
     const vendedor = await criarELogarVendedor();
     const caixaId = await abrirCaixaViaPdv(vendedor.accessToken, 100);
     const produto = await criarProdutoComEstoque(150, 5);
+    const adquirenteId = await criarAdquirenteViaHttp([{ modalidade: "credito", parcelas: 1, percentual: 3 }]);
 
     const respostaVenda = await fetch(`${baseUrl}/api/v1/pdv/vendas`, {
       method: "POST",
@@ -322,9 +336,9 @@ describe("HTTP — PDV Vendas (integração — servidor real)", () => {
         idempotencyKey: randomUUID(),
         itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 2 }],
         pagamentos: [
-          { forma: "Dinheiro", valor: 100 },
+          { forma: "DINHEIRO", valor: 100 },
           { forma: "PIX", valor: 134 },
-          { forma: "Crédito", valor: 66 },
+          { forma: "CARTAO_DE_CREDITO", adquirenteId, parcelas: 1, valor: 66 },
         ],
       }),
     });
@@ -337,16 +351,16 @@ describe("HTTP — PDV Vendas (integração — servidor real)", () => {
         resumo: {
           saldoEsperado: number;
           dinheiroEsperado: number;
-          porFormaPagamento: { forma: string; dinheiroFisico: boolean; entradas: number; saidas: number; saldo: number }[];
+          porFormaPagamento: { forma: string; rotulo: string; antiga: boolean; dinheiroFisico: boolean; entradas: number; saidas: number; saldo: number }[];
         };
       };
     };
     expect(caixa.resumo.saldoEsperado).toBe(400); // todas as formas — significado inalterado
     expect(caixa.resumo.dinheiroEsperado).toBe(200); // 100 de abertura + 100 em dinheiro
     expect(caixa.resumo.porFormaPagamento).toEqual([
-      { forma: "Dinheiro", dinheiroFisico: true, entradas: 100, saidas: 0, saldo: 100 },
-      { forma: "Crédito", dinheiroFisico: false, entradas: 66, saidas: 0, saldo: 66 },
-      { forma: "PIX", dinheiroFisico: false, entradas: 134, saidas: 0, saldo: 134 },
+      { forma: "DINHEIRO", rotulo: "Dinheiro", antiga: false, dinheiroFisico: true, entradas: 100, saidas: 0, saldo: 100 },
+      { forma: "CARTAO_DE_CREDITO", rotulo: "Cartão de crédito", antiga: false, dinheiroFisico: false, entradas: 66, saidas: 0, saldo: 66 },
+      { forma: "PIX", rotulo: "PIX", antiga: false, dinheiroFisico: false, entradas: 134, saidas: 0, saldo: 134 },
     ]);
 
     // A operadora conta 200 na gaveta: fecha conferido, sem justificativa (antes: 400 esperado, "falta" de 200).
@@ -369,7 +383,7 @@ describe("HTTP — PDV Vendas (integração — servidor real)", () => {
     const payload = JSON.stringify({
       idempotencyKey: randomUUID(),
       itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-      pagamentos: [{ forma: "Dinheiro", valor: 100 }],
+      pagamentos: [{ forma: "DINHEIRO", valor: 100 }],
     });
 
     const primeira = await fetch(`${baseUrl}/api/v1/pdv/vendas`, { method: "POST", headers: jsonHeaders(vendedor.accessToken), body: payload });
@@ -394,7 +408,7 @@ describe("HTTP — PDV Vendas (integração — servidor real)", () => {
     const payload = JSON.stringify({
       idempotencyKey: randomUUID(),
       itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-      pagamentos: [{ forma: "Dinheiro", valor: 120 }],
+      pagamentos: [{ forma: "DINHEIRO", valor: 120 }],
     });
 
     const enviar = () => fetch(`${baseUrl}/api/v1/pdv/vendas`, { method: "POST", headers: jsonHeaders(vendedor.accessToken), body: payload });
@@ -424,7 +438,7 @@ describe("HTTP — PDV Vendas (integração — servidor real)", () => {
       JSON.stringify({
         idempotencyKey: randomUUID(),
         itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-        pagamentos: [{ forma: "Dinheiro", valor: 100 }],
+        pagamentos: [{ forma: "DINHEIRO", valor: 100 }],
       });
 
     const [a, b] = await Promise.all([
@@ -453,7 +467,7 @@ describe("HTTP — PDV Vendas (integração — servidor real)", () => {
       body: JSON.stringify({
         idempotencyKey: randomUUID(),
         itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-        pagamentos: [{ forma: "Dinheiro", valor: 100 }],
+        pagamentos: [{ forma: "DINHEIRO", valor: 100 }],
       }),
     });
     expect(resposta.status).toBe(401);
@@ -497,7 +511,7 @@ describe("HTTP — PDV Vendas (integração — servidor real)", () => {
         // base do item = 100×2=200; 10% = 20; subtotalItem = 180.
         // subtotalVenda = 180; desconto venda R$18 (formato objeto); valorFinal=162.
         descontoVenda: { tipo: "valor", valor: 18 },
-        pagamentos: [],
+        pagamentos: [{ forma: "FIADO", valor: 162 }],
       }),
     });
     expect(resposta.status).toBe(201);
@@ -527,7 +541,7 @@ describe("HTTP — PDV Vendas (integração — servidor real)", () => {
         clienteId: cliente.id,
         itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
         descontoVenda: 25,
-        pagamentos: [],
+        pagamentos: [{ forma: "FIADO", valor: 75 }],
       }),
     });
     expect(resposta.status).toBe(201);
@@ -605,7 +619,7 @@ describe("HTTP — PDV Vendas (integração — servidor real)", () => {
       body: JSON.stringify({
         idempotencyKey: randomUUID(),
         itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-        pagamentos: [{ forma: "Crédito", modalidade: "credito", adquirenteId, parcelas: 3, valor: 300 }],
+        pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId, parcelas: 3, valor: 300 }],
       }),
     });
     expect(resposta.status).toBe(201);
@@ -630,7 +644,7 @@ describe("HTTP — PDV Vendas (integração — servidor real)", () => {
       body: JSON.stringify({
         idempotencyKey: randomUUID(),
         itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-        pagamentos: [{ forma: "Crédito", modalidade: "credito", adquirenteId, parcelas: 5, valor: 100 }],
+        pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId, parcelas: 5, valor: 100 }],
       }),
     });
     const corpo = (await resposta.json()) as { code: string };
@@ -653,7 +667,7 @@ describe("HTTP — PDV Vendas (integração — servidor real)", () => {
       body: JSON.stringify({
         idempotencyKey: randomUUID(),
         itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-        pagamentos: [{ forma: "Débito", modalidade: "debito", adquirenteId, parcelas: 2, valor: 100 }],
+        pagamentos: [{ forma: "CARTAO_DE_DEBITO", adquirenteId, parcelas: 2, valor: 100 }],
       }),
     });
     const corpo = (await resposta.json()) as { code: string };
@@ -675,7 +689,7 @@ describe("HTTP — PDV Vendas (integração — servidor real)", () => {
       body: JSON.stringify({
         idempotencyKey: randomUUID(),
         itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-        pagamentos: [{ forma: "Crédito", modalidade: "credito", parcelas: 1, valor: 100 }],
+        pagamentos: [{ forma: "CARTAO_DE_CREDITO", parcelas: 1, valor: 100 }],
       }),
     });
     const corpo = (await resposta.json()) as { code: string };
@@ -698,7 +712,7 @@ describe("HTTP — PDV Vendas (integração — servidor real)", () => {
       body: JSON.stringify({
         idempotencyKey: randomUUID(),
         itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-        pagamentos: [{ forma: "Débito", modalidade: "debito", adquirenteId, valor: 100 }],
+        pagamentos: [{ forma: "CARTAO_DE_DEBITO", adquirenteId, valor: 100 }],
       }),
     });
     const corpo = (await resposta.json()) as { code: string };
@@ -720,7 +734,7 @@ describe("HTTP — PDV Vendas (integração — servidor real)", () => {
       body: JSON.stringify({
         idempotencyKey: randomUUID(),
         itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-        pagamentos: [{ forma: "Débito", modalidade: "debito", adquirenteId: "65f1a2b3c4d5e6f7a8b9c0d1", valor: 100 }],
+        pagamentos: [{ forma: "CARTAO_DE_DEBITO", adquirenteId: "65f1a2b3c4d5e6f7a8b9c0d1", valor: 100 }],
       }),
     });
     expect(resposta.status).toBe(404);
@@ -740,7 +754,7 @@ describe("HTTP — PDV Vendas (integração — servidor real)", () => {
       body: JSON.stringify({
         idempotencyKey: randomUUID(),
         itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-        pagamentos: [{ forma: "Dinheiro", modalidade: "dinheiro", valor: 100 }],
+        pagamentos: [{ forma: "DINHEIRO", valor: 100 }],
       }),
     });
     expect(resposta.status).toBe(201);
@@ -748,7 +762,7 @@ describe("HTTP — PDV Vendas (integração — servidor real)", () => {
     await fecharCaixaAbertoSeExistir();
   });
 
-  it("Etapa 10.4: payload legado (sem modalidade em nenhum pagamento) continua funcionando → 201", async () => {
+  it("Fase 5.1: pagamento só com forma e valor → 201; a modalidade gravada decorre da forma", async () => {
     await fecharCaixaAbertoSeExistir();
     const vendedor = await criarELogarVendedor();
     await abrirCaixaViaPdv(vendedor.accessToken);
@@ -760,12 +774,12 @@ describe("HTTP — PDV Vendas (integração — servidor real)", () => {
       body: JSON.stringify({
         idempotencyKey: randomUUID(),
         itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-        pagamentos: [{ forma: "Dinheiro", valor: 100 }],
+        pagamentos: [{ forma: "DINHEIRO", valor: 100 }],
       }),
     });
     expect(resposta.status).toBe(201);
     const corpo = (await resposta.json()) as { data: { pagamentos: { modalidade: string | null }[] } };
-    expect(corpo.data.pagamentos[0]?.modalidade).toBeNull();
+    expect(corpo.data.pagamentos[0]?.modalidade).toBe("dinheiro");
 
     await fecharCaixaAbertoSeExistir();
   });
@@ -783,7 +797,7 @@ describe("HTTP — PDV Vendas (integração — servidor real)", () => {
       body: JSON.stringify({
         idempotencyKey: randomUUID(),
         itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-        pagamentos: [{ forma: "Crédito", modalidade: "credito", adquirenteId, parcelas: 6, valor: 300 }],
+        pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId, parcelas: 6, valor: 300 }],
       }),
     });
     expect(resposta.status).toBe(201);
@@ -835,7 +849,7 @@ describe("HTTP — PDV Vendas (integração — servidor real)", () => {
       body: JSON.stringify({
         idempotencyKey: randomUUID(),
         itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-        pagamentos: [{ forma: "PIX", modalidade: "pix", valor: 100 }],
+        pagamentos: [{ forma: "PIX", valor: 100 }],
       }),
     });
     expect(resposta.status).toBe(201);

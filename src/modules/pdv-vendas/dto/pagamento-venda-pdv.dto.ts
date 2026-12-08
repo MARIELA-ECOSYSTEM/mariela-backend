@@ -1,28 +1,21 @@
 import { ApiPropertyOptional, ApiProperty } from "@nestjs/swagger";
 import { Type } from "class-transformer";
-import { IsIn, IsInt, IsNotEmpty, IsNumber, IsOptional, IsPositive, IsString, Max, MaxLength, Min } from "class-validator";
-import { MODALIDADES_PAGAMENTO, type ModalidadePagamento } from "../../vendas/vendas.constants.js";
+import { IsIn, IsInt, IsNumber, IsOptional, IsPositive, IsString, Max, MaxLength, Min } from "class-validator";
+import { FORMAS_PAGAMENTO, LIMITE_PARCELAS_CREDITO, MENSAGEM_FORMA_VENDA_INVALIDA, type FormaPagamento } from "../../vendas/formas-pagamento.js";
 
 /**
- * Espelha `PagamentoSolicitado` (`modules/vendas/vendas.types.ts`). `forma`
- * é `string` livre de propósito — auditado o domínio real (`BaixarParcelaDto`,
- * `PagamentoVenda`) e confirmado que NÃO existe nenhum enum de forma de
- * pagamento em nenhuma parte do código-base hoje; validar contra uma lista
- * fechada aqui seria inventar uma regra que não existe (ver relatório).
+ * Uma linha de pagamento de `POST /pdv/vendas` (Fase 5.1). Espelha `PagamentoSolicitado`
+ * (`modules/vendas/vendas.types.ts`).
  *
- * `modalidade`/`adquirenteId` são ADITIVOS e OPCIONAIS (Etapa 10.4) — um
- * pagamento sem eles continua sendo aceito exatamente como antes. Este DTO
- * só valida FORMATO (modalidade é um dos 4 valores; adquirenteId é string);
- * as regras que dependem do banco — adquirente existe/está ativa, tarifa
- * configurada para a modalidade/parcelas — são responsabilidade exclusiva de
- * `VendasService.validarPagamentoEstruturado`, nunca deste DTO.
+ * `forma` é um dos cinco códigos fechados de `formas-pagamento.ts` — nunca texto livre. A modalidade técnica deixou de
+ * ser informada pelo chamador: ela decorre da forma. Este DTO só valida FORMATO; as regras que dependem da forma, da
+ * venda ou do banco (adquirente ativa com tarifa, parcelas por forma, FIADO com cliente e no máximo uma linha, soma
+ * igual ao valor final) são responsabilidade exclusiva de `VendasService`.
  */
 export class PagamentoVendaPdvDto {
-  @ApiProperty({ example: "Dinheiro", maxLength: 60 })
-  @IsString()
-  @IsNotEmpty({ message: "Forma de pagamento é obrigatória." })
-  @MaxLength(60, { message: "Máximo de 60 caracteres." })
-  forma!: string;
+  @ApiProperty({ enum: FORMAS_PAGAMENTO, example: "DINHEIRO" })
+  @IsIn(FORMAS_PAGAMENTO, { message: MENSAGEM_FORMA_VENDA_INVALIDA })
+  forma!: FormaPagamento;
 
   @ApiProperty({ example: 100 })
   @Type(() => Number)
@@ -30,12 +23,12 @@ export class PagamentoVendaPdvDto {
   @IsPositive({ message: "Valor do pagamento deve ser maior que zero." })
   valor!: number;
 
-  @ApiPropertyOptional({ example: 1, minimum: 1, maximum: 24 })
+  @ApiPropertyOptional({ example: 1, minimum: 1, maximum: LIMITE_PARCELAS_CREDITO, description: "Crédito: até o limite da adquirente. FIADO: até 12. Demais: 1." })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(1)
-  @Max(24)
+  @Max(LIMITE_PARCELAS_CREDITO)
   parcelas?: number;
 
   @ApiPropertyOptional()
@@ -44,12 +37,7 @@ export class PagamentoVendaPdvDto {
   @MaxLength(200)
   observacao?: string;
 
-  @ApiPropertyOptional({ enum: MODALIDADES_PAGAMENTO, example: "credito" })
-  @IsOptional()
-  @IsIn(MODALIDADES_PAGAMENTO, { message: 'Modalidade deve ser "dinheiro", "pix", "debito" ou "credito".' })
-  modalidade?: ModalidadePagamento;
-
-  @ApiPropertyOptional({ description: "Obrigatório quando modalidade é débito ou crédito." })
+  @ApiPropertyOptional({ description: "Obrigatório nos cartões (débito e crédito); proibido nas demais formas." })
   @IsOptional()
   @IsString()
   adquirenteId?: string;

@@ -293,7 +293,6 @@ describe.skipIf(!SUITE_E2E_HABILITADA)(`${PREFIXO} integridade entre venda e est
         await garantirItemConfiguracao(configuracoesService, "cores", "Azul");
         await garantirItemConfiguracao(configuracoesService, "tamanhos", "M");
         await garantirItemConfiguracao(configuracoesService, "categorias", "Vestidos");
-        await garantirItemConfiguracao(configuracoesService, "formasPagamento", "Dinheiro");
       });
 
       service = contexto.get(VendasService);
@@ -393,7 +392,7 @@ describe.skipIf(!SUITE_E2E_HABILITADA)(`${PREFIXO} integridade entre venda e est
       vendedorId: cenario.vendedorId,
       caixaId: cenario.caixaId,
       itens: [{ produtoId: cenario.produtoId, varianteId: cenario.varianteId, tamanhoId: cenario.tamanhoId, quantidade: QUANTIDADE }],
-      pagamentos: [{ forma: "Dinheiro", valor: PRECO * QUANTIDADE }],
+      pagamentos: [{ forma: "DINHEIRO", valor: PRECO * QUANTIDADE }],
       idempotencyKey,
     };
   }

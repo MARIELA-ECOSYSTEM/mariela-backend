@@ -1,15 +1,15 @@
 import { Module } from "@nestjs/common";
 import { AdquirentesModule } from "../adquirentes/adquirentes.module.js";
-import { ConfiguracoesModule } from "../configuracoes/configuracoes.module.js";
 import { PdvAuthModule } from "../pdv-auth/pdv-auth.module.js";
 import { VendedoresModule } from "../vendedores/vendedores.module.js";
 import { PdvPagamentosController } from "./pdv-pagamentos.controller.js";
 import { PdvPagamentosService } from "./pdv-pagamentos.service.js";
 
 /**
- * Fase 59 — não cria collection nem schema: reutiliza `configuracoes` e
- * `adquirentes` pelos módulos donos (mesmas instâncias de service usadas pelo
- * Backoffice e por `VendasService`).
+ * Fase 59 — não cria collection nem schema: reutiliza `adquirentes` pelo módulo
+ * dono (mesma instância de service usada pelo Backoffice e por `VendasService`).
+ * Fase 5.1 — as formas vêm da lista fixa `modules/vendas/formas-pagamento.ts`
+ * (não mais de `configuracoes`), então `ConfiguracoesModule` saiu.
  *
  * `PdvAuthModule` disponibiliza `PdvJwtAuthGuard`; `VendedoresModule` é
  * importado explicitamente pelo mesmo motivo já documentado em
@@ -17,7 +17,7 @@ import { PdvPagamentosService } from "./pdv-pagamentos.service.js";
  * no escopo do módulo que o consome.
  */
 @Module({
-  imports: [PdvAuthModule, VendedoresModule, AdquirentesModule, ConfiguracoesModule],
+  imports: [PdvAuthModule, VendedoresModule, AdquirentesModule],
   controllers: [PdvPagamentosController],
   providers: [PdvPagamentosService],
 })

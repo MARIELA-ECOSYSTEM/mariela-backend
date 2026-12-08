@@ -72,9 +72,13 @@ export interface ResumoCaixaCalculado {
 }
 
 export interface ResumoFormaPagamentoCaixa {
-  /** Nome da forma como registrada no movimento. */
+  /** Fase 5.1 — o código da forma; texto histórico desconhecido aparece como foi registrado (ver `antiga`). */
   forma: string;
-  /** `true` só para "Dinheiro": a única forma que movimenta a gaveta. */
+  /** Fase 5.1 — rótulo para exibição (o rótulo oficial do código, ou o texto histórico). */
+  rotulo: string;
+  /** Fase 5.1 — `true` = texto histórico desconhecido, agrupado pelo próprio nome. */
+  antiga: boolean;
+  /** `true` só para DINHEIRO (inclusive o texto histórico "Dinheiro"): a única forma que movimenta a gaveta. */
   dinheiroFisico: boolean;
   entradas: number;
   saidas: number;
@@ -112,6 +116,8 @@ export interface VendaResumoDoCaixa {
   temPromocao: boolean;
   temDesconto: boolean;
   formaPagamento: string;
+  /** Fase 5.1 — `true` = texto histórico desconhecido em `formaPagamento` (ver `formas-pagamento.ts`). */
+  formaPagamentoAntiga: boolean;
   totalParcelas: number;
   parcelasPagas: number;
   status: StatusVenda;

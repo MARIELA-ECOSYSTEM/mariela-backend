@@ -1,6 +1,8 @@
 import type { QueryFilter } from "mongoose";
 import { FACETAS_VENDA, FAIXAS_VALOR, type ChaveFacetaVenda } from "./vendas.constants.js";
 import type { Venda } from "./schemas/venda.schema.js";
+import { normalizarFormaPagamento } from "../produtos/utils/normalizacao.util.js";
+import { listarFormasPagamento } from "./formas-pagamento.js";
 
 export type SelecaoFacetas = Partial<Record<ChaveFacetaVenda, string[]>>;
 
@@ -17,8 +19,19 @@ export function filtroSempreAtivo(busca?: string): QueryFilter<Venda> {
       { vendedorNome: regex },
       { formaPagamento: regex },
     ];
+    // Fase 5.1 — vendas novas gravam o CÓDIGO da forma: a busca também encontra os códigos cujo rótulo contém o termo
+    // (ex.: "cartão" encontra CARTAO_DE_DEBITO e CARTAO_DE_CREDITO). Textos antigos continuam pela regex acima.
+    const codigos = formasPorTermo(termo);
+    if (codigos.length > 0) filtro.$or.push({ formaPagamento: { $in: codigos } });
   }
   return filtro;
+}
+
+function formasPorTermo(termo: string): string[] {
+  const procurado = normalizarFormaPagamento(termo);
+  return listarFormasPagamento()
+    .filter((forma) => normalizarFormaPagamento(forma.rotulo).includes(procurado))
+    .map((forma) => forma.codigo);
 }
 
 function inicioDoDia(data: Date): Date {

@@ -542,7 +542,6 @@ describe("VendedoresService.listarVendas — histórico real (Etapa 17.2, integr
     await garantirItemConfiguracao(configuracoesService, "cores", "Azul");
     await garantirItemConfiguracao(configuracoesService, "tamanhos", "M");
     await garantirItemConfiguracao(configuracoesService, "categorias", "Vestidos");
-    await garantirItemConfiguracao(configuracoesService, "formasPagamento", "Dinheiro");
   });
 
   afterAll(async () => {
@@ -589,7 +588,7 @@ describe("VendedoresService.listarVendas — histórico real (Etapa 17.2, integr
         vendedorId: vendedor.id,
         caixaId: caixaAberto.id,
         itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-        pagamentos: [{ forma: "Dinheiro", valor: 100 }],
+        pagamentos: [{ forma: "DINHEIRO", valor: 100 }],
       },
       null,
     );
@@ -621,7 +620,7 @@ describe("VendedoresService.listarVendas — histórico real (Etapa 17.2, integr
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "Dinheiro", valor: 100 }],
+          pagamentos: [{ forma: "DINHEIRO", valor: 100 }],
         },
         null,
       );
@@ -640,7 +639,7 @@ describe("VendedoresService.listarVendas — histórico real (Etapa 17.2, integr
     const produtoA = await criarProdutoComEstoque(5);
     const caixaA = await caixasService.abrir({ valorInicial: 1000, observacao: "" }, null);
     await vendasService.criar(
-      { vendedorId: vendedorA.id, caixaId: caixaA.id, itens: [{ produtoId: produtoA.produtoId, varianteId: produtoA.varianteId, tamanhoId: produtoA.tamanhoId, quantidade: 1 }], pagamentos: [{ forma: "Dinheiro", valor: 100 }] },
+      { vendedorId: vendedorA.id, caixaId: caixaA.id, itens: [{ produtoId: produtoA.produtoId, varianteId: produtoA.varianteId, tamanhoId: produtoA.tamanhoId, quantidade: 1 }], pagamentos: [{ forma: "DINHEIRO", valor: 100 }] },
       null,
     );
     await caixasService.fechar(caixaA.id, { valorInformado: 1100 }, null);
@@ -657,7 +656,7 @@ describe("VendedoresService.listarVendas — histórico real (Etapa 17.2, integr
     const produto = await criarProdutoComEstoque(5);
     const caixa = await caixasService.abrir({ valorInicial: 1000, observacao: "" }, null);
     const venda = await vendasService.criar(
-      { vendedorId: vendedor.id, caixaId: caixa.id, itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }], pagamentos: [{ forma: "Dinheiro", valor: 100 }] },
+      { vendedorId: vendedor.id, caixaId: caixa.id, itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }], pagamentos: [{ forma: "DINHEIRO", valor: 100 }] },
       null,
     );
     await vendasService.cancelar(venda.id, { tipo: "integral", motivo: "Teste histórico vendedor" }, null);
