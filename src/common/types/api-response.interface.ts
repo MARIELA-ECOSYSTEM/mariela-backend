@@ -32,4 +32,6 @@ export interface ApiErrorResponse {
   code: string;
   message: string;
   errors?: ApiFieldError[];
+  /** Presente só em erros que carregam dados para o cliente decidir (ex.: `IDEMPOTENCY_KEY_CONFLICT` com `vendaRegistrada`). */
+  detalhes?: Record<string, unknown>;
 }

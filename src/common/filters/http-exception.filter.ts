@@ -56,6 +56,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
         code: exception.code,
         message: exception.message,
         errors: exception.errors,
+        ...(exception.detalhes ? { detalhes: exception.detalhes } : {}),
       };
     }
 

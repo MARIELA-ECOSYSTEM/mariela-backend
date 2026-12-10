@@ -4,6 +4,7 @@ import { Error as MongooseErrors, isValidObjectId, Types, type ClientSession, ty
 import { ApiException } from "../../common/exceptions/api.exception.js";
 import type { ApiFacets, FacetOption } from "../../common/types/api-response.interface.js";
 import { codigoDaForma } from "./formas-pagamento.js";
+import { conflitoDeIdempotenciaDaVenda, ehMesmaOperacao } from "./idempotencia-venda.js";
 import {
   FACETAS_VENDA,
   FAIXAS_VALOR,
@@ -80,18 +81,12 @@ export class VendasRepository {
     } catch (erro) {
       if (dados.idempotencyKey && this.ehErroDeIdempotencyKeyDuplicada(erro)) {
         const existente = await this.encontrarPorIdempotencyKey(dados.idempotencyKey);
-        // Etapa 10.14: mesma cautela de `VendasService.verificarMesmaOperacaoDeCriacao`,
-        // aplicada aqui à corrida rara de duas gravações concorrentes com a
-        // MESMA chave — comparação leve (vendedor/caixa; a checagem completa,
-        // item a item, já aconteceu antes de chegar aqui via a chamada comum
-        // em `criarInterno`) só para nunca devolver silenciosamente a venda
-        // de outro vendedor/caixa como se fosse o resultado desta chamada.
-        if (existente && existente.vendedorId === dados.vendedorId && existente.caixaId === dados.caixaId) {
+        // Correção D1: mesma regra de `VendasService.criarInterno` — só devolve a venda vencedora da corrida se ela for a
+        // MESMA operação (impressão digital igual); qualquer diferença é 409 `IDEMPOTENCY_KEY_CONFLICT`.
+        if (existente && dados.idempotencyFingerprint && ehMesmaOperacao(existente, dados.idempotencyFingerprint)) {
           return existente;
         }
-        if (existente) {
-          throw ApiException.conflict("Esta idempotencyKey já foi usada para registrar uma venda diferente. Gere uma nova chave para esta operação.");
-        }
+        if (existente) throw conflitoDeIdempotenciaDaVenda(existente, dados.vendedorId);
       }
       throw erro;
     }

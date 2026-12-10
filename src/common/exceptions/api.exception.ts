@@ -7,6 +7,8 @@ interface ApiExceptionPayload {
   code: ErrorCode;
   message: string;
   errors?: ApiFieldError[];
+  /** Informação estruturada adicional, só quando o cliente precisa dela para decidir (ex.: a venda já gravada num 409 de idempotência). */
+  detalhes?: Record<string, unknown>;
 }
 
 /**
@@ -18,11 +20,13 @@ interface ApiExceptionPayload {
 export class ApiException extends HttpException {
   readonly code: ErrorCode;
   readonly errors: ApiFieldError[];
+  readonly detalhes: Record<string, unknown> | undefined;
 
-  constructor({ statusCode, code, message, errors = [] }: ApiExceptionPayload) {
-    super({ statusCode, code, message, errors }, statusCode);
+  constructor({ statusCode, code, message, errors = [], detalhes }: ApiExceptionPayload) {
+    super({ statusCode, code, message, errors, ...(detalhes ? { detalhes } : {}) }, statusCode);
     this.code = code;
     this.errors = errors;
+    this.detalhes = detalhes;
   }
 
   static validation(message = "Dados inválidos.", errors: ApiFieldError[] = []): ApiException {
@@ -52,6 +56,19 @@ export class ApiException extends HttpException {
 
   static conflict(message = "Conflito com o estado atual do recurso."): ApiException {
     return new ApiException({ statusCode: HttpStatus.CONFLICT, code: ERROR_CODES.CONFLICT, message });
+  }
+
+  /**
+   * Correção D1 (Fase 5.4) — a `idempotencyKey` já pertence a uma operação com dados diferentes: nada foi gravado por
+   * esta requisição. `detalhes` descreve o que JÁ está gravado sob a chave, quando puder ser mostrado ao chamador.
+   */
+  static idempotencyConflict(message: string, detalhes?: Record<string, unknown>): ApiException {
+    return new ApiException({
+      statusCode: HttpStatus.CONFLICT,
+      code: ERROR_CODES.IDEMPOTENCY_KEY_CONFLICT,
+      message,
+      ...(detalhes ? { detalhes } : {}),
+    });
   }
 
   static tooManyRequests(message = "Muitas tentativas. Tente novamente mais tarde."): ApiException {

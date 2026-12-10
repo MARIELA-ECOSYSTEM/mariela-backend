@@ -140,4 +140,6 @@ export interface DadosPersistirVenda {
   cancelamentos: unknown[];
   status: "em_pagamento" | "concluida";
   idempotencyKey: string | null;
+  /** Correção D1 — impressão digital da operação (`idempotencia-venda.ts`); `null` sem `idempotencyKey`. */
+  idempotencyFingerprint: string | null;
 }

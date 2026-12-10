@@ -428,6 +428,51 @@ describe("HTTP — PDV Vendas (integração — servidor real)", () => {
     await fecharCaixaAbertoSeExistir();
   });
 
+  it("Correção D1 (F06/A24): mesma chave com OUTRO pagamento → 409 IDEMPOTENCY_KEY_CONFLICT com a venda gravada; nenhum efeito; o retry idêntico continua 201", async () => {
+    await fecharCaixaAbertoSeExistir();
+    const vendedor = await criarELogarVendedor();
+    const caixaId = await abrirCaixaViaPdv(vendedor.accessToken);
+    const produto = await criarProdutoComEstoque(100, 5);
+    const chave = randomUUID();
+    const itens = [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }];
+    const enviar = (pagamentos: unknown[]) =>
+      fetch(`${baseUrl}/api/v1/pdv/vendas`, { method: "POST", headers: jsonHeaders(vendedor.accessToken), body: JSON.stringify({ idempotencyKey: chave, itens, pagamentos }) });
+
+    const original = await enviar([{ forma: "PIX", valor: 100 }]);
+    expect(original.status).toBe(201);
+    const vendaOriginal = ((await original.json()) as { data: { id: string; codigo: string } }).data;
+    const movimentosAntes = await connection.collection("movimentos_caixa").countDocuments({ caixaId });
+
+    const trocada = await enviar([{ forma: "DINHEIRO", valor: 100 }]);
+    expect(trocada.status).toBe(409);
+    const corpo = (await trocada.json()) as {
+      statusCode: number;
+      code: string;
+      message: string;
+      errors: unknown[];
+      detalhes: { vendaRegistrada: { id: string; codigo: string; formaPagamento: string; valorFinal: number; pagamentos: { forma: string; valor: number }[] } };
+    };
+    expect(corpo.statusCode).toBe(409);
+    expect(corpo.code).toBe("IDEMPOTENCY_KEY_CONFLICT");
+    expect(corpo.message).toContain("Nada foi registrado agora");
+    expect(corpo.detalhes.vendaRegistrada.codigo).toBe(vendaOriginal.codigo);
+    expect(corpo.detalhes.vendaRegistrada.formaPagamento).toBe("PIX");
+    expect(corpo.detalhes.vendaRegistrada.pagamentos).toEqual([{ forma: "PIX", valor: 100, adquirenteId: null, parcelas: 1 } as never]);
+    expect(JSON.stringify(corpo)).not.toContain("idempotencyFingerprint");
+
+    expect(await connection.collection("vendas").countDocuments({ idempotencyKey: chave })).toBe(1);
+    expect(await connection.collection("movimentos_caixa").countDocuments({ caixaId })).toBe(movimentosAntes);
+    expect((await app.get(ProdutosService).obterPorId(produto.produtoId)).variantes[0]!.tamanhos[0]!.quantidade).toBe(4);
+
+    const repetida = await enviar([{ forma: "PIX", valor: 100 }]);
+    expect(repetida.status).toBe(201);
+    expect(((await repetida.json()) as { data: { id: string } }).data.id).toBe(vendaOriginal.id);
+    const gravada = await connection.collection("vendas").findOne({ idempotencyKey: chave });
+    expect(gravada?.["formaPagamento"]).toBe("PIX");
+
+    await fecharCaixaAbertoSeExistir();
+  });
+
   it("concorrência de estoque: duas vendas (chaves diferentes) disputando a ÚLTIMA unidade — uma 201, uma 400, estoque final 0", async () => {
     await fecharCaixaAbertoSeExistir();
     const vendedor = await criarELogarVendedor();

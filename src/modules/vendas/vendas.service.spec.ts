@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it, setSystemTime, spyOn } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, it, setSystemTime, spyOn } from "bun:test";
 import { JwtModule } from "@nestjs/jwt";
 import { getConnectionToken } from "@nestjs/mongoose";
 import { Test, type TestingModule } from "@nestjs/testing";
@@ -5427,6 +5427,227 @@ describe("VendasService (integração — MongoDB real)", () => {
       expect(segunda.id).toBe(primeira.id);
       await fecharConferindoSaldo(caixa.id, 1150);
     });
+
+  describe("Correção D1 (Fase 5.4, F06/A24) — a chave de idempotência só vale para a MESMA operação", () => {
+    // Um teste que falhe no meio nunca deixa o caixa aberto para os seguintes (só um caixa aberto por vez).
+    afterEach(async () => {
+      const aberto = await caixasService.obterAtual();
+      if (aberto) await caixasService.fechar(aberto.id, { valorInformado: aberto.resumo.dinheiroEsperado }, null);
+    });
+
+    /**
+     * Cenário-base: cliente, dois itens (um com desconto de item), desconto da venda e três linhas — DINHEIRO,
+     * CARTÃO DE CRÉDITO 2x numa adquirente e FIADO 2x. Total: 2 × 100 (−10 no item) + 50 = 240 − 20 = 220.
+     */
+    async function montarCenario() {
+      const produtoA = await criarProdutoComEstoque(100, 10);
+      const produtoB = await criarProdutoComEstoque(50, 10);
+      const vendedor = await criarVendedor();
+      const cliente = await criarCliente();
+      const outroCliente = await criarCliente();
+      const tarifas = [
+        { modalidade: "credito" as const, parcelas: 1, percentual: 3 },
+        { modalidade: "credito" as const, parcelas: 2, percentual: 4 },
+        { modalidade: "credito" as const, parcelas: 3, percentual: 5 },
+      ];
+      const adquirente = await criarAdquirente({ tabelaTarifas: tarifas });
+      const outraAdquirente = await criarAdquirente({ tabelaTarifas: tarifas });
+      const caixa = await abrirCaixa();
+      const chave = `d1-${Date.now()}-${sufixo()}`;
+      const base: DadosCriarVenda = {
+        clienteId: cliente.id,
+        vendedorId: vendedor.id,
+        caixaId: caixa.id,
+        itens: [
+          { produtoId: produtoA.produtoId, varianteId: produtoA.varianteId, tamanhoId: produtoA.tamanhoId, quantidade: 2, desconto: { tipo: "valor", valor: 10 } },
+          { produtoId: produtoB.produtoId, varianteId: produtoB.varianteId, tamanhoId: produtoB.tamanhoId, quantidade: 1 },
+        ],
+        descontoVenda: { tipo: "valor", valor: 20 },
+        pagamentos: [
+          { forma: "DINHEIRO", valor: 100 },
+          { forma: "CARTAO_DE_CREDITO", valor: 70, adquirenteId: adquirente.id, parcelas: 2 },
+          { forma: "FIADO", valor: 50, parcelas: 2 },
+        ],
+        idempotencyKey: chave,
+      };
+      return { produtoA, produtoB, vendedor, cliente, outroCliente, adquirente, outraAdquirente, caixa, chave, base };
+    }
+
+    async function retrato(chave: string, produtoIds: string[], caixaId: string) {
+      const vendas = await connection.collection("vendas").find({ idempotencyKey: chave }).toArray();
+      const estoques = [];
+      for (const id of produtoIds) estoques.push((await produtosService.obterPorId(id)).variantes[0]!.tamanhos[0]!.quantidade);
+      const movimentos = await connection.collection("movimentos_caixa").countDocuments({ caixaId: new Types.ObjectId(caixaId) });
+      const saidasEstoque = await connection.collection("movimentacoes_estoque").countDocuments({ tipo: "saida", vendaId: vendas[0] ? String(vendas[0]._id) : "-" });
+      return {
+        vendas: vendas.length,
+        venda: vendas[0] ? { valorPago: vendas[0]["valorPago"], valorPendente: vendas[0]["valorPendente"], pagamentos: (vendas[0]["pagamentos"] as unknown[]).length, parcelas: (vendas[0]["parcelas"] as unknown[]).length } : null,
+        estoques,
+        movimentos,
+        saidasEstoque,
+      };
+    }
+
+    async function fecharCaixa(caixaId: string) {
+      const { resumo } = await caixasService.obterDetalhe(caixaId);
+      await caixasService.fechar(caixaId, { valorInformado: resumo.dinheiroEsperado }, null);
+    }
+
+    async function esperarConflito(promessa: Promise<unknown>): Promise<ApiException> {
+      let erro: unknown = null;
+      try {
+        await promessa;
+      } catch (capturado) {
+        erro = capturado;
+      }
+      expect(erro).toBeInstanceOf(ApiException);
+      const api = erro as ApiException;
+      expect(api.getStatus()).toBe(409);
+      expect(api.code).toBe("IDEMPOTENCY_KEY_CONFLICT");
+      return api;
+    }
+
+    it("mesma chave e MESMO payload devolve a venda original, sem nova venda, pagamento, movimento de caixa ou baixa de estoque", async () => {
+      const c = await montarCenario();
+      const primeira = await service.criar(c.base, null);
+      const antes = await retrato(c.chave, [c.produtoA.produtoId, c.produtoB.produtoId], c.caixa.id);
+      expect(antes.estoques).toEqual([8, 9]);
+      expect(antes.saidasEstoque).toBe(2);
+
+      const segunda = await service.criar(structuredClone(c.base), null);
+      expect(segunda.id).toBe(primeira.id);
+      expect(segunda.codigo).toBe(primeira.codigo);
+      expect(await retrato(c.chave, [c.produtoA.produtoId, c.produtoB.produtoId], c.caixa.id)).toEqual(antes);
+      await fecharCaixa(c.caixa.id);
+    });
+
+    it("equivalências semânticas continuam sendo a MESMA operação: ordem das propriedades, desconto numérico, parcelas ausentes na forma de parcela única", async () => {
+      const c = await montarCenario();
+      const primeira = await service.criar(c.base, null);
+      const equivalente: DadosCriarVenda = {
+        idempotencyKey: c.chave,
+        pagamentos: [
+          { valor: 100, forma: "DINHEIRO", parcelas: 1 },
+          { parcelas: 2, adquirenteId: c.adquirente.id, valor: 70.0, forma: "CARTAO_DE_CREDITO" },
+          { parcelas: 2, valor: 50, forma: "FIADO" },
+        ],
+        descontoVenda: 20,
+        itens: [
+          { quantidade: 2, tamanhoId: c.produtoA.tamanhoId, varianteId: c.produtoA.varianteId, produtoId: c.produtoA.produtoId, desconto: { valor: 10, tipo: "valor" } },
+          { quantidade: 1, tamanhoId: c.produtoB.tamanhoId, varianteId: c.produtoB.varianteId, produtoId: c.produtoB.produtoId, desconto: { tipo: "valor", valor: 0 } },
+        ],
+        caixaId: c.caixa.id,
+        vendedorId: c.vendedor.id,
+        clienteId: c.cliente.id,
+      };
+      const segunda = await service.criar(equivalente, null);
+      expect(segunda.id).toBe(primeira.id);
+      expect(await connection.collection("vendas").countDocuments({ idempotencyKey: c.chave })).toBe(1);
+      await fecharCaixa(c.caixa.id);
+    });
+
+    const variacoes: Array<[string, (c: Awaited<ReturnType<typeof montarCenario>>) => DadosCriarVenda]> = [
+      ["forma de pagamento diferente (DINHEIRO → PIX)", (c) => ({ ...c.base, pagamentos: [{ forma: "PIX", valor: 100 }, c.base.pagamentos[1]!, c.base.pagamentos[2]!] })],
+      ["valor de pagamento diferente (mesma soma)", (c) => ({ ...c.base, pagamentos: [{ forma: "DINHEIRO", valor: 90 }, { ...c.base.pagamentos[1]!, valor: 80 }, c.base.pagamentos[2]!] })],
+      ["adquirente diferente", (c) => ({ ...c.base, pagamentos: [c.base.pagamentos[0]!, { ...c.base.pagamentos[1]!, adquirenteId: c.outraAdquirente.id }, c.base.pagamentos[2]!] })],
+      ["parcelas do cartão diferentes (2x → 3x)", (c) => ({ ...c.base, pagamentos: [c.base.pagamentos[0]!, { ...c.base.pagamentos[1]!, parcelas: 3 }, c.base.pagamentos[2]!] })],
+      ["parcelas do FIADO diferentes (2x → 1x)", (c) => ({ ...c.base, pagamentos: [c.base.pagamentos[0]!, c.base.pagamentos[1]!, { ...c.base.pagamentos[2]!, parcelas: 1 }] })],
+      ["ordem das linhas de pagamento diferente (muda a forma principal)", (c) => ({ ...c.base, pagamentos: [c.base.pagamentos[1]!, c.base.pagamentos[0]!, c.base.pagamentos[2]!] })],
+      ["linha de pagamento a mais", (c) => ({ ...c.base, pagamentos: [{ forma: "DINHEIRO", valor: 60 }, { forma: "PIX", valor: 40 }, c.base.pagamentos[1]!, c.base.pagamentos[2]!] })],
+      ["cliente diferente", (c) => ({ ...c.base, clienteId: c.outroCliente.id })],
+      ["sem cliente", (c) => ({ ...c.base, clienteId: null })],
+      ["desconto da venda diferente", (c) => ({ ...c.base, descontoVenda: { tipo: "valor", valor: 30 } })],
+      ["desconto da venda em percentual", (c) => ({ ...c.base, descontoVenda: { tipo: "percentual", valor: 20 } })],
+      ["desconto do item diferente", (c) => ({ ...c.base, itens: [{ ...c.base.itens[0]!, desconto: { tipo: "valor", valor: 5 } }, c.base.itens[1]!] })],
+      ["quantidade de item diferente", (c) => ({ ...c.base, itens: [{ ...c.base.itens[0]!, quantidade: 1 }, c.base.itens[1]!] })],
+      ["item a menos", (c) => ({ ...c.base, itens: [c.base.itens[0]!] })],
+      ["outro produto", (c) => ({ ...c.base, itens: [c.base.itens[1]!, c.base.itens[0]!] })],
+      ["observação diferente", (c) => ({ ...c.base, observacao: "outra observação" })],
+    ];
+    for (const [descricao, variar] of variacoes) {
+      it(`mesma chave com ${descricao}: 409 IDEMPOTENCY_KEY_CONFLICT, sem nenhum efeito colateral`, async () => {
+        const c = await montarCenario();
+        await service.criar(c.base, null);
+        const antes = await retrato(c.chave, [c.produtoA.produtoId, c.produtoB.produtoId], c.caixa.id);
+        const erro = await esperarConflito(service.criar(variar(c), null));
+        expect(erro.message).toContain("Nada foi registrado agora");
+        expect(await retrato(c.chave, [c.produtoA.produtoId, c.produtoB.produtoId], c.caixa.id)).toEqual(antes);
+        await fecharCaixa(c.caixa.id);
+      });
+    }
+
+    it("o 409 descreve a venda EFETIVAMENTE gravada (forma, valores, linhas) para a mesma vendedora — e nada para outra", async () => {
+      const c = await montarCenario();
+      const original = await service.criar(c.base, null);
+      const erro = await esperarConflito(service.criar({ ...c.base, pagamentos: [{ forma: "PIX", valor: 100 }, c.base.pagamentos[1]!, c.base.pagamentos[2]!] }, null));
+      const registrada = erro.detalhes?.["vendaRegistrada"] as Record<string, unknown>;
+      expect(registrada["codigo"]).toBe(original.codigo);
+      expect(registrada["formaPagamento"]).toBe("DINHEIRO");
+      expect(registrada["valorFinal"]).toBe(220);
+      expect(registrada["valorPago"]).toBe(170);
+      expect(registrada["valorPendente"]).toBe(50);
+      expect(registrada["parcelasFiado"]).toBe(2);
+      expect(registrada["pagamentos"]).toEqual([
+        { forma: "DINHEIRO", valor: 100, adquirenteId: null, parcelas: 1 },
+        { forma: "CARTAO_DE_CREDITO", valor: 70, adquirenteId: c.adquirente.id, parcelas: 2 },
+      ]);
+      expect(erro.message).toContain(original.codigo);
+
+      const outraVendedora = await criarVendedor();
+      const deOutra = await esperarConflito(service.criar({ ...c.base, vendedorId: outraVendedora.id }, null));
+      expect(deOutra.detalhes).toBeUndefined();
+      expect(deOutra.message).not.toContain(original.codigo);
+      await fecharCaixa(c.caixa.id);
+    });
+
+    it("concorrência: repetições SIMULTÂNEAS da mesma operação resultam em UMA venda e uma única baixa de estoque", async () => {
+      const c = await montarCenario();
+      const resultados = await Promise.all([1, 2, 3, 4].map(() => service.criar(structuredClone(c.base), null)));
+      expect(new Set(resultados.map((venda) => venda.id)).size).toBe(1);
+      const depois = await retrato(c.chave, [c.produtoA.produtoId, c.produtoB.produtoId], c.caixa.id);
+      expect(depois.vendas).toBe(1);
+      expect(depois.estoques).toEqual([8, 9]);
+      expect(depois.saidasEstoque).toBe(2);
+      expect(depois.movimentos).toBe(2); // DINHEIRO e CRÉDITO — o FIADO nunca entra no caixa
+      await fecharCaixa(c.caixa.id);
+    });
+
+    it("concorrência: a mesma chave com dados DIFERENTES em andamento é recusada (409) — uma venda, só a da operação que chegou primeiro", async () => {
+      const c = await montarCenario();
+      const diferente: DadosCriarVenda = { ...c.base, pagamentos: [{ forma: "PIX", valor: 100 }, c.base.pagamentos[1]!, c.base.pagamentos[2]!] };
+      const [primeira, segunda] = await Promise.allSettled([service.criar(c.base, null), service.criar(diferente, null)]);
+      expect(primeira.status).toBe("fulfilled");
+      expect(segunda.status).toBe("rejected");
+      const motivo = (segunda as PromiseRejectedResult).reason as ApiException;
+      expect(motivo.getStatus()).toBe(409);
+      expect(motivo.code).toBe("IDEMPOTENCY_KEY_CONFLICT");
+      const depois = await retrato(c.chave, [c.produtoA.produtoId, c.produtoB.produtoId], c.caixa.id);
+      expect(depois.vendas).toBe(1);
+      expect(depois.estoques).toEqual([8, 9]);
+      const gravada = await connection.collection("vendas").findOne({ idempotencyKey: c.chave });
+      expect(gravada?.["formaPagamento"]).toBe("DINHEIRO");
+      await fecharCaixa(c.caixa.id);
+    });
+
+    it("a impressão digital fica gravada na venda (sobrevive a reinício) e nunca sai na resposta da API", async () => {
+      const c = await montarCenario();
+      const venda = await service.criar(c.base, null);
+      const bruto = await connection.collection("vendas").findOne({ idempotencyKey: c.chave });
+      expect(String(bruto?.["idempotencyFingerprint"])).toMatch(/^v1:[0-9a-f]{64}$/);
+      expect(Object.keys(venda.toJSON())).not.toContain("idempotencyFingerprint");
+      await fecharCaixa(c.caixa.id);
+    });
+
+    it("venda gravada SEM impressão digital (anterior à correção): repetir a chave é 409 — nunca um 201 sem prova de que é a mesma operação", async () => {
+      const c = await montarCenario();
+      await service.criar(c.base, null);
+      await connection.collection("vendas").updateOne({ idempotencyKey: c.chave }, { $set: { idempotencyFingerprint: null } });
+      const antes = await retrato(c.chave, [c.produtoA.produtoId, c.produtoB.produtoId], c.caixa.id);
+      await esperarConflito(service.criar(structuredClone(c.base), null));
+      expect(await retrato(c.chave, [c.produtoA.produtoId, c.produtoB.produtoId], c.caixa.id)).toEqual(antes);
+      await fecharCaixa(c.caixa.id);
+    });
+  });
 
     it("F. receberPagamento: mesma chave com valor DIFERENTE é rejeitado por conflito", async () => {
       const produto = await criarProdutoComEstoque(1000, 5);

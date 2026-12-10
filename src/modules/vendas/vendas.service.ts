@@ -54,6 +54,12 @@ import {
 import type { SelecaoFacetas } from "./vendas-filtros.util.js";
 import { calcularFaturamento } from "./faturamento.util.js";
 import { VendasRepository } from "./vendas.repository.js";
+import {
+  conflitoDeIdempotenciaDaVenda,
+  conflitoDeIdempotenciaEmAndamento,
+  ehMesmaOperacao,
+  impressaoDigitalDaCriacao,
+} from "./idempotencia-venda.js";
 import type { BaixarParcelaDto } from "./dto/baixar-parcela.dto.js";
 import type { CancelamentoDto } from "./dto/cancelamento.dto.js";
 import type { ListarVendasQueryDto } from "./dto/listar-vendas-query.dto.js";
@@ -220,7 +226,9 @@ export class VendasService {
    * lançamento no caixa, espere o MESMO resultado em vez de reexecutar tudo
    * do zero (ver "Problemas encontrados" no relatório da Etapa 05 do PDV).
    */
-  private readonly criacoesEmAndamento = new Map<string, Promise<VendaDocument>>();
+  // Correção D1 — a execução em andamento guarda também a impressão digital da operação: uma chamada concorrente com a
+  // MESMA chave só aguarda o resultado se pedir a MESMA operação; dados diferentes → 409 imediato, sem efeito nenhum.
+  private readonly criacoesEmAndamento = new Map<string, { impressaoDigital: string; execucao: Promise<VendaDocument> }>();
 
   private readonly logger = new Logger(VendasService.name);
 
@@ -259,11 +267,15 @@ export class VendasService {
     if (!dados.idempotencyKey) return this.criarInterno(dados, usuarioId);
 
     const chave = dados.idempotencyKey;
+    const impressaoDigital = impressaoDigitalDaCriacao(dados);
     const emAndamento = this.criacoesEmAndamento.get(chave);
-    if (emAndamento) return emAndamento;
+    if (emAndamento) {
+      if (emAndamento.impressaoDigital !== impressaoDigital) throw conflitoDeIdempotenciaEmAndamento();
+      return emAndamento.execucao;
+    }
 
     const execucao = this.criarInterno(dados, usuarioId);
-    this.criacoesEmAndamento.set(chave, execucao);
+    this.criacoesEmAndamento.set(chave, { impressaoDigital, execucao });
     try {
       return await execucao;
     } finally {
@@ -272,7 +284,10 @@ export class VendasService {
   }
 
   private async criarInterno(dados: DadosCriarVenda, usuarioId: string | null): Promise<VendaDocument> {
-    if (dados.idempotencyKey) {
+    // Correção D1 — impressão digital da operação INTEIRA pedida (vendedor, caixa, cliente, itens, descontos, linhas de
+    // pagamento e observações), calculada ANTES de qualquer leitura ou escrita. Gravada na venda junto com a chave.
+    const impressaoDigital = dados.idempotencyKey ? impressaoDigitalDaCriacao(dados) : null;
+    if (dados.idempotencyKey && impressaoDigital) {
       const existente = await this.vendasRepository.encontrarPorIdempotencyKey(dados.idempotencyKey);
       // Etapa 10.6: a Venda já existe (retry) — NÃO cria outra, mas ainda
       // assim garante os movimentos de caixa dela (idempotentes por chave
@@ -280,13 +295,12 @@ export class VendasService {
       // Venda e criar todos os movimentos": o retry cai aqui, encontra a
       // Venda pronta e só recria o que faltar — nunca duplica o que já existe.
       //
-      // Etapa 10.14 — CONFLITO DE CHAVE: antes de tratar isto como replay,
-      // confirma que `existente` representa a MESMA operação lógica (mesmo
-      // vendedor/caixa/itens) — nunca devolve silenciosamente a venda de
-      // OUTRO pedido só porque a `idempotencyKey` (uma string arbitrária do
-      // chamador) coincidiu. Ver `verificarMesmaOperacaoDeCriacao`.
+      // Correção D1 (substitui a comparação leve da Etapa 10.14): só é replay se a operação pedida agora for EXATAMENTE
+      // a gravada (mesma impressão digital). Qualquer diferença — inclusive só a forma, o valor, a adquirente ou as
+      // parcelas de um pagamento — é 409 `IDEMPOTENCY_KEY_CONFLICT`, antes de qualquer escrita (nem os movimentos da
+      // venda existente são re-garantidos por uma requisição que não é a dela).
       if (existente) {
-        this.verificarMesmaOperacaoDeCriacao(dados, existente);
+        if (!ehMesmaOperacao(existente, impressaoDigital)) throw conflitoDeIdempotenciaDaVenda(existente, dados.vendedorId);
         await this.garantirMovimentosDeCaixa(existente);
         return existente;
       }
@@ -499,6 +513,7 @@ export class VendasService {
             cancelamentos: [],
             status: valorPendente > 0 ? "em_pagamento" : "concluida",
             idempotencyKey: dados.idempotencyKey ?? null,
+            idempotencyFingerprint: impressaoDigital,
           } satisfies DadosPersistirVenda,
           sessao,
         );
@@ -534,10 +549,10 @@ export class VendasService {
       // Corrida de `idempotencyKey` entre instâncias (ou processos): a transação desta chamada já foi abortada — com
       // a baixa dela — e a venda vencedora está confirmada. Mesmo critério do replay do início da função: só devolve a
       // vencedora se for a MESMA operação; e re-garante os movimentos dela (idempotente, fora de transação).
-      if (dados.idempotencyKey && this.vendasRepository.ehErroDeIdempotencyKeyDuplicada(erro)) {
+      if (dados.idempotencyKey && impressaoDigital && this.vendasRepository.ehErroDeIdempotencyKeyDuplicada(erro)) {
         const vencedora = await this.vendasRepository.encontrarPorIdempotencyKey(dados.idempotencyKey);
         if (vencedora) {
-          this.verificarMesmaOperacaoDeCriacao(dados, vencedora);
+          if (!ehMesmaOperacao(vencedora, impressaoDigital)) throw conflitoDeIdempotenciaDaVenda(vencedora, dados.vendedorId);
           await this.garantirMovimentosDeCaixa(vencedora);
           return vencedora;
         }
@@ -545,40 +560,6 @@ export class VendasService {
       throw erro;
     }
     return venda;
-  }
-
-  /**
-   * Etapa 10.14 — verifica que uma venda encontrada por `idempotencyKey`
-   * (replay) representa de fato a MESMA operação solicitada agora, não uma
-   * OUTRA venda cujo chamador, por coincidência ou erro, reutilizou a mesma
-   * chave (`idempotencyKey` é uma string arbitrária do cliente — nada no
-   * banco impede reuso indevido). Comparação DELIBERADAMENTE leve
-   * (vendedor, caixa e o "formato" dos itens — produto/variante/quantidade,
-   * na mesma ordem) — o bastante para detectar com segurança um
-   * pedido genuinamente diferente, sem recalcular preço/desconto/tarifa
-   * (que já pertencem exclusivamente a `criarInterno`). Diferença encontrada
-   * → `ApiException.conflict` (código já existente, reaproveitado — nunca
-   * um código novo); nunca devolve silenciosamente o resultado da operação
-   * errada.
-   */
-  private verificarMesmaOperacaoDeCriacao(dados: DadosCriarVenda, existente: VendaDocument): void {
-    const itensBatem =
-      dados.itens.length === existente.itens.length &&
-      dados.itens.every((solicitado, indice) => {
-        const persistido = existente.itens[indice];
-        return (
-          persistido !== undefined &&
-          solicitado.produtoId === persistido.produtoId &&
-          solicitado.varianteId === persistido.varianteId &&
-          solicitado.quantidade === persistido.quantidade
-        );
-      });
-
-    if (existente.vendedorId !== dados.vendedorId || existente.caixaId !== dados.caixaId || !itensBatem) {
-      throw ApiException.conflict(
-        "Esta idempotencyKey já foi usada para registrar uma venda diferente. Gere uma nova chave para esta operação.",
-      );
-    }
   }
 
   /**

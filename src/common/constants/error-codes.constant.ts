@@ -8,6 +8,9 @@ export const ERROR_CODES = {
   UNAUTHORIZED: "UNAUTHORIZED",
   FORBIDDEN: "FORBIDDEN",
   CONFLICT: "CONFLICT",
+  // Correção D1 (Fase 5.4) — a `idempotencyKey` já foi usada para uma operação com dados DIFERENTES. Separado de
+  // `CONFLICT` para o cliente nunca confundir com outros 409 (ex.: concorrência de escrita) nem tratar como sucesso.
+  IDEMPOTENCY_KEY_CONFLICT: "IDEMPOTENCY_KEY_CONFLICT",
   HTTP_ERROR: "HTTP_ERROR",
   INTERNAL_ERROR: "INTERNAL_ERROR",
   TOO_MANY_REQUESTS: "TOO_MANY_REQUESTS",

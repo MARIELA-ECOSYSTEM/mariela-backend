@@ -595,6 +595,14 @@ export class Venda {
   @Prop({ type: String, default: null })
   idempotencyKey!: string | null;
 
+  /**
+   * Correção D1 (Fase 5.4) — `v1:<sha256>` da operação pedida sob `idempotencyKey` (ver `idempotencia-venda.ts`).
+   * Uma repetição da chave só devolve esta venda se a impressão digital for IGUAL; diferente → 409. Interno — oculto na
+   * serialização. `null` = venda sem chave ou gravada antes da correção (repetição dela → 409, nunca um 201 sem prova).
+   */
+  @Prop({ type: String, default: null })
+  idempotencyFingerprint!: string | null;
+
   criadoEm!: Date;
   atualizadoEm!: Date;
 }
@@ -611,7 +619,7 @@ VendaSchema.virtual("restauracaoEstoque").get(function (this: VendaDocument): Re
   if (!this.isSelected("cancelamentos")) return undefined;
   return resumoRestauracao(this.cancelamentos);
 });
-aplicarSerializacaoPadrao(VendaSchema, ["efeitosPendentesCancelamento"]);
+aplicarSerializacaoPadrao(VendaSchema, ["efeitosPendentesCancelamento", "idempotencyFingerprint"]);
 
 /**
  * Fase 22.6.3 — anota cada evento serializado de `cancelamentos[]` com `efeitosPosteriores` (ver
