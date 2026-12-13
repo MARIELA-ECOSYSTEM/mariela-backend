@@ -61,8 +61,10 @@ jobs:
       SWAGGER_ENABLED: "false"
 
     steps:
+      # Etapa 5.4.3 — v5: mesma função da v4, com o runtime da Action em Node.js 24 (a v4 declarava Node.js 20,
+      # descontinuado no GitHub Actions). Não muda o runtime da aplicação (Bun, passo abaixo).
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       # Fase 60.4.3.4.14 — inicia o MongoDB 7 como replica set de 1 nó e só
       # libera os passos seguintes quando o nó for PRIMÁRIO gravável. Contêiner
@@ -120,22 +122,9 @@ jobs:
       - name: Build de produção
         run: bun run build
 
-      # Fase 58.1 — exceção controlada e RESTRITA a um único advisory, via a opção
-      # nativa `--ignore` do `bun audit` (Bun 1.4.2). Qualquer outro advisory,
-      # de qualquer gravidade, continua reprovando este passo.
-      #   - GHSA-g3hv-75wg-m249 (moderada): DoS por amplificação de "globparts" no
-      #     `minimatch` < 11.0.1.
-      #   - Dependência TRANSITIVA DE DESENVOLVIMENTO: `@nestjs/cli` > `minimatch`.
-      #     Todas as versões 12.x do `@nestjs/cli` fixam exatamente
-      #     `minimatch@10.2.6`; a correção só existe no 11.x (versão major), fora
-      #     da faixa fixada pelo NestJS CLI — `bun audit fix` reporta "blocked by a
-      #     dependent's range". Não há override nem upgrade forçado.
-      #   - A imagem de produção NÃO contém o `@nestjs/cli` (Dockerfile: o estágio
-      #     final instala com `--production`, sem devDependencies); o CLI só roda
-      #     no build, com padrões de glob do próprio projeto (o ataque exige
-      #     padrões controlados por terceiros).
-      #   - REVISAR esta exceção a cada atualização do `@nestjs/cli` (ou quando
-      #     houver correção compatível com a faixa dele): se o `bun audit` sem
-      #     `--ignore` deixar de acusar este advisory, remova o `--ignore`.
+      # Etapa 5.4.3 — audit COMPLETO, sem nenhuma exceção. A antiga exceção da Fase 58.1
+      # (`--ignore=GHSA-g3hv-75wg-m249`, `minimatch` < 11.0.1 via `@nestjs/cli`) foi removida: o `minimatch`
+      # resolvido hoje é o 11.0.10 (override da correção do CI após a Fase 5.1) e o `bun audit` sem `--ignore`
+      # não acusa nada. Qualquer advisory, de qualquer gravidade, reprova este passo.
       - name: Audit de dependências
-        run: bun audit --ignore=GHSA-g3hv-75wg-m249
+        run: bun audit
