@@ -4876,12 +4876,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       return connection.collection("movimentos_caixa").find({ vendaId }).toArray();
     }
 
-    it("CRÍTICO: receberPagamento quitando o saldo não permite que uma baixa de parcela ainda aberta ultrapasse valorFinal", async () => {
-      // Cenário exato da auditoria: venda com 2 parcelas de 500 cada
-      // (valorFinal=1000, valorPago=0 na criação). receberPagamento(500)
-      // reduz o saldo geral mas NÃO toca em `parcelas[]` (separação de
-      // responsabilidades aprovada) — a parcela 1 continua com `pagoEm: null`
-      // mesmo que metade da dívida já tenha sido paga por outro caminho.
+    async function vendaFiadaDe1000Em2x() {
       const produto = await criarProdutoComEstoque(1000, 5);
       const vendedor = await criarVendedor();
       const cliente = await criarCliente();
@@ -4896,72 +4891,57 @@ describe("VendasService (integração — MongoDB real)", () => {
         },
         null,
       );
+      return { venda, caixa, parcela1Id: String(venda.parcelas[0]!._id), parcela2Id: String(venda.parcelas[1]!._id) };
+    }
+
+    it("CRÍTICO (Correção D2): receberPagamento quita a parcela 1; ela não aceita nova baixa; a parcela 2 quita o resto; valorPago nunca passa de valorFinal", async () => {
+      // Venda com 2 parcelas de 500. Antes da Correção D2 o recebimento não tocava em `parcelas[]` (Etapa 10.11) e
+      // só a checagem da Etapa 10.12 impedia pagar além do total; agora o recebimento é distribuído nas parcelas.
+      const { venda, caixa, parcela1Id, parcela2Id } = await vendaFiadaDe1000Em2x();
       expect(venda.valorFinal).toBe(1000);
       expect(venda.valorPago).toBe(0);
-      expect(venda.parcelas).toHaveLength(2);
-      expect(venda.parcelas[0]?.valor).toBe(500);
-      expect(venda.parcelas[1]?.valor).toBe(500);
-      const parcela1Id = String(venda.parcelas[0]!._id);
+      expect(venda.parcelas.map((p) => p.valor)).toEqual([500, 500]);
 
       const aposRecebimento = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 500 }, null);
       expect(aposRecebimento.valorPago).toBe(500);
       expect(aposRecebimento.valorPendente).toBe(500);
-      // A parcela 1 continua "aberta" no snapshot — receberPagamento nunca a toca.
-      expect(aposRecebimento.parcelas[0]?.pagoEm).toBeNull();
+      expect(aposRecebimento.parcelas[0]?.pagoEm).not.toBeNull(); // quitada pelo recebimento
+      expect(aposRecebimento.parcelas[0]?.valorRecebido).toBe(500);
+      expect(aposRecebimento.parcelas[1]?.pagoEm).toBeNull();
 
-      // Baixar a parcela 1 (500) AGORA é legítimo: o saldo pendente (500)
-      // ainda comporta exatamente esse valor.
-      const aposPrimeiraBaixa = await service.baixarParcela(venda.id, parcela1Id, { formaPagamento: "DINHEIRO" }, null);
-      expect(aposPrimeiraBaixa.valorPago).toBe(1000);
-      expect(aposPrimeiraBaixa.valorPendente).toBe(0);
-      expect(aposPrimeiraBaixa.status).toBe("concluida");
+      // A parcela 1 está quitada: nova baixa é recusada.
+      await expect(service.baixarParcela(venda.id, parcela1Id, { formaPagamento: "DINHEIRO" }, null)).rejects.toThrow("Esta parcela já está quitada.");
 
-      // A parcela 2 (também 500) NÃO pode mais ser baixada — o saldo
-      // pendente já é zero. Antes da correção da Etapa 10.12, isso era
-      // aceito e resultava em valorPago=1500 > valorFinal=1000.
-      const parcela2Id = String(venda.parcelas[1]!._id);
-      await expect(service.baixarParcela(venda.id, parcela2Id, { formaPagamento: "DINHEIRO" }, null)).rejects.toThrow(ApiException);
+      const aposBaixa2 = await service.baixarParcela(venda.id, parcela2Id, { formaPagamento: "DINHEIRO" }, null);
+      expect(aposBaixa2.valorPago).toBe(1000);
+      expect(aposBaixa2.valorPendente).toBe(0);
+      expect(aposBaixa2.status).toBe("concluida");
 
       const final = await service.obterPorId(venda.id);
       expect(final.valorPago).toBe(1000); // nunca 1500
-      expect(final.valorPago).toBeLessThanOrEqual(final.valorFinal); // invariante fundamental
-      expect(final.valorPendente).toBe(0); // nunca negativo
-      expect(final.parcelas[1]?.pagoEm).toBeNull(); // não foi baixada
+      expect(final.valorPago).toBeLessThanOrEqual(final.valorFinal);
+      expect(final.parcelas.every((p) => p.pagoEm)).toBe(true);
       await fecharConferindoSaldo(caixa.id, 2000);
     });
 
-    it("CRÍTICO: receberPagamento parcial reduz o quanto uma parcela subsequente pode cobrir", async () => {
-      // valorFinal=1000, 2 parcelas de 500. receberPagamento(300) deixa
-      // pendente=700 — a parcela de 500 ainda cabe (500<=700), mas depois de
-      // baixá-la o pendente vira 200, e a SEGUNDA parcela de 500 não cabe mais.
-      const produto = await criarProdutoComEstoque(1000, 5);
-      const vendedor = await criarVendedor();
-      const cliente = await criarCliente();
-      const caixa = await abrirCaixa();
-      const venda = await service.criar(
-        {
-          clienteId: cliente.id,
-          vendedorId: vendedor.id,
-          caixaId: caixa.id,
-          itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "FIADO", valor: 1000, parcelas: 2 }],
-        },
-        null,
-      );
+    it("CRÍTICO (Correção D2): receberPagamento parcial reduz o SALDO da parcela; a baixa cobra só o saldo", async () => {
+      // 2 parcelas de 500; recebimento de 300 → parcela 1 com saldo 200. A baixa da parcela 1 cobra 200 (não 500).
+      const { venda, caixa, parcela1Id, parcela2Id } = await vendaFiadaDe1000Em2x();
       await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 300 }, null);
 
-      const parcela1Id = String(venda.parcelas[0]!._id);
-      const parcela2Id = String(venda.parcelas[1]!._id);
       const aposBaixa1 = await service.baixarParcela(venda.id, parcela1Id, { formaPagamento: "DINHEIRO" }, null);
-      expect(aposBaixa1.valorPago).toBe(800); // 300 + 500
-      expect(aposBaixa1.valorPendente).toBe(200);
+      expect(aposBaixa1.valorPago).toBe(500); // 300 + 200
+      expect(aposBaixa1.valorPendente).toBe(500);
+      expect(aposBaixa1.pagamentos.at(-1)?.valor).toBe(200);
 
+      const aposBaixa2 = await service.baixarParcela(venda.id, parcela2Id, { formaPagamento: "DINHEIRO" }, null);
+      expect(aposBaixa2.valorPago).toBe(1000);
       await expect(service.baixarParcela(venda.id, parcela2Id, { formaPagamento: "DINHEIRO" }, null)).rejects.toThrow(ApiException);
 
       const final = await service.obterPorId(venda.id);
-      expect(final.valorPago).toBe(800); // nunca 1300
+      expect(final.valorPago).toBe(1000); // nunca 1300
       expect(final.valorPago).toBeLessThanOrEqual(final.valorFinal);
-      await fecharConferindoSaldo(caixa.id, 1800);
+      await fecharConferindoSaldo(caixa.id, 2000);
     });
 
     it("valorPago nunca excede valorFinal mesmo sob concorrência entre receberPagamento e baixarParcela", async () => {
@@ -4992,6 +4972,8 @@ describe("VendasService (integração — MongoDB real)", () => {
       const final = await service.obterPorId(venda.id);
       expect(final.valorPago).toBeLessThanOrEqual(final.valorFinal); // invariante fundamental — nunca 1000+500=1500
       expect(final.valorPendente).toBeGreaterThanOrEqual(0); // nunca negativo
+      // Correção D2 — em qualquer ordem da corrida, o saldo das parcelas continua igual ao saldo da venda.
+      expect(final.parcelas.reduce((t, p) => t + Math.round(p.valor * 100) - Math.round((p.pagoEm ? p.valor : (p.valorRecebido ?? 0)) * 100), 0)).toBe(Math.round(final.valorPendente * 100));
 
       // Como ambas operações pagam exatamente 500 (a soma bate exatamente com
       // valorFinal=1000), as duas PODEM coexistir legitimamente se
@@ -4999,28 +4981,14 @@ describe("VendasService (integração — MongoDB real)", () => {
       // acima, não necessariamente que as duas sempre sejam aceitas.
       const sucesso = resultados.filter((r) => r.status === "fulfilled");
       expect(sucesso.length).toBeGreaterThanOrEqual(1);
-      await fecharConferindoSaldo(caixa.id, 2000);
+      await fecharConferindoSaldo(caixa.id, 1000 + final.valorPago); // Correção D2: a baixa pode perder a corrida (parcela já quitada pelo recebimento)
     });
 
     it("movimentos de caixa refletem exatamente o valorPago final, sem sobra nem falta", async () => {
-      const produto = await criarProdutoComEstoque(1000, 5);
-      const vendedor = await criarVendedor();
-      const cliente = await criarCliente();
-      const caixa = await abrirCaixa();
-      const venda = await service.criar(
-        {
-          clienteId: cliente.id,
-          vendedorId: vendedor.id,
-          caixaId: caixa.id,
-          itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "FIADO", valor: 1000, parcelas: 2 }],
-        },
-        null,
-      );
-      const parcela1Id = String(venda.parcelas[0]!._id);
+      const { venda, caixa, parcela2Id } = await vendaFiadaDe1000Em2x();
 
-      await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 500 }, null);
-      const final = await service.baixarParcela(venda.id, parcela1Id, { formaPagamento: "DINHEIRO" }, null);
+      await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 500 }, null); // quita a parcela 1
+      const final = await service.baixarParcela(venda.id, parcela2Id, { formaPagamento: "DINHEIRO" }, null);
       expect(final.valorPago).toBe(1000);
 
       const movimentos = await movimentosDaVenda(venda.id);
@@ -6743,9 +6711,11 @@ describe("VendasService (integração — MongoDB real)", () => {
       expect(recebida.pagamentos.at(-1)?.modalidade).toBe("dinheiro");
       const baixada = await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "PIX", idempotencyKey: `bx-${venda.id}` }, null);
       expect(baixada.parcelas[0]?.formaPagamento).toBe("PIX");
+      // Correção D2 — os 50 recebidos abateram a parcela 1 (100): a baixa cobra só o saldo dela (50).
+      expect(baixada.pagamentos.at(-1)?.valor).toBe(50);
       const formasNoCaixa = (await movimentosDaVenda(venda.id)).map((m) => m["formaPagamento"]).sort();
       expect(formasNoCaixa).toEqual(["DINHEIRO", "PIX"]);
-      await fecharConferindoSaldo(caixa.id, 1150);
+      await fecharConferindoSaldo(caixa.id, 1100);
     });
 
     it("cancelamento de venda inteiramente fiada, depois de um recebimento: o estorno sai na forma recebida, nunca em FIADO", async () => {
@@ -7908,5 +7878,330 @@ describe("VendasService (integração — MongoDB real)", () => {
         await fecharCaixaAtual();
       }
     });
+  });
+
+  describe("Correção D2 (Fase 5.4, D08/BO23) — recebimentos distribuídos entre as parcelas do FIADO", () => {
+    // Um teste que falhe no meio nunca deixa o caixa aberto para os seguintes.
+    afterEach(async () => {
+      const aberto = await caixasService.obterAtual();
+      if (aberto) await caixasService.fechar(aberto.id, { valorInformado: aberto.resumo.dinheiroEsperado }, null);
+    });
+
+    const cent = (v: number) => Math.round(v * 100);
+    const saldo = (p: { valor: number; valorRecebido?: number | null; pagoEm: Date | null }) =>
+      p.pagoEm ? 0 : (cent(p.valor) - cent(p.valorRecebido ?? 0)) / 100;
+
+    /** Venda R$ `total` com `linhas` (FIADO incluído) e cliente; caixa aberto. */
+    async function venda(total: number, linhas: DadosCriarVenda["pagamentos"]) {
+      const produto = await criarProdutoComEstoque(total, 5);
+      const vendedor = await criarVendedor();
+      const cliente = await criarCliente();
+      const caixa = await abrirCaixa();
+      const criada = await service.criar(
+        {
+          clienteId: cliente.id,
+          vendedorId: vendedor.id,
+          caixaId: caixa.id,
+          itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
+          pagamentos: linhas,
+        },
+        null,
+      );
+      return { venda: criada, caixa, parcelaIds: criada.parcelas.map((p) => String(p._id)) };
+    }
+    const fiado300em3 = () => venda(300, [{ forma: "FIADO", valor: 300, parcelas: 3 }]);
+
+    /** Invariantes da Correção D2, conferidas no documento GRAVADO. */
+    async function conferirInvariantes(vendaId: string) {
+      const v = await service.obterPorId(vendaId);
+      const pago = v.pagamentos.reduce((t, p) => t + cent(p.valor), 0);
+      expect(cent(v.valorPago)).toBe(pago);
+      // Venda cancelada: o cancelamento zera o pendente por regra própria (anterior à D2) — fora desta invariante.
+      if (v.status !== "cancelada") expect(cent(v.valorPendente)).toBe(cent(v.valorFinal) - cent(v.valorPago));
+      expect(v.pagamentos.some((p) => p.forma === "FIADO")).toBe(false);
+      if (v.parcelas.length && v.status !== "cancelada") {
+        expect(v.parcelas.reduce((t, p) => t + cent(saldo(p)), 0)).toBe(cent(v.valorPendente));
+      }
+      for (const p of v.parcelas) {
+        expect(cent(p.valorRecebido ?? 0)).toBe(p.recebimentos.reduce((t, r) => t + cent(r.valor), 0));
+        expect(cent(p.valorRecebido ?? 0)).toBeLessThanOrEqual(cent(p.valor));
+        if (p.pagoEm) expect(cent(p.valorRecebido ?? 0)).toBe(cent(p.valor));
+      }
+      const movimentos = await connection.collection("movimentos_caixa").find({ vendaId }).toArray();
+      expect(movimentos.some((m) => m["formaPagamento"] === "FIADO")).toBe(false);
+      return v;
+    }
+    const resumo = (v: VendaDocumentoTeste) => v.parcelas.map((p) => ({ n: p.numero, recebido: p.valorRecebido, saldo: saldo(p), quitada: !!p.pagoEm }));
+    type VendaDocumentoTeste = Awaited<ReturnType<typeof service.obterPorId>>;
+
+    it("1. recebimento INTEGRAL de uma venda FIADO: todas as parcelas quitadas, cada uma com a trilha do recebimento", async () => {
+      const { venda: v } = await fiado300em3();
+      const r = await service.receberPagamento(v.id, { forma: "PIX", valor: 300, idempotencyKey: `d2-1-${v.id}` }, null);
+      expect(r.status).toBe("concluida");
+      expect(resumo(r)).toEqual([
+        { n: 1, recebido: 100, saldo: 0, quitada: true },
+        { n: 2, recebido: 100, saldo: 0, quitada: true },
+        { n: 3, recebido: 100, saldo: 0, quitada: true },
+      ]);
+      const pagamentoId = String(r.pagamentos.at(-1)!._id);
+      for (const p of r.parcelas) {
+        expect(p.recebimentos.map((x) => ({ pagamentoId: x.pagamentoId, valor: x.valor, forma: x.forma, origem: x.origem }))).toEqual([
+          { pagamentoId, valor: 100, forma: "PIX", origem: "recebimento" },
+        ]);
+        expect(p.formaPagamento).toBe("PIX");
+      }
+      expect(r.parcelasPagas).toBe(3);
+      await conferirInvariantes(v.id);
+    });
+
+    it("2. BO23/D2: recebimento de 150 em 3 × 100 quita a 1ª e abate 50 da 2ª; a baixa da 2ª aceita só os 50; a 3ª segue com 100", async () => {
+      const { venda: v, parcelaIds } = await fiado300em3();
+      const r = await service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 150, idempotencyKey: `d2-2-${v.id}` }, null);
+      expect(r.valorPendente).toBe(150);
+      expect(resumo(r)).toEqual([
+        { n: 1, recebido: 100, saldo: 0, quitada: true },
+        { n: 2, recebido: 50, saldo: 50, quitada: false },
+        { n: 3, recebido: 0, saldo: 100, quitada: false },
+      ]);
+      // API: a parcela 2 sai como "parcial", com saldo 50.
+      const json = r.toJSON() as unknown as { parcelas: Array<{ valor: number; valorRecebido: number; saldo: number; situacao: string }> };
+      expect(json.parcelas.map((p) => [p.valor, p.valorRecebido, p.saldo, p.situacao])).toEqual([
+        [100, 100, 0, "quitada"],
+        [100, 50, 50, "parcial"],
+        [100, 0, 100, "aberta"],
+      ]);
+
+      // 7. Baixa acima do saldo individual é recusada, sem efeito.
+      expect(await motivo(service.baixarParcela(v.id, parcelaIds[1]!, { formaPagamento: "PIX", valor: 100, idempotencyKey: `d2-2b-${v.id}` }, null))).toContain(
+        "é maior que o saldo da parcela 2/3 (50.00)",
+      );
+      // 6. Baixa da parcela parcialmente paga: cobra exatamente o saldo (50).
+      const b = await service.baixarParcela(v.id, parcelaIds[1]!, { formaPagamento: "PIX", valor: 50, idempotencyKey: `d2-2c-${v.id}` }, null);
+      expect(b.pagamentos.at(-1)?.valor).toBe(50);
+      expect(b.valorPendente).toBe(100);
+      expect(resumo(b)).toEqual([
+        { n: 1, recebido: 100, saldo: 0, quitada: true },
+        { n: 2, recebido: 100, saldo: 0, quitada: true },
+        { n: 3, recebido: 0, saldo: 100, quitada: false },
+      ]);
+      expect(b.parcelas[1]!.recebimentos.map((x) => [x.valor, x.origem, x.forma])).toEqual([
+        [50, "recebimento", "DINHEIRO"],
+        [50, "baixa", "PIX"],
+      ]);
+      expect(b.parcelas[1]!.formaPagamento).toBe("PIX"); // a forma que QUITOU
+      await conferirInvariantes(v.id);
+    });
+
+    it("3. recebimento menor que o saldo da 1ª parcela: abate só a 1ª", async () => {
+      const { venda: v } = await fiado300em3();
+      const r = await service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 30, idempotencyKey: `d2-3-${v.id}` }, null);
+      expect(resumo(r)).toEqual([
+        { n: 1, recebido: 30, saldo: 70, quitada: false },
+        { n: 2, recebido: 0, saldo: 100, quitada: false },
+        { n: 3, recebido: 0, saldo: 100, quitada: false },
+      ]);
+      await conferirInvariantes(v.id);
+    });
+
+    it("4. recebimento que quita duas parcelas e parte da terceira", async () => {
+      const { venda: v } = await fiado300em3();
+      const r = await service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 250, idempotencyKey: `d2-4-${v.id}` }, null);
+      expect(resumo(r)).toEqual([
+        { n: 1, recebido: 100, saldo: 0, quitada: true },
+        { n: 2, recebido: 100, saldo: 0, quitada: true },
+        { n: 3, recebido: 50, saldo: 50, quitada: false },
+      ]);
+      expect(r.historico.at(-1)?.descricao).toContain("aplicado em parcela 1/3 (100.00, quitada), parcela 2/3 (100.00, quitada), parcela 3/3 (50.00)");
+      await conferirInvariantes(v.id);
+    });
+
+    it("5. recebimentos parciais sucessivos continuam de onde o anterior parou", async () => {
+      const { venda: v } = await fiado300em3();
+      await service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 30, idempotencyKey: `d2-5a-${v.id}` }, null);
+      await service.receberPagamento(v.id, { forma: "PIX", valor: 30, idempotencyKey: `d2-5b-${v.id}` }, null);
+      const r = await service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 60, idempotencyKey: `d2-5c-${v.id}` }, null);
+      expect(resumo(r)).toEqual([
+        { n: 1, recebido: 100, saldo: 0, quitada: true },
+        { n: 2, recebido: 20, saldo: 80, quitada: false },
+        { n: 3, recebido: 0, saldo: 100, quitada: false },
+      ]);
+      expect(r.parcelas[0]!.recebimentos.map((x) => x.valor)).toEqual([30, 30, 40]);
+      expect(r.parcelas[0]!.formaPagamento).toBe("DINHEIRO");
+      await conferirInvariantes(v.id);
+    });
+
+    it("8. recebimento acima do saldo da venda é recusado sem efeito nenhum", async () => {
+      const { venda: v } = await fiado300em3();
+      await service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 250, idempotencyKey: `d2-8a-${v.id}` }, null);
+      const antes = await service.obterPorId(v.id);
+      expect(await motivo(service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 60, idempotencyKey: `d2-8b-${v.id}` }, null))).toContain(
+        "Recebimento maior que o saldo pendente (50.00)",
+      );
+      const depois = await conferirInvariantes(v.id);
+      expect(resumo(depois)).toEqual(resumo(antes));
+      expect(depois.pagamentos).toHaveLength(antes.pagamentos.length);
+    });
+
+    it("9. parcela quitada não aceita nova baixa", async () => {
+      const { venda: v, parcelaIds } = await fiado300em3();
+      await service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 100, idempotencyKey: `d2-9a-${v.id}` }, null);
+      expect(await motivo(service.baixarParcela(v.id, parcelaIds[0]!, { formaPagamento: "PIX", idempotencyKey: `d2-9b-${v.id}` }, null))).toContain(
+        "Esta parcela já está quitada.",
+      );
+      await conferirInvariantes(v.id);
+    });
+
+    it("10. venda sem FIADO: nenhuma parcela, nada a distribuir (e nada a receber)", async () => {
+      const { venda: v } = await venda(100, [{ forma: "DINHEIRO", valor: 100 }]);
+      expect(v.parcelas).toHaveLength(0);
+      expect(await motivo(service.receberPagamento(v.id, { forma: "PIX", valor: 10, idempotencyKey: `d2-10-${v.id}` }, null))).toContain("já está quitada");
+      await conferirInvariantes(v.id);
+    });
+
+    it("11. venda com FIADO e pagamentos em outras formas na criação: só o recebimento posterior é distribuído nas parcelas", async () => {
+      const { venda: v } = await venda(300, [
+        { forma: "DINHEIRO", valor: 100 },
+        { forma: "PIX", valor: 50 },
+        { forma: "FIADO", valor: 150, parcelas: 3 },
+      ]);
+      expect(v.parcelas.map((p) => p.valor)).toEqual([50, 50, 50]);
+      const r = await service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 75, idempotencyKey: `d2-11-${v.id}` }, null);
+      expect(resumo(r)).toEqual([
+        { n: 1, recebido: 50, saldo: 0, quitada: true },
+        { n: 2, recebido: 25, saldo: 25, quitada: false },
+        { n: 3, recebido: 0, saldo: 50, quitada: false },
+      ]);
+      expect(r.valorPago).toBe(225);
+      expect(r.valorPendente).toBe(75);
+      await conferirInvariantes(v.id);
+    });
+
+    it("12. retry idêntico do recebimento (mesma chave e valor) não distribui de novo nem duplica pagamento/movimento", async () => {
+      const { venda: v } = await fiado300em3();
+      const chave = `d2-12-${v.id}`;
+      const r1 = await service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 150, idempotencyKey: chave }, null);
+      const r2 = await service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 150, idempotencyKey: chave }, null);
+      expect(resumo(r2)).toEqual(resumo(r1));
+      expect(r2.pagamentos).toHaveLength(1);
+      expect(r2.parcelas.flatMap((p) => p.recebimentos)).toHaveLength(2);
+      expect(await connection.collection("movimentos_caixa").countDocuments({ vendaId: v.id })).toBe(1);
+      await conferirInvariantes(v.id);
+    });
+
+    it("12b. retry idêntico da BAIXA de parcela parcialmente paga: reconhecido pela trilha da parcela, uma só baixa", async () => {
+      const { venda: v, parcelaIds } = await fiado300em3();
+      await service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 150, idempotencyKey: `d2-12b-r-${v.id}` }, null);
+      const chave = `d2-12b-${v.id}`;
+      const b1 = await service.baixarParcela(v.id, parcelaIds[1]!, { formaPagamento: "PIX", idempotencyKey: chave }, null);
+      const b2 = await service.baixarParcela(v.id, parcelaIds[1]!, { formaPagamento: "PIX", idempotencyKey: chave }, null);
+      expect(b2.pagamentos).toHaveLength(b1.pagamentos.length);
+      expect(b2.valorPendente).toBe(100);
+      // A mesma chave numa OUTRA parcela é conflito, nunca replay.
+      const erro = await motivoCompleto(service.baixarParcela(v.id, parcelaIds[2]!, { formaPagamento: "PIX", idempotencyKey: chave }, null));
+      expect(erro?.getStatus()).toBe(409);
+      expect(await connection.collection("movimentos_caixa").countDocuments({ vendaId: v.id })).toBe(2);
+      await conferirInvariantes(v.id);
+    });
+
+    it("13. operações CONCORRENTES (recebimentos e baixa) nunca deixam saldo negativo, pagamento além do total ou parcelas divergentes", async () => {
+      const { venda: v, parcelaIds } = await fiado300em3();
+      const resultados = await Promise.allSettled([
+        service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 150, idempotencyKey: `d2-13a-${v.id}` }, null),
+        service.receberPagamento(v.id, { forma: "PIX", valor: 200, idempotencyKey: `d2-13b-${v.id}` }, null),
+        service.baixarParcela(v.id, parcelaIds[0]!, { formaPagamento: "PIX", idempotencyKey: `d2-13c-${v.id}` }, null),
+        service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 150, idempotencyKey: `d2-13a-${v.id}` }, null),
+      ]);
+      const final = await conferirInvariantes(v.id);
+      expect(final.valorPago).toBeLessThanOrEqual(final.valorFinal);
+      expect(final.valorPendente).toBeGreaterThanOrEqual(0);
+      // A mesma chave nunca é aplicada duas vezes; se alguma das chamadas com ela teve sucesso, está gravada exatamente uma vez
+      // (sob disputa, todas podem perder a corrida de versão e receber 409 — sem gravar nada).
+      const comChaveA = final.pagamentos.filter((p) => p.idempotencyKey === `d2-13a-${v.id}`).length;
+      const sucessoA = resultados[0]!.status === "fulfilled" || resultados[3]!.status === "fulfilled";
+      expect(comChaveA).toBe(sucessoA ? 1 : 0);
+      for (const r of resultados) {
+        if (r.status === "rejected") expect((r.reason as ApiException).getStatus()).toBeOneOf([400, 409]);
+      }
+      const somaMov = (await connection.collection("movimentos_caixa").find({ vendaId: v.id }).toArray()).reduce((t, m) => t + cent(m["valor"] as number), 0);
+      expect(somaMov).toBe(cent(final.valorPago));
+    });
+
+    it("14. falha na gravação: nada é atualizado (pagamento, saldo da venda, parcelas e caixa)", async () => {
+      const { venda: v } = await fiado300em3();
+      const antes = await service.obterPorId(v.id);
+      const modelo = connection.model("Venda");
+      const espiao = spyOn(modelo.prototype, "save").mockImplementationOnce(async () => {
+        throw new Error("falha simulada do MongoDB");
+      });
+      try {
+        await expect(service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 150, idempotencyKey: `d2-14-${v.id}` }, null)).rejects.toThrow("falha simulada do MongoDB");
+      } finally {
+        espiao.mockRestore();
+      }
+      const depois = await conferirInvariantes(v.id);
+      expect(resumo(depois)).toEqual(resumo(antes));
+      expect(depois.pagamentos).toHaveLength(0);
+      expect(depois.valorPendente).toBe(300);
+      expect(await connection.collection("movimentos_caixa").countDocuments({ vendaId: v.id })).toBe(0);
+      // E o retry da mesma operação, depois da falha, aplica uma única vez.
+      const r = await service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 150, idempotencyKey: `d2-14-${v.id}` }, null);
+      expect(r.valorPendente).toBe(150);
+      await conferirInvariantes(v.id);
+    });
+
+    it("ordem de aplicação: vencimento mais antigo primeiro; empate pelo número da parcela", async () => {
+      const { venda: v } = await fiado300em3();
+      // Parcela 3 vence ANTES da 2; parcelas 1 e 3 vencem no mesmo dia.
+      const base = new Date(v.parcelas[0]!.vencimento);
+      await connection.collection("vendas").updateOne(
+        { _id: new Types.ObjectId(v.id) },
+        { $set: { "parcelas.1.vencimento": new Date(base.getTime() + 60 * 86_400_000), "parcelas.2.vencimento": base } },
+      );
+      const r = await service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 150, idempotencyKey: `d2-ordem-${v.id}` }, null);
+      expect(resumo(r)).toEqual([
+        { n: 1, recebido: 100, saldo: 0, quitada: true },
+        { n: 2, recebido: 0, saldo: 100, quitada: false },
+        { n: 3, recebido: 50, saldo: 50, quitada: false },
+      ]);
+      await conferirInvariantes(v.id);
+    });
+
+    it("15. invariante em sequência mista: recebimentos, baixas e centavos quebrados (100 em 3 → 33,33 / 33,33 / 33,34)", async () => {
+      const { venda: v, parcelaIds } = await venda(100, [{ forma: "FIADO", valor: 100, parcelas: 3 }]);
+      expect(v.parcelas.map((p) => p.valor)).toEqual([33.33, 33.33, 33.34]);
+      await service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 0.01, idempotencyKey: `d2-15a-${v.id}` }, null);
+      await conferirInvariantes(v.id);
+      await service.receberPagamento(v.id, { forma: "PIX", valor: 40, idempotencyKey: `d2-15b-${v.id}` }, null);
+      await conferirInvariantes(v.id);
+      await service.baixarParcela(v.id, parcelaIds[1]!, { formaPagamento: "DINHEIRO", idempotencyKey: `d2-15c-${v.id}` }, null);
+      await conferirInvariantes(v.id);
+      const fim = await service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 33.34, idempotencyKey: `d2-15d-${v.id}` }, null);
+      expect(fim.status).toBe("concluida");
+      expect(fim.parcelas.every((p) => p.pagoEm)).toBe(true);
+      await conferirInvariantes(v.id);
+    });
+
+    it("cancelamento de venda fiada com recebimento: parcelas abertas saem como 'cancelada' na API, nunca como saldo a receber", async () => {
+      const { venda: v } = await fiado300em3();
+      await service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 150, idempotencyKey: `d2-canc-${v.id}` }, null);
+      const cancelada = await service.cancelar(v.id, { tipo: "integral", motivo: "Teste D2" }, null);
+      const json = cancelada.toJSON() as unknown as { parcelas: Array<{ situacao: string }> };
+      expect(json.parcelas.map((p) => p.situacao)).toEqual(["quitada", "cancelada", "cancelada"]);
+      await conferirInvariantes(v.id);
+    });
+
+    async function motivoCompleto(p: Promise<unknown>): Promise<ApiException | null> {
+      try {
+        await p;
+        return null;
+      } catch (e) {
+        return e as ApiException;
+      }
+    }
+    async function motivo(p: Promise<unknown>): Promise<string> {
+      const e = await motivoCompleto(p);
+      if (!e) return "(sem erro)";
+      return [e.message, ...((e as ApiException).errors ?? []).map((x) => x.message)].join(" | ");
+    }
   });
 });

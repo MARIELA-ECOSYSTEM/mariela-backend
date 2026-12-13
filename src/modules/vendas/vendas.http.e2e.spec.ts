@@ -779,6 +779,59 @@ describe("HTTP — Vendas (integração — servidor real)", () => {
       expect(corpoDepois.data.resumo.totalVendas - corpoAntes.data.resumo.totalVendas).toBe(100); // não duplicou no caixa
     });
 
+    it("Correção D2 (BO23): recebimento de 150 em 3 × 100 é distribuído; a resposta traz valor, valorRecebido, saldo, situação e trilha de cada parcela; a baixa da parcela parcial cobra só o saldo", async () => {
+      const { venda: base } = await criarVendaFiadaViaHttpSetup(300, 0);
+      // Recria a venda com o FIADO em 3 parcelas (o setup gera 1 parcela).
+      await vendasService.cancelar(base.id, { tipo: "integral", motivo: "Reconfiguração do teste D2" }, null);
+      const caixaAtual = (await caixasService.obterAtual())!;
+      const venda = await vendasService.criar(
+        {
+          clienteId: base.clienteId,
+          vendedorId: base.vendedorId,
+          caixaId: caixaAtual.id,
+          itens: [{ produtoId: base.itens[0]!.produtoId, varianteId: base.itens[0]!.varianteId!, tamanhoId: String((await produtosService.obterPorId(base.itens[0]!.produtoId)).variantes[0]!.tamanhos[0]!._id), quantidade: 1 }],
+          pagamentos: [{ forma: "FIADO", valor: 300, parcelas: 3 }],
+        },
+        null,
+      );
+
+      const recebimento = await fetch(`${baseUrl}/api/v1/vendas/${venda.id}/recebimentos`, {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({ forma: "DINHEIRO", valor: 150, idempotencyKey: `d2-http-${venda.id}` }),
+      });
+      expect(recebimento.status).toBe(201);
+      type Parcela = { id: string; numero: number; valor: number; valorRecebido: number; saldo: number; situacao: string; pagoEm: string | null; recebimentos: { pagamentoId: string; valor: number; forma: string; origem: string; data: string }[] };
+      const corpo = (await recebimento.json()) as { data: { valorPendente: number; parcelas: Parcela[]; pagamentos: { id: string }[] } };
+      expect(corpo.data.valorPendente).toBe(150);
+      expect(corpo.data.parcelas.map((p) => [p.numero, p.valor, p.valorRecebido, p.saldo, p.situacao])).toEqual([
+        [1, 100, 100, 0, "quitada"],
+        [2, 100, 50, 50, "parcial"],
+        [3, 100, 0, 100, "aberta"],
+      ]);
+      const pagamentoId = corpo.data.pagamentos.at(-1)!.id;
+      expect(corpo.data.parcelas[1]!.recebimentos.map((r) => [r.pagamentoId, r.valor, r.forma, r.origem])).toEqual([[pagamentoId, 50, "DINHEIRO", "recebimento"]]);
+
+      const parcela2 = corpo.data.parcelas[1]!.id;
+      const acima = await fetch(`${baseUrl}/api/v1/vendas/${venda.id}/parcelas/${parcela2}/baixa`, {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({ formaPagamento: "PIX", valor: 100, idempotencyKey: `d2-http-bx1-${venda.id}` }),
+      });
+      expect(acima.status).toBe(400);
+      expect(((await acima.json()) as { errors: { message: string }[] }).errors[0]!.message).toContain("é maior que o saldo da parcela 2/3 (50.00)");
+
+      const baixa = await fetch(`${baseUrl}/api/v1/vendas/${venda.id}/parcelas/${parcela2}/baixa`, {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({ formaPagamento: "PIX", valor: 50, idempotencyKey: `d2-http-bx2-${venda.id}` }),
+      });
+      expect(baixa.status).toBe(201);
+      const depois = (await baixa.json()) as { data: { valorPendente: number; parcelas: Parcela[] } };
+      expect(depois.data.valorPendente).toBe(100);
+      expect(depois.data.parcelas.map((p) => [p.saldo, p.situacao])).toEqual([[0, "quitada"], [0, "quitada"], [100, "aberta"]]);
+    });
+
     it("recebimento em venda CANCELADA retorna 400", async () => {
       const { venda } = await criarVendaFiadaViaHttpSetup(500, 300);
       await vendasService.cancelar(venda.id, { tipo: "integral", motivo: "Teste HTTP 10.8" }, null);

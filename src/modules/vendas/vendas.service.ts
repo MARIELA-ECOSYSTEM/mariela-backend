@@ -55,6 +55,14 @@ import type { SelecaoFacetas } from "./vendas-filtros.util.js";
 import { calcularFaturamento } from "./faturamento.util.js";
 import { VendasRepository } from "./vendas.repository.js";
 import {
+  aplicarNaParcela,
+  baixaDestaParcela,
+  descreverDistribuicao,
+  distribuirRecebimento,
+  saldoDaParcela,
+  saldoDasParcelas,
+} from "./parcelas-fiado.js";
+import {
   conflitoDeIdempotenciaDaVenda,
   conflitoDeIdempotenciaEmAndamento,
   ehMesmaOperacao,
@@ -705,25 +713,14 @@ export class VendasService {
 
     // Replay: já processado antes (crash entre salvar a venda e lançar o
     // caixa) — só garante o movimento, nunca reaplica a baixa nem recalcula
-    // tarifa. Etapa 10.14 — CONFLITO DE CHAVE: um pagamento com esta chave
-    // existe, mas a PARCELA pedida agora continua em aberto (`pagoEm: null`)
-    // — a chave pertence à baixa de OUTRA parcela desta mesma venda, nunca
-    // um replay desta. Nunca reconcilia a parcela errada.
-    //
-    // Etapa 10.15 — AUDITORIA: `parcelaAtual.pagoEm` truthy sozinho não prova
-    // que foi ESTE pagamento que a quitou — a parcela pedida agora pode já
-    // ter sido baixada por OUTRO meio (chave diferente) enquanto a chave
-    // informada pertence à baixa de uma parcela DIFERENTE desta mesma venda
-    // (ex.: caller reaproveita por engano uma `idempotencyKey` já usada numa
-    // parcela anterior). `PagamentoVenda` não guarda qual parcela originou o
-    // pagamento, então `existente.valor === parcelaAtual.valor` é o proxy
-    // mais forte disponível para confirmar que o pagamento encontrado é
-    // realmente desta parcela — sem essa checagem, o caller receberia uma
-    // resposta "de sucesso" (o estado atual da venda, já pago por outro
-    // meio) para uma chave que, na verdade, nunca baixou ESTA parcela.
+    // tarifa. Correção D2 — a PROVA de que o pagamento com esta chave é a baixa
+    // DESTA parcela está na trilha da própria parcela (`recebimentos`, com o
+    // `pagamentoId` e a origem `baixa`); substitui o antigo proxy por valor
+    // (Etapa 10.15), que deixou de servir quando a parcela passou a ter saldo
+    // parcial. Chave existente sem essa prova = chave de OUTRA operação → 409.
     if (dto.idempotencyKey) {
       const existente = vendaAtual.pagamentos.find((pagamento) => pagamento.idempotencyKey === dto.idempotencyKey);
-      if (existente && parcelaAtual.pagoEm && existente.valor === parcelaAtual.valor) {
+      if (existente && baixaDestaParcela(parcelaAtual, existente)) {
         await this.garantirMovimentoDeBaixaParcela(caixaAtual.id, vendaAtual, dto.idempotencyKey, existente, parcelaAtual.numero, parcelaAtual.total);
         return vendaAtual;
       }
@@ -732,36 +729,39 @@ export class VendasService {
       }
     }
 
-    if (parcelaAtual.pagoEm) throw ApiException.validation("Esta parcela já está baixada.");
+    // Correção D2 — a baixa quita o SALDO da parcela (valor original − já recebido), nunca o valor original.
+    const saldoParcela = saldoDaParcela(parcelaAtual);
+    if (saldoParcela === 0) throw ApiException.validation("Esta parcela já está quitada.");
 
-    // Etapa 10.12 — AUDITORIA: `baixarParcela` só verificava se a PRÓPRIA
-    // parcela já estava paga, nunca se a VENDA ainda tinha saldo suficiente
-    // para cobri-la. Como `receberPagamento` reduz `valorPendente` sem tocar
-    // em `parcelas[]` (separação de responsabilidades aprovada — Etapa
-    // 10.11), uma venda podia ter seu saldo quitado via `receberPagamento` e,
-    // em seguida, uma parcela ainda marcada como aberta (`pagoEm: null`) podia
-    // ser baixada por cima, empurrando `valorPago` para além de `valorFinal`
-    // — violação direta do invariante `valorPago <= valorFinal`. Checado aqui
-    // (fail fast) e de novo dentro do retry contra o documento fresco.
-    if (parcelaAtual.valor > vendaAtual.valorPendente) {
+    // Etapa 10.12 — nunca além do saldo da VENDA (checado aqui e de novo contra o documento fresco). Com a Correção D2
+    // a soma dos saldos das parcelas é o saldo da venda, então isto só falha num documento inconsistente.
+    if (saldoParcela > vendaAtual.valorPendente) {
       throw ApiException.validation("Dados inválidos.", [
         {
           field: "valor",
-          message: `O valor da parcela (${parcelaAtual.valor.toFixed(2)}) excede o saldo pendente da venda (${vendaAtual.valorPendente.toFixed(2)}).`,
+          message: `O saldo da parcela (${saldoParcela.toFixed(2)}) excede o saldo pendente da venda (${vendaAtual.valorPendente.toFixed(2)}).`,
         },
       ]);
     }
 
-    // Uma parcela é quitada por inteiro — `valor`, quando informado, é só uma
-    // confirmação defensiva do valor esperado (protege contra um bug de UI
-    // enviando a quantia errada), nunca um valor livre/parcial.
+    // A baixa quita a parcela por inteiro — `valor`, quando informado, é só uma confirmação defensiva do SALDO da
+    // parcela (protege contra um bug de UI enviando a quantia errada), nunca um valor livre/parcial. Pagamento parcial
+    // de uma parcela é um recebimento posterior (distribuído pelas parcelas).
     if (dto.valor !== undefined) {
       const valorInformado = arredondar(dto.valor);
-      if (valorInformado !== parcelaAtual.valor) {
+      if (valorInformado > saldoParcela) {
         throw ApiException.validation("Dados inválidos.", [
           {
             field: "valor",
-            message: `O valor informado (${valorInformado.toFixed(2)}) não corresponde ao valor da parcela (${parcelaAtual.valor.toFixed(2)}).`,
+            message: `O valor informado (${valorInformado.toFixed(2)}) é maior que o saldo da parcela ${parcelaAtual.numero}/${parcelaAtual.total} (${saldoParcela.toFixed(2)}).`,
+          },
+        ]);
+      }
+      if (valorInformado !== saldoParcela) {
+        throw ApiException.validation("Dados inválidos.", [
+          {
+            field: "valor",
+            message: `A baixa quita o saldo inteiro da parcela ${parcelaAtual.numero}/${parcelaAtual.total} (${saldoParcela.toFixed(2)}). Para receber só uma parte, use "Receber pagamento".`,
           },
         ]);
       }
@@ -769,10 +769,10 @@ export class VendasService {
 
     // Fase 5.1 — a forma da baixa é sempre informada (código fechado, nunca FIADO) e validada pela MESMA regra de
     // `criar()`/`receberPagamento()` (adquirente, parcelas, tarifa) — sem o antigo atalho "ausente = a forma da venda",
-    // que podia ser FIADO ou um texto histórico.
+    // que podia ser FIADO ou um texto histórico. A tarifa é calculada sobre o saldo que está sendo pago.
     const adquirentesCache = new Map<string, AdquirenteRespostaPublica>();
     const estruturado = await this.validarPagamentoEstruturado(
-      { forma: dto.formaPagamento, valor: parcelaAtual.valor, adquirenteId: dto.adquirenteId, parcelas: dto.parcelas, observacao: dto.observacao },
+      { forma: dto.formaPagamento, valor: saldoParcela, adquirenteId: dto.adquirenteId, parcelas: dto.parcelas, observacao: dto.observacao },
       adquirentesCache,
       "formaPagamento",
     );
@@ -786,11 +786,7 @@ export class VendasService {
       if (!parcela) throw ApiException.notFound("Parcela não encontrada.");
       if (dto.idempotencyKey) {
         const existentePagamento = documento.pagamentos.find((pagamento) => pagamento.idempotencyKey === dto.idempotencyKey);
-        // Etapa 10.15 — mesmo raciocínio do fail-fast acima: só reconhece
-        // como replay se o VALOR do pagamento encontrado bater com o desta
-        // parcela (proxy de que é realmente o pagamento DELA, não de outra
-        // parcela desta venda que coincidentemente também já está paga).
-        if (existentePagamento && parcela.pagoEm && existentePagamento.valor === parcela.valor) {
+        if (existentePagamento && baixaDestaParcela(parcela, existentePagamento)) {
           // Concorrência: outra tentativa com a MESMA chave já baixou ESTA
           // parcela enquanto esta rodava — reconhece como replay.
           pagamentoAplicado = existentePagamento;
@@ -800,27 +796,29 @@ export class VendasService {
           throw ApiException.conflict("Esta idempotencyKey já foi usada para baixar outra parcela desta venda. Gere uma nova chave para esta operação.");
         }
       }
-      if (parcela.pagoEm) throw ApiException.validation("Esta parcela já está baixada.");
-      // Reavaliado contra o documento FRESCO a cada tentativa (Etapa 10.12) —
-      // mesma proteção do fail-fast acima, mas agora segura sob concorrência
-      // real (ex.: um `receberPagamento` concorrente reduzindo o saldo entre
-      // a checagem inicial e esta tentativa).
-      if (parcela.valor > documento.valorPendente) {
+      const saldoAgora = saldoDaParcela(parcela);
+      if (saldoAgora === 0) throw ApiException.validation("Esta parcela já está quitada.");
+      // O saldo mudou entre a validação (tarifa calculada sobre ele) e esta gravação — ex.: um recebimento concorrente
+      // foi distribuído nesta parcela. Nada é gravado; a operadora repete com o saldo atualizado.
+      if (saldoAgora !== saldoParcela) {
+        throw ApiException.conflict(
+          `O saldo da parcela ${parcela.numero}/${parcela.total} mudou durante a operação (agora ${saldoAgora.toFixed(2)}). Atualize a venda e tente novamente.`,
+        );
+      }
+      // Reavaliado contra o documento FRESCO a cada tentativa (Etapa 10.12).
+      if (saldoAgora > documento.valorPendente) {
         throw ApiException.validation("Dados inválidos.", [
           {
             field: "valor",
-            message: `O valor da parcela (${parcela.valor.toFixed(2)}) excede o saldo pendente da venda (${documento.valorPendente.toFixed(2)}).`,
+            message: `O saldo da parcela (${saldoAgora.toFixed(2)}) excede o saldo pendente da venda (${documento.valorPendente.toFixed(2)}).`,
           },
         ]);
       }
 
       const agora = new Date();
-      parcela.pagoEm = agora;
-      parcela.formaPagamento = forma;
-
       documento.pagamentos.push({
         forma,
-        valor: parcela.valor,
+        valor: saldoAgora,
         dataPagamento: agora,
         parcelas: estruturado.parcelas,
         observacao: dto.observacao?.trim() || `Parcela ${parcela.numero}/${parcela.total} (baixa no backoffice)`,
@@ -829,6 +827,9 @@ export class VendasService {
         tarifaAplicada: estruturado.tarifaAplicada,
         idempotencyKey: dto.idempotencyKey ?? null,
       } as PagamentoVenda);
+      const novoPagamento = documento.pagamentos[documento.pagamentos.length - 1]!;
+      // Correção D2 — a baixa é registrada na trilha da parcela (origem `baixa`) e a quita (`pagoEm`/`formaPagamento`).
+      aplicarNaParcela(parcela, saldoAgora, { pagamentoId: String(novoPagamento._id), data: agora, forma, origem: "baixa" });
       documento.valorPago = arredondar(documento.pagamentos.reduce((total, item) => total + item.valor, 0));
       documento.valorPendente = arredondar(Math.max(0, documento.valorFinal - documento.valorPago));
       documento.parcelasPagas = documento.parcelas.filter((item) => item.pagoEm).length;
@@ -836,18 +837,18 @@ export class VendasService {
       documento.historico.push({
         dataHora: agora,
         tipo: "baixa_parcela",
-        descricao: `Baixa da parcela ${parcela.numero}/${parcela.total} em ${rotuloDaForma(forma)}`,
+        descricao: `Baixa da parcela ${parcela.numero}/${parcela.total} em ${rotuloDaForma(forma)} (${saldoAgora.toFixed(2)})`,
         autor: "Backoffice",
       });
 
-      pagamentoAplicado = documento.pagamentos[documento.pagamentos.length - 1]!;
+      pagamentoAplicado = novoPagamento;
     });
 
     if (pagamentoAplicado) {
       await this.garantirMovimentoDeBaixaParcela(caixaAtual.id, venda, dto.idempotencyKey, pagamentoAplicado, parcelaAtual.numero, parcelaAtual.total);
     }
 
-    await this.registrarEvento(venda.id, "venda.parcela_baixada", usuarioId, { parcelaId, valor: parcelaAtual.valor });
+    await this.registrarEvento(venda.id, "venda.parcela_baixada", usuarioId, { parcelaId, valor: saldoParcela });
     return venda;
   }
 
@@ -974,6 +975,16 @@ export class VendasService {
           { field: "valor", message: `Recebimento maior que o saldo pendente (${documento.valorPendente.toFixed(2)}).` },
         ]);
       }
+      // Correção D2 — o recebimento é distribuído entre as parcelas do FIADO; elas precisam comportar o valor (a soma
+      // dos saldos das parcelas É o saldo pendente). Divergência = documento inconsistente: recusa sem gravar nada.
+      if (documento.parcelas.length > 0 && Math.round(valor * 100) > Math.round(saldoDasParcelas(documento.parcelas) * 100)) {
+        throw ApiException.validation("Dados inválidos.", [
+          {
+            field: "valor",
+            message: `As parcelas desta venda têm saldo de ${saldoDasParcelas(documento.parcelas).toFixed(2)}, menor que o recebimento. Confira a venda antes de receber.`,
+          },
+        ]);
+      }
 
       documento.pagamentos.push({
         forma: estruturado.forma,
@@ -988,17 +999,29 @@ export class VendasService {
       } as PagamentoVenda);
       // Sempre sobre o valor BRUTO (seções 1/4/17 do pedido) — a tarifa
       // (`estruturado.tarifaAplicada`) nunca entra nesta soma.
+      const novoPagamento = documento.pagamentos[documento.pagamentos.length - 1]!;
+      // Correção D2 — distribuição entre as parcelas com saldo (vencimento mais antigo primeiro), na MESMA gravação do
+      // documento que registra o pagamento e o saldo: ou tudo é gravado, ou nada. Retry com a mesma chave cai no
+      // replay acima e nunca distribui de novo.
+      const aplicacoes = distribuirRecebimento(documento.parcelas, valor, {
+        pagamentoId: String(novoPagamento._id),
+        data: dataRecebimento,
+        forma: estruturado.forma,
+      });
+      documento.parcelasPagas = documento.parcelas.filter((item) => item.pagoEm).length;
       documento.valorPago = arredondar(documento.valorPago + valor);
       documento.valorPendente = arredondar(Math.max(0, documento.valorFinal - documento.valorPago));
       if (documento.valorPendente === 0) documento.status = "concluida";
       documento.historico.push({
         dataHora: dataRecebimento,
         tipo: "pagamento",
-        descricao: `Recebimento posterior de ${valor.toFixed(2)} em ${rotuloDaForma(estruturado.forma)}`,
+        descricao:
+          `Recebimento posterior de ${valor.toFixed(2)} em ${rotuloDaForma(estruturado.forma)}` +
+          (aplicacoes.length ? ` · aplicado em ${descreverDistribuicao(aplicacoes, documento.parcelas.length)}` : ""),
         autor: "Backoffice",
       });
 
-      pagamentoAplicado = documento.pagamentos[documento.pagamentos.length - 1]!;
+      pagamentoAplicado = novoPagamento;
     });
 
     if (pagamentoAplicado) {
@@ -2172,7 +2195,8 @@ export class VendasService {
       const vencimento = new Date(dataVenda);
       vencimento.setDate(vencimento.getDate() + indice * 30);
       const valor = numero === total ? arredondar(valorPendente - valorParcela * (total - 1)) : valorParcela;
-      return { numero, total, valor, vencimento, pagoEm: null, formaPagamento: null };
+      // Correção D2 — nasce sem nada recebido; a trilha de aplicações começa vazia.
+      return { numero, total, valor, vencimento, pagoEm: null, formaPagamento: null, valorRecebido: 0, recebimentos: [] };
     }) as never[];
   }
 

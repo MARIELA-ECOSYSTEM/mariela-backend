@@ -14,6 +14,7 @@ import {
 } from "../vendas.constants.js";
 import { resumoRestauracao, type ResumoRestauracaoVenda } from "../restauracao-estoque.util.js";
 import { aplicarApresentacaoDeForma } from "../formas-pagamento.js";
+import { anotarParcelasSerializadas } from "../parcelas-fiado.js";
 
 /**
  * Item vendido — SNAPSHOT histórico: preços, nome e categoria são copiados no
@@ -173,6 +174,30 @@ aplicarSerializacaoPadrao(PagamentoVendaSchema);
 // Fase 5.1 — camada de leitura: texto histórico conhecido sai como código; desconhecido sai como está, com `formaAntiga`.
 aplicarApresentacaoDeForma(PagamentoVendaSchema, "forma", "formaAntiga");
 
+/**
+ * Correção D2 — uma aplicação de dinheiro numa parcela do FIADO (trilha de auditoria): de qual pagamento da venda veio,
+ * quanto, quando, em que forma e por qual operação (recebimento posterior distribuído ou baixa da parcela).
+ */
+@Schema({ _id: false })
+export class RecebimentoParcela {
+  /** `_id` do `PagamentoVenda` de origem (o recebimento ou a baixa que gerou esta aplicação). */
+  @Prop({ type: String, required: true })
+  pagamentoId!: string;
+
+  @Prop({ type: Number, required: true })
+  valor!: number;
+
+  @Prop({ type: Date, required: true })
+  data!: Date;
+
+  @Prop({ type: String, required: true })
+  forma!: string;
+
+  @Prop({ type: String, required: true, enum: ["recebimento", "baixa"] })
+  origem!: "recebimento" | "baixa";
+}
+export const RecebimentoParcelaSchema = SchemaFactory.createForClass(RecebimentoParcela);
+
 @Schema({ _id: true })
 export class ParcelaVenda {
   @Prop({ type: Number, required: true })
@@ -181,18 +206,28 @@ export class ParcelaVenda {
   @Prop({ type: Number, required: true })
   total!: number;
 
+  /** Valor ORIGINAL da parcela — nunca alterado (o recebido fica em `valorRecebido`; o saldo é derivado). */
   @Prop({ type: Number, required: true })
   valor!: number;
 
   @Prop({ type: Date, required: true })
   vencimento!: Date;
 
-  /** `null` enquanto em aberto — imutável após a baixa (nunca reaberta). */
+  /** `null` enquanto houver saldo — preenchido quando a parcela é QUITADA (nunca reaberta). */
   @Prop({ type: Date, default: null })
   pagoEm!: Date | null;
 
+  /** Forma do pagamento que QUITOU a parcela (a trilha de cada aplicação está em `recebimentos`). */
   @Prop({ type: String, default: null })
   formaPagamento!: string | null;
+
+  /** Correção D2 — soma do que já foi aplicado à parcela (recebimentos distribuídos e baixa). */
+  @Prop({ type: Number, default: 0 })
+  valorRecebido!: number;
+
+  /** Correção D2 — trilha de auditoria de cada aplicação (ver `RecebimentoParcela`). */
+  @Prop({ type: [RecebimentoParcelaSchema], default: [] })
+  recebimentos!: Types.DocumentArray<RecebimentoParcela>;
 }
 export const ParcelaVendaSchema = SchemaFactory.createForClass(ParcelaVenda);
 aplicarSerializacaoPadrao(ParcelaVendaSchema);
@@ -640,6 +675,23 @@ aplicarSerializacaoPadrao(VendaSchema, ["efeitosPendentesCancelamento", "idempot
 }
 // Fase 5.1 — forma principal da venda (listagem/filtro): mesma camada de leitura dos pagamentos e parcelas.
 aplicarApresentacaoDeForma(VendaSchema, "formaPagamento", "formaPagamentoAntiga");
+
+/**
+ * Correção D2 — cada parcela serializada ganha `saldo` e `situacao` (derivados; ver `parcelas-fiado.ts`). Projeções sem
+ * `parcelas` ficam como estão.
+ */
+{
+  const opcoesAtuais = VendaSchema.get("toJSON") as { transform: (doc: unknown, ret: Record<string, unknown>, opcoes: unknown) => unknown };
+  const transformarAnterior = opcoesAtuais.transform;
+  VendaSchema.set("toJSON", {
+    ...opcoesAtuais,
+    transform: ((doc: unknown, ret: Record<string, unknown>, opcoes: unknown) => {
+      const resultado = transformarAnterior(doc, ret, opcoes) as Record<string, unknown>;
+      anotarParcelasSerializadas(resultado, resultado["status"]);
+      return resultado;
+    }) as never,
+  });
+}
 
 function anotarEfeitosPosteriores(venda: VendaDocument, ret: Record<string, unknown>): void {
   if (typeof venda?.isSelected !== "function") return;
