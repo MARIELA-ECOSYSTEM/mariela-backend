@@ -1,5 +1,7 @@
 import { ApiPropertyOptional, ApiProperty } from "@nestjs/swagger";
-import { IsDateString, IsNotEmpty, IsOptional, IsString, MaxLength } from "class-validator";
+import { Type } from "class-transformer";
+import { IsDateString, IsNotEmpty, IsObject, IsOptional, IsString, MaxLength, ValidateNested } from "class-validator";
+import { EnderecoClienteDto } from "./endereco-cliente.dto.js";
 
 /**
  * Espelha `ClientePayload` do Backoffice (`src/types/cliente.ts`): o código e
@@ -38,4 +40,15 @@ export class CriarClienteDto {
   @IsString()
   @MaxLength(400, { message: "Máximo de 400 caracteres." })
   observacao?: string;
+
+  /**
+   * Etapa 6.1 — endereço opcional. Ausente ou `null` = cliente sem endereço. Como o `PUT` recebe o cadastro
+   * COMPLETO (ver `AtualizarClienteDto`), omitir ou enviar `null` na edição REMOVE o endereço gravado.
+   */
+  @ApiPropertyOptional({ type: EnderecoClienteDto, nullable: true })
+  @IsOptional()
+  @IsObject({ message: "Endereço deve ser um objeto." })
+  @ValidateNested()
+  @Type(() => EnderecoClienteDto)
+  endereco?: EnderecoClienteDto | null;
 }

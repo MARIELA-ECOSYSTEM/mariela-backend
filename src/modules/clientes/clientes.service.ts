@@ -14,7 +14,7 @@ import type { CriarClienteDto } from "./dto/criar-cliente.dto.js";
 import type { ListarClientesQueryDto } from "./dto/listar-clientes-query.dto.js";
 import { EventoCliente, type EventoClienteDocument } from "./schemas/evento-cliente.schema.js";
 import type { ClienteDocument } from "./schemas/cliente.schema.js";
-import { normalizarTelefone } from "./utils/normalizacao.util.js";
+import { normalizarEndereco, normalizarTelefone } from "./utils/normalizacao.util.js";
 import type { VendaResumoDoCliente } from "./clientes.types.js";
 import { formaPagamentoParaResposta } from "../vendas/formas-pagamento.js";
 
@@ -51,6 +51,7 @@ export class ClientesService {
       telefoneNormalizado,
       dataNascimento: dto.dataNascimento ? new Date(dto.dataNascimento) : null,
       observacao: dto.observacao?.trim() ?? "",
+      endereco: normalizarEndereco(dto.endereco),
       compras: 0,
       totalComprado: 0,
       ultimaCompra: null,
@@ -110,6 +111,7 @@ export class ClientesService {
   async atualizar(id: string, dto: AtualizarClienteDto, usuarioId: string | null): Promise<ClienteDocument> {
     const telefoneNormalizado = this.validarTelefone(dto.telefone);
     await this.garantirTelefoneDisponivel(telefoneNormalizado, id);
+    const endereco = normalizarEndereco(dto.endereco);
 
     const cliente = await this.clientesRepository.salvarComRetentativa(id, (documento) => {
       documento.nome = dto.nome.trim();
@@ -118,6 +120,8 @@ export class ClientesService {
       documento.telefoneNormalizado = telefoneNormalizado;
       documento.dataNascimento = dto.dataNascimento ? new Date(dto.dataNascimento) : null;
       documento.observacao = dto.observacao?.trim() ?? "";
+      // Etapa 6.1 — PUT recebe o cadastro completo: endereço ausente/`null` REMOVE o que estava gravado.
+      documento.endereco = endereco;
     });
 
     await this.registrarEvento(cliente.id, "cliente.atualizado", usuarioId, {});

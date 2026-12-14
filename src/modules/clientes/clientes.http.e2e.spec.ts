@@ -222,6 +222,147 @@ describe("HTTP — Clientes (integração — servidor real)", () => {
     expect(corpoListaApos.data).toHaveLength(0);
   });
 
+  describe("endereço do cliente (Etapa 6.1)", () => {
+    type CorpoErro = { statusCode: number; code: string; errors: { field: string; message: string }[] };
+
+    async function postar(endereco: unknown): Promise<Response> {
+      return fetch(`${baseUrl}/api/v1/clientes`, {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({ nome: `Cliente Endereço ${Date.now()}`, telefone: telefoneUnico(), endereco }),
+      });
+    }
+
+    async function camposDoErro(resposta: Response): Promise<string[]> {
+      expect(resposta.status).toBe(400);
+      const corpo = (await resposta.json()) as CorpoErro;
+      expect(corpo.code).toBe("VALIDATION_ERROR");
+      return [...new Set(corpo.errors.map((erro) => erro.field))].sort();
+    }
+
+    it("400 com o campo exato: cidade sem estado, estado sem cidade, UF inválida, CEP inválido", async () => {
+      expect(await camposDoErro(await postar({ cidade: "Recife" }))).toEqual(["endereco.estado"]);
+      expect(await camposDoErro(await postar({ estado: "PE" }))).toEqual(["endereco.cidade"]);
+      expect(await camposDoErro(await postar({ cidade: "Recife", estado: "XX" }))).toEqual(["endereco.estado"]);
+      expect(await camposDoErro(await postar({ cidade: "Recife", estado: "PE", cep: "5800-000" }))).toEqual(["endereco.cep"]);
+    });
+
+    it("400 para campo desconhecido dentro do endereço (whitelist global também vale no objeto aninhado)", async () => {
+      const campos = await camposDoErro(await postar({ cidade: "Recife", estado: "PE", pais: "BR" }));
+      expect(campos).toEqual(["endereco.pais"]);
+      const total = await connection.collection("clientes").countDocuments({ "endereco.cidade": "Recife", "endereco.pais": "BR" });
+      expect(total).toBe(0);
+    });
+
+    it("ciclo completo: criar com endereço → GET devolve normalizado → PUT altera → PUT sem endereço remove", async () => {
+      const telefone = telefoneUnico();
+      const nome = `Cliente Endereço Ciclo ${Date.now()}`;
+      const criacao = await fetch(`${baseUrl}/api/v1/clientes`, {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({ nome, telefone, endereco: { cidade: "João Pessoa", estado: "pb", cep: "58039010", numero: "100" } }),
+      });
+      expect(criacao.status).toBe(201);
+      const id = ((await criacao.json()) as { data: { id: string } }).data.id;
+
+      const obtido = (await (await fetch(`${baseUrl}/api/v1/clientes/${id}`, { headers: authHeaders() })).json()) as {
+        data: { endereco: unknown };
+      };
+      expect(obtido.data.endereco).toEqual({
+        cidade: "João Pessoa",
+        estado: "PB",
+        bairro: null,
+        logradouro: null,
+        numero: "100",
+        cep: "58039-010",
+        complemento: null,
+      });
+
+      const alteracao = await fetch(`${baseUrl}/api/v1/clientes/${id}`, {
+        method: "PUT",
+        headers: authHeaders(),
+        body: JSON.stringify({ nome, telefone, endereco: { cidade: "Campina Grande", estado: "PB", bairro: "Centro" } }),
+      });
+      expect(alteracao.status).toBe(200);
+      expect(((await alteracao.json()) as { data: { endereco: { cidade: string; bairro: string; cep: null } } }).data.endereco).toMatchObject({
+        cidade: "Campina Grande",
+        bairro: "Centro",
+        cep: null,
+      });
+
+      const remocao = await fetch(`${baseUrl}/api/v1/clientes/${id}`, {
+        method: "PUT",
+        headers: authHeaders(),
+        body: JSON.stringify({ nome, telefone }),
+      });
+      expect(remocao.status).toBe(200);
+      expect(((await remocao.json()) as { data: { endereco: unknown } }).data.endereco).toBeNull();
+
+      const lista = (await (
+        await fetch(`${baseUrl}/api/v1/clientes?busca=${encodeURIComponent(nome)}&page=1&limit=5`, { headers: authHeaders() })
+      ).json()) as { data: { id: string; endereco: unknown }[] };
+      expect(lista.data.find((cliente) => cliente.id === id)?.endereco).toBeNull();
+    });
+
+    it("PUT com endereço inválido não altera o endereço já gravado", async () => {
+      const telefone = telefoneUnico();
+      const nome = `Cliente Endereço Intacto ${Date.now()}`;
+      const criacao = await fetch(`${baseUrl}/api/v1/clientes`, {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({ nome, telefone, endereco: { cidade: "Natal", estado: "RN" } }),
+      });
+      const id = ((await criacao.json()) as { data: { id: string } }).data.id;
+
+      const invalido = await fetch(`${baseUrl}/api/v1/clientes/${id}`, {
+        method: "PUT",
+        headers: authHeaders(),
+        body: JSON.stringify({ nome, telefone, endereco: { cidade: "Natal" } }),
+      });
+      expect(await camposDoErro(invalido)).toEqual(["endereco.estado"]);
+
+      const obtido = (await (await fetch(`${baseUrl}/api/v1/clientes/${id}`, { headers: authHeaders() })).json()) as {
+        data: { endereco: { cidade: string; estado: string } };
+      };
+      expect(obtido.data.endereco).toMatchObject({ cidade: "Natal", estado: "RN" });
+    });
+
+    it("o PDV não recebe o endereço: /pdv/clientes mantém a projeção id/codigo/nome/foto/telefone", async () => {
+      const nome = `Cliente Endereço PDV ${Date.now()}`;
+      await fetch(`${baseUrl}/api/v1/clientes`, {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({ nome, telefone: telefoneUnico(), endereco: { cidade: "Recife", estado: "PE" } }),
+      });
+      const vendedor = await app
+        .get(VendedoresService)
+        .criar({ nome: "Vendedora HTTP Endereço PDV", telefone: telefoneUnico(), ativo: true, senha: "senha123" }, null);
+      const loginPdv = await fetch(`${baseUrl}/api/v1/pdv/auth/login`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ codigo: vendedor.codigo, senha: "senha123" }),
+      });
+      const tokenPdv = ((await loginPdv.json()) as { data: { accessToken: string } }).data.accessToken;
+
+      const resposta = await fetch(`${baseUrl}/api/v1/pdv/clientes?busca=${encodeURIComponent(nome)}&page=1&limit=5`, {
+        headers: { authorization: `Bearer ${tokenPdv}` },
+      });
+      expect(resposta.status).toBe(200);
+      const corpo = (await resposta.json()) as { data: Record<string, unknown>[] };
+      expect(corpo.data).toHaveLength(1);
+      expect(Object.keys(corpo.data[0]!).sort()).toEqual(["codigo", "foto", "id", "nome", "telefone"]);
+    });
+
+    it("venda continua funcionando para cliente com endereço (regressão)", async () => {
+      const criacao = await postar({ cidade: "João Pessoa", estado: "PB" });
+      expect(criacao.status).toBe(201);
+      const clienteId = ((await criacao.json()) as { data: { id: string } }).data.id;
+      const venda = await criarVendaParaCliente(clienteId);
+      expect(venda.clienteId).toBe(clienteId);
+      expect(venda.status).toBe("concluida");
+    });
+  });
+
   describe("GET /clientes: contrato duplo retrocompatível (Etapa 13.2)", () => {
     it("SEM nenhum query param: devolve o array COMPLETO de clientes ativos, sem meta/facets (contrato legado do Backoffice)", async () => {
       const nome = `Legado ${Date.now()}`;

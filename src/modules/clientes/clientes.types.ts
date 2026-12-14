@@ -1,5 +1,18 @@
 import type { StatusVenda } from "../vendas/vendas.constants.js";
 
+/** Etapa 6.1 — endereço gravado (já normalizado). Opcionais não informados são `null`. */
+export interface EnderecoCliente {
+  cidade: string;
+  /** Sigla da UF em maiúsculas (ver `UFS`). */
+  estado: string;
+  bairro: string | null;
+  logradouro: string | null;
+  numero: string | null;
+  /** Sempre "00000-000" quando informado. */
+  cep: string | null;
+  complemento: string | null;
+}
+
 /** Formato de entrada do repository — deliberadamente não reusa a classe `@Schema`. */
 export interface DadosCriarCliente {
   codigo: string;
@@ -9,6 +22,7 @@ export interface DadosCriarCliente {
   telefoneNormalizado: string;
   dataNascimento: Date | null;
   observacao: string;
+  endereco: EnderecoCliente | null;
   compras: number;
   totalComprado: number;
   ultimaCompra: Date | null;

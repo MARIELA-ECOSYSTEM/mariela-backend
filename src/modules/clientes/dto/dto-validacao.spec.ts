@@ -54,6 +54,85 @@ describe("CriarClienteDto", () => {
   });
 });
 
+describe("CriarClienteDto — endereço (Etapa 6.1)", () => {
+  const base = { nome: "Maria Souza", telefone: "(83) 99999-9999" };
+
+  /** Caminhos `endereco.<campo>` dos erros (mesmo achatamento do `validationExceptionFactory`). */
+  async function camposComErro(payload: Record<string, unknown>): Promise<string[]> {
+    const erros = await validate(plainToInstance(CriarClienteDto, payload));
+    return erros.flatMap((erro) =>
+      erro.property === "endereco"
+        ? [
+            ...(erro.constraints ? ["endereco"] : []),
+            ...(erro.children ?? []).map((filho) => `endereco.${filho.property}`),
+          ]
+        : [erro.property],
+    );
+  }
+
+  it("cliente sem endereço (ausente ou null) é válido", async () => {
+    expect(await camposComErro(base)).toEqual([]);
+    expect(await camposComErro({ ...base, endereco: null })).toEqual([]);
+  });
+
+  it("aceita endereço completo", async () => {
+    const endereco = {
+      cidade: "João Pessoa",
+      estado: "PB",
+      bairro: "Tambaú",
+      logradouro: "Av. Almirante Tamandaré",
+      numero: "100",
+      cep: "58039-010",
+      complemento: "Apto 201",
+    };
+    expect(await camposComErro({ ...base, endereco })).toEqual([]);
+  });
+
+  it("aceita somente cidade e estado; opcionais vazios ou null contam como não informados", async () => {
+    expect(await camposComErro({ ...base, endereco: { cidade: "Recife", estado: "PE" } })).toEqual([]);
+    expect(
+      await camposComErro({ ...base, endereco: { cidade: "Recife", estado: "PE", cep: "", bairro: null, numero: "" } }),
+    ).toEqual([]);
+  });
+
+  it("rejeita cidade sem estado", async () => {
+    expect(await camposComErro({ ...base, endereco: { cidade: "Recife" } })).toEqual(["endereco.estado"]);
+  });
+
+  it("rejeita estado sem cidade (inclusive cidade só com espaços)", async () => {
+    expect(await camposComErro({ ...base, endereco: { estado: "PE" } })).toEqual(["endereco.cidade"]);
+    expect(await camposComErro({ ...base, endereco: { cidade: "   ", estado: "PE" } })).toEqual(["endereco.cidade"]);
+  });
+
+  it("rejeita objeto de endereço vazio: cidade e estado passam a ser obrigatórios", async () => {
+    expect((await camposComErro({ ...base, endereco: {} })).sort()).toEqual(["endereco.cidade", "endereco.estado"]);
+  });
+
+  it("UF: aceita qualquer das 27 siglas, inclusive em minúsculas; rejeita sigla inexistente", async () => {
+    expect(await camposComErro({ ...base, endereco: { cidade: "Brasília", estado: "df" } })).toEqual([]);
+    expect(await camposComErro({ ...base, endereco: { cidade: "Natal", estado: " rn " } })).toEqual([]);
+    for (const estado of ["XX", "Paraíba", "P", "BR"]) {
+      expect(await camposComErro({ ...base, endereco: { cidade: "X", estado } })).toEqual(["endereco.estado"]);
+    }
+  });
+
+  it("CEP: aceita 8 dígitos com ou sem hífen; rejeita outros formatos", async () => {
+    for (const cep of ["58000-000", "58000000", " 58000-000 "]) {
+      expect(await camposComErro({ ...base, endereco: { cidade: "X", estado: "PB", cep } })).toEqual([]);
+    }
+    for (const cep of ["5800-000", "580000000", "58.000-000", "abcde-fgh", "58000-00"]) {
+      expect(await camposComErro({ ...base, endereco: { cidade: "X", estado: "PB", cep } })).toEqual(["endereco.cep"]);
+    }
+  });
+
+  it("rejeita endereço que não é objeto e campos acima do limite", async () => {
+    expect(await camposComErro({ ...base, endereco: "Rua A, 10" })).toContain("endereco");
+    expect(
+      await camposComErro({ ...base, endereco: { cidade: "C".repeat(81), estado: "PB", logradouro: "L".repeat(161) } }),
+    ).toEqual(["endereco.cidade", "endereco.logradouro"]);
+  });
+});
+
 describe("ListarClientesQueryDto", () => {
   it("aplica os defaults quando nada é informado", async () => {
     const dto = plainToInstance(ListarClientesQueryDto, {});

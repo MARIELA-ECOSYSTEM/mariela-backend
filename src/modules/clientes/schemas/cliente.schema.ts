@@ -1,13 +1,14 @@
 import { Prop, Schema, SchemaFactory } from "@nestjs/mongoose";
 import type { HydratedDocument } from "mongoose";
 import { aplicarSerializacaoPadrao } from "../../../database/mongoose-json.util.js";
+import type { EnderecoCliente } from "../clientes.types.js";
 
 /**
  * Contrato alinhado ao tipo `Cliente` já consumido pelo Backoffice
  * (`src/types/cliente.ts`) — nomes de campo em PT-BR preservados de propósito.
- * Não existem campos `email`/`cpf`/`endereco`/`status`: não fazem parte do
- * contrato hoje usado pelo frontend (auditado antes de implementar) e seriam
- * campos inventados sem consumidor.
+ * Não existem campos `email`/`cpf`/`status`: não fazem parte do contrato
+ * hoje usado pelo frontend (auditado antes de implementar) e seriam campos
+ * inventados sem consumidor. `endereco` entrou na Etapa 6.1 (opcional).
  */
 @Schema({
   collection: "clientes",
@@ -49,6 +50,26 @@ export class Cliente {
 
   @Prop({ type: String, trim: true, maxlength: 400, default: "" })
   observacao!: string;
+
+  /**
+   * Etapa 6.1 — endereço opcional; `null` = cliente sem endereço (nunca um objeto vazio). Quando existe, `cidade` e
+   * `estado` (UF em maiúsculas) estão sempre preenchidos; os demais campos são `null` quando não informados e o CEP
+   * fica no formato "00000-000". Validação e normalização: `EnderecoClienteDto` + `normalizarEndereco`.
+   */
+  @Prop({
+    type: {
+      cidade: { type: String, required: true },
+      estado: { type: String, required: true },
+      bairro: { type: String, default: null },
+      logradouro: { type: String, default: null },
+      numero: { type: String, default: null },
+      cep: { type: String, default: null },
+      complemento: { type: String, default: null },
+    },
+    default: null,
+    _id: false,
+  })
+  endereco!: EnderecoCliente | null;
 
   /**
    * Agregados de compras — SEMPRE calculados e escritos por `VendasService`

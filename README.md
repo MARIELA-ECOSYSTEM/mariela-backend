@@ -228,3 +228,4 @@ Se o MongoDB de produção migrar para auto-hospedado (ex.: dentro do próprio `
 - MongoDB via Mongoose; cada módulo de domínio registra seus próprios schemas via `MongooseModule.forFeature`.
 - Cadastro central de cores/tamanhos/categorias, unicidade case-insensitive, validação nos fluxos de Produtos/Estoque e o risco residual de concorrência (sem transações multi-documento, por decisão arquitetural): ver [`docs/configuracoes-cores-tamanhos.md`](docs/configuracoes-cores-tamanhos.md).
 - Formas de pagamento: cinco códigos fechados (Fase 5.1), regras de adquirente/parcelas/FIADO/gaveta e leitura dos registros antigos: ver [`docs/formas-pagamento.md`](docs/formas-pagamento.md).
+- Endereço do cliente (Etapa 6.1): formato, cidade/UF obrigatórias quando há endereço, CEP, remoção pelo `PUT` completo e erros: ver [`docs/clientes-endereco.md`](docs/clientes-endereco.md).

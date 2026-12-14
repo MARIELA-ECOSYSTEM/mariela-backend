@@ -122,6 +122,104 @@ describe("ClientesService (integração — MongoDB real)", () => {
     });
   });
 
+  describe("endereço (Etapa 6.1)", () => {
+    const completo = {
+      cidade: " João Pessoa ",
+      estado: "pb",
+      bairro: "Tambaú",
+      logradouro: "Av. Almirante Tamandaré",
+      numero: "100",
+      cep: "58039010",
+      complemento: "Apto 201",
+    };
+    const completoGravado = {
+      cidade: "João Pessoa",
+      estado: "PB",
+      bairro: "Tambaú",
+      logradouro: "Av. Almirante Tamandaré",
+      numero: "100",
+      cep: "58039-010",
+      complemento: "Apto 201",
+    };
+
+    /** Lê o documento cru do banco — prova o que foi PERSISTIDO, não só o retorno do service. */
+    async function enderecoNoBanco(id: string): Promise<unknown> {
+      const documento = await connection.collection("clientes").findOne({ _id: new Types.ObjectId(id) });
+      return documento?.["endereco"];
+    }
+
+    it("cliente sem endereço continua válido: endereco null no retorno, no JSON e no banco", async () => {
+      const cliente = await service.criar(payloadCliente("END-0"), null);
+      expect(cliente.endereco).toBeNull();
+      expect((cliente.toJSON() as unknown as Record<string, unknown>)["endereco"]).toBeNull();
+      expect(await enderecoNoBanco(cliente.id)).toBeNull();
+    });
+
+    it("inclusão com endereço completo: normaliza e persiste (UF maiúscula, CEP 00000-000, campos aparados)", async () => {
+      const cliente = await service.criar(payloadCliente("END-1", { endereco: completo }), null);
+      expect(cliente.toJSON()["endereco"]).toEqual(completoGravado);
+      expect(await enderecoNoBanco(cliente.id)).toEqual(completoGravado);
+    });
+
+    it("inclusão só com cidade e estado: opcionais ficam null", async () => {
+      const cliente = await service.criar(payloadCliente("END-2", { endereco: { cidade: "Recife", estado: "PE", cep: "" } }), null);
+      expect(await enderecoNoBanco(cliente.id)).toEqual({
+        cidade: "Recife",
+        estado: "PE",
+        bairro: null,
+        logradouro: null,
+        numero: null,
+        cep: null,
+        complemento: null,
+      });
+    });
+
+    it("atualização: inclui endereço em cliente que não tinha e depois altera os campos", async () => {
+      const cliente = await service.criar(payloadCliente("END-3"), null);
+      const base = { nome: cliente.nome, telefone: cliente.telefone };
+
+      await service.atualizar(cliente.id, { ...base, endereco: { cidade: "Natal", estado: "RN" } }, null);
+      expect(await enderecoNoBanco(cliente.id)).toMatchObject({ cidade: "Natal", estado: "RN", cep: null });
+
+      const alterado = await service.atualizar(cliente.id, { ...base, endereco: completo }, null);
+      expect(alterado.toJSON()["endereco"]).toEqual(completoGravado);
+      expect(await enderecoNoBanco(cliente.id)).toEqual(completoGravado);
+    });
+
+    it("remoção: PUT com endereco null ou ausente remove o endereço e o cliente continua válido", async () => {
+      const cliente = await service.criar(payloadCliente("END-4", { endereco: completo }), null);
+      const base = { nome: cliente.nome, telefone: cliente.telefone };
+
+      const semEndereco = await service.atualizar(cliente.id, { ...base, endereco: null }, null);
+      expect(semEndereco.endereco).toBeNull();
+      expect(await enderecoNoBanco(cliente.id)).toBeNull();
+
+      await service.atualizar(cliente.id, { ...base, endereco: completo }, null);
+      await service.atualizar(cliente.id, base, null);
+      expect(await enderecoNoBanco(cliente.id)).toBeNull();
+
+      const obtido = await service.obterPorId(cliente.id);
+      expect(obtido.nome).toBe(cliente.nome);
+      expect(obtido.endereco).toBeNull();
+    });
+
+    it("consultas devolvem o endereço: obterPorId, listagem paginada e listagem completa", async () => {
+      const com = await service.criar(payloadCliente("END-5-COM", { endereco: completo }), null);
+      const sem = await service.criar(payloadCliente("END-5-SEM"), null);
+
+      expect((await service.obterPorId(com.id)).toJSON()["endereco"]).toEqual(completoGravado);
+      expect((await service.obterPorId(sem.id)).endereco).toBeNull();
+
+      const { data } = await service.listar(queryPadrao({ busca: "END-5", limit: 50 }));
+      const porId = new Map(data.map((cliente) => [cliente.id, cliente.toJSON()["endereco"]]));
+      expect(porId.get(com.id)).toEqual(completoGravado);
+      expect(porId.get(sem.id)).toBeNull();
+
+      const todos = await service.listarTodosAtivos();
+      expect(todos.find((cliente) => cliente.id === com.id)?.toJSON()["endereco"]).toEqual(completoGravado);
+    });
+  });
+
   describe("duplicidade de telefone", () => {
     it("rejeita cadastrar duas vezes o mesmo telefone (mesma máscara)", async () => {
       const telefone = telefoneUnico();
