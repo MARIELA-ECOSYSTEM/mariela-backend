@@ -1,6 +1,3 @@
-/** Token de injeção da abstração de presigner — permite trocar o Cloudflare R2 por outro storage S3-compatível (ou um fake nos testes) sem tocar `MediaService`. */
-export const MEDIA_PRESIGNER = Symbol("MEDIA_PRESIGNER");
-
 export const TIPOS_DE_MIDIA = ["image", "video"] as const;
 export type TipoMidia = (typeof TIPOS_DE_MIDIA)[number];
 
@@ -70,24 +67,15 @@ export const LIMITES_TRANSPORTE_R2 = {
 /** Prefixo controlado pelo backend: o cliente nunca informa bucket nem chave. */
 export const PREFIXO_CHAVE_PRODUTOS = "products";
 
-/**
- * Fase 60.1 — token da abstração completa de storage (`MediaStorage`: assinar, inspecionar, ler bytes, excluir).
- * `MEDIA_PRESIGNER` continua existindo e aponta para a MESMA instância (`useExisting`), então o endpoint antigo
- * `POST /media/presigned-upload` segue com seu contrato e trocar o storage num teste troca os dois.
- */
+/** Token da abstração de storage (`MediaStorage`: assinar, inspecionar, ler, excluir) — trocado por um falso nos testes. */
 export const MEDIA_STORAGE = Symbol("MEDIA_STORAGE");
 
 /**
- * Limite de mídias ATIVAS na galeria de um produto, por tipo. Fase 60.0: 20 imagens / 3 vídeos. Fase 22.8.9.9 (M1,
- * Backoffice v0.1.5): 10 imagens / 1 vídeo.
- *
- * Vale para o que AUMENTA a galeria (upload novo); a substituição troca uma mídia por outra do mesmo tipo e nunca
- * consome vaga. Produtos legados acima do limite são preservados como estão — nada é excluído, migrado ou alterado
- * automaticamente: eles só não recebem mídia NOVA daquele tipo até ficarem abaixo do limite (substituir, reordenar,
- * definir principal, associar variante e remover continuam funcionando). O comando `migrar-midias-legadas` usa o
- * mesmo limite: o que passaria dele fica pendente, sem descarte.
+ * Limite de mídias ATIVAS da galeria. Fase 7 — imagem: por VARIANTE (cada variante tem a sua galeria); vídeo: por
+ * produto. Vale para o que AUMENTA a galeria (upload novo); a substituição troca uma mídia por outra do mesmo tipo
+ * (e da mesma variante) e nunca consome vaga.
  */
-export const LIMITE_MIDIAS_POR_PRODUTO: Record<TipoMidia, number> = {
+export const LIMITE_MIDIAS_GALERIA: Record<TipoMidia, number> = {
   image: 10,
   video: 1,
 };
@@ -96,14 +84,13 @@ export const LIMITE_MIDIAS_POR_PRODUTO: Record<TipoMidia, number> = {
  * Fase 22.8.9.9 — limite de REQUISIÇÕES das operações de upload, por ADMIN autenticado (`sub` do JWT), em janela
  * fixa, em memória do processo (mesmo armazenamento do throttler global; sem Redis). Soma-se ao piso global por IP
  * (300 req/60 s), que continua valendo para todas as rotas.
- *   - `solicitacao`: `POST /produtos/:id/midias/uploads` e o legado `POST /media/presigned-upload` (o mesmo
- *     orçamento — os dois assinam URLs de envio ao R2). Cada uma cria um registro de 24 h e libera um PUT de até
- *     15 MiB.
+ *   - `solicitacao`: `POST /produtos/:id/midias/uploads` (assina uma URL de envio ao R2). Cada uma cria um
+ *     registro de 24 h e libera um PUT de até 15 MiB.
  *   - `confirmacao`: `POST /produtos/:id/midias/uploads/:uploadId/confirmacao` — a operação mais cara (lê o
  *     objeto inteiro do storage e roda a validação estrutural num subprocesso).
- * 30 por 60 s cada: preencher uma galeria inteira (10 imagens + 1 vídeo) usa 11 de cada, então sobra margem para
+ * 30 por 60 s cada: preencher a galeria de uma variante (10 imagens) usa 10 de cada, então sobra margem para
  * substituições e novas tentativas sem que um laço do cliente ou um token vazado dispare centenas de URLs/validações.
- * Leitura e edição da galeria (GET, PUT principal/ordem, PATCH, DELETE) não entram: só o piso global.
+ * Leitura e edição da galeria (GET, PUT principal/ordem, DELETE) não entram: só o piso global.
  */
 export const OPERACOES_UPLOAD_LIMITADAS = ["solicitacao", "confirmacao"] as const;
 export type OperacaoUploadLimitada = (typeof OPERACOES_UPLOAD_LIMITADAS)[number];

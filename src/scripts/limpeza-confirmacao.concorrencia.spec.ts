@@ -63,6 +63,7 @@ describe("concorrência confirmação × limpeza de uploads (Fase 60.3.1)", () =
     produtosRepository = moduleRef.get(ProdutosRepository);
     connection = moduleRef.get(getConnectionToken());
     await garantirItemConfiguracao(moduleRef.get(ConfiguracoesService), "categorias", "Vestidos");
+    for (const cor of ["Azul", "Preto"]) await garantirItemConfiguracao(moduleRef.get(ConfiguracoesService), "cores", cor);
   });
   // Cada cenário começa com o storage falso, os produtos e os registros vazios: o invariante olha o banco inteiro.
   beforeEach(async () => {
@@ -80,13 +81,17 @@ describe("concorrência confirmação × limpeza de uploads (Fase 60.3.1)", () =
 
   const uploads = () => connection.collection<{ _id: string; estado: string; limpezaApos: Date }>("uploads_midia");
 
+  /** Fase 7 — cada produto nasce com a variante `Azul`, dona das imagens enviadas por `enviado`. */
+  const variantePadrao = new Map<string, string>();
   async function novoProduto(): Promise<string> {
     contador += 1;
-    return (await produtosService.criar({ nome: `Produto Concorrência ${contador}`, categoria: "Vestidos", precoCusto: 50, precoVenda: 100, ehNovidade: false }, null)).id;
+    const id = (await produtosService.criar({ nome: `Produto Concorrência ${contador}`, categoria: "Vestidos", precoCusto: 50, precoVenda: 100, ehNovidade: false }, null)).id;
+    variantePadrao.set(id, String((await produtosService.adicionarVariante(id, { cor: "Azul" }, null))._id));
+    return id;
   }
-  /** Solicita pelo serviço real e simula o PUT do cliente. */
-  async function enviado(produtoId: string): Promise<{ uploadId: string; chave: string }> {
-    const { uploadId } = await galeria.solicitarUpload(produtoId, { fileName: "foto.jpg", contentType: "image/jpeg", kind: "image", size: 1024 }, null);
+  /** Solicita pelo serviço real e simula o PUT do cliente. `varianteId`: dona da imagem (padrão: a Azul do produto). */
+  async function enviado(produtoId: string, varianteId = variantePadrao.get(produtoId)!): Promise<{ uploadId: string; chave: string }> {
+    const { uploadId } = await galeria.solicitarUpload(produtoId, { fileName: "foto.jpg", contentType: "image/jpeg", kind: "image", size: 1024, varianteId }, null);
     const chave = storage.ultimaChave();
     storage.enviar(chave, arquivoDoFormato("image/jpeg"), "image/jpeg");
     return { uploadId, chave };
@@ -123,12 +128,13 @@ describe("concorrência confirmação × limpeza de uploads (Fase 60.3.1)", () =
       listarRegistros: () => leitor.listarRegistros(),
       lerRegistro: (id) => leitor.lerRegistro(id),
       produtoExiste: (id) => leitor.produtoExiste(id),
-      buscarReferencia: (id, chave) => leitor.buscarReferencia(id, chave),
+      buscarReferencia: (id, chave, incluirVendas) => leitor.buscarReferencia(id, chave, incluirVendas),
       assumirLimpeza: (id, limite, token, agora) => leitor.assumirLimpeza(id, limite, token, agora),
       recuperarLimpeza: (id, antigo, limite, token, agora) => leitor.recuperarLimpeza(id, antigo, limite, token, agora),
       possuiReserva: (id, token) => leitor.possuiReserva(id, token),
       liberarLimpeza: (id, token) => leitor.liberarLimpeza(id, token),
       marcarDescartado: (id, token) => leitor.marcarDescartado(id, token),
+      marcarObjetoExcluido: (id, agora) => leitor.marcarObjetoExcluido(id, agora),
     };
   }
 
@@ -276,10 +282,12 @@ describe("concorrência confirmação × limpeza de uploads (Fase 60.3.1)", () =
     await invarianteSemReferenciaQuebrada();
   });
 
-  it("confirmação reservada cuja escrita é recusada (variante inexistente) devolve a reserva; a limpeza posterior exclui com segurança", async () => {
+  it("confirmação reservada cuja escrita é recusada (variante removida depois da solicitação) devolve a reserva; a limpeza posterior exclui com segurança", async () => {
     const produtoId = await novoProduto();
-    const { uploadId, chave } = await enviado(produtoId);
-    expect((await erroApi(galeria.confirmarUpload(produtoId, uploadId, { varianteId: new Types.ObjectId().toHexString() }, null))).getStatus()).toBe(400);
+    const preta = String((await produtosService.adicionarVariante(produtoId, { cor: "Preto" }, null))._id);
+    const { uploadId, chave } = await enviado(produtoId, preta);
+    await produtosService.removerVariante(produtoId, preta, null);
+    expect((await erroApi(galeria.confirmarUpload(produtoId, uploadId, {}, null))).getStatus()).toBe(409);
     expect(await estado(uploadId)).toBe("pendente");
     expect(await limpar({ agora: new Date(Date.now() + DOIS_DIAS) })).toContain(`[EXCLUIDO_E_DESCARTADO] upload ${uploadId}`);
     expect(storage.exclusoes).toEqual([chave]);

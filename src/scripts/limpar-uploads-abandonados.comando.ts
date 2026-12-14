@@ -43,8 +43,11 @@ import { ComandoLimpezaUploadsModule, LeitorLimpezaUploads, type RegistroUpload 
  * trocando o token por escrita condicional. A execução antiga, se ainda estiver viva, perde a posse: suas
  * transições exigem o token antigo e ela confere a posse imediatamente antes de excluir. No pior caso ela ainda
  * exclui um objeto que, pelo argumento acima, nenhuma confirmação pode ter referenciado desde a primeira reserva.
- * Limite (fora do protocolo): uma URL colada à mão em `variante.foto`/`video` não passa pela reserva; a limpeza a
- * procura antes de excluir, mas não há como bloqueá-la atomicamente.
+ *
+ * Fase 7 — EXCLUSÕES PENDENTES: um registro `removido` sem `objetoExcluidoEm` é uma mídia que saiu da galeria (pelo
+ * `DELETE` ou por substituição) cujo arquivo o storage não conseguiu excluir na hora. Um `removido` nunca volta a ser
+ * confirmável, então basta conferir que nenhum produto referencia a mídia e que a chave é do próprio produto;
+ * [apply] `DeleteObject` → `objetoExcluidoEm`.
  */
 
 const ENTRADA_LOCAL_ESPERADA = "src/scripts/limpar-uploads-abandonados.ts";
@@ -162,7 +165,16 @@ export function validarAmbiente(opcoes: OpcoesComando, uri: string | undefined, 
 export interface ContextoLimpeza {
   leitor: Pick<
     LeitorLimpezaUploads,
-    "listarRegistros" | "lerRegistro" | "produtoExiste" | "buscarReferencia" | "assumirLimpeza" | "recuperarLimpeza" | "possuiReserva" | "liberarLimpeza" | "marcarDescartado"
+    | "listarRegistros"
+    | "lerRegistro"
+    | "produtoExiste"
+    | "buscarReferencia"
+    | "assumirLimpeza"
+    | "recuperarLimpeza"
+    | "possuiReserva"
+    | "liberarLimpeza"
+    | "marcarDescartado"
+    | "marcarObjetoExcluido"
   >;
   /** `null` = storage não configurado (só possível no dry-run): objetos ficam "não verificados". */
   storage: Pick<MediaStorage, "inspecionarObjeto" | "excluirObjeto"> | null;
@@ -219,7 +231,11 @@ export type Desfecho =
   | "descartado_ausente"
   | "falha_exclusao"
   | "falha_atualizacao"
-  | "conflito";
+  | "conflito"
+  /** Fase 7 — exclusões de arquivo pendentes (registros `removido` sem `objetoExcluidoEm`). */
+  | "seria_concluida_exclusao_pendente"
+  | "exclusao_pendente_concluida"
+  | "chave_fora_do_produto";
 
 interface ResultadoRegistro {
   registro: RegistroUpload;
@@ -362,7 +378,45 @@ async function processarRegistro(contexto: ContextoLimpeza, registro: RegistroUp
     : resultado("descartado_ausente", `objeto já ausente; registro descartado${final.nota}`, false);
 }
 
+/**
+ * Fase 7 — conclui (ou prevê) a exclusão do arquivo de um registro `removido`. Nunca lança. Recusa chave que não
+ * esteja sob `products/{produtoId}/` e preserva o arquivo se algum produto ainda referenciar a mídia.
+ */
+async function processarExclusaoPendente(contexto: ContextoLimpeza, registro: RegistroUpload, execucao: ExecucaoAutorizada, agora: Date): Promise<ResultadoRegistro> {
+  const resultado = (desfecho: Desfecho, detalhe: string, objetoExistia: boolean | null = null, excluido = false): ResultadoRegistro => ({
+    registro,
+    desfecho,
+    objetoExistia,
+    excluido,
+    recuperado: false,
+    detalhe: `[exclusão pendente] ${detalhe}`,
+  });
+  if (!registro.chave.startsWith(`products/${String(registro.produtoId)}/`)) {
+    return resultado("chave_fora_do_produto", "a chave não pertence ao produto do registro: nada excluído (análise manual)");
+  }
+  try {
+    const referencia = await contexto.leitor.buscarReferencia(registro._id, registro.chave, false);
+    if (referencia) return resultado("preservado_referencia", `mídia ainda referenciada por ${referencia}: arquivo preservado (inconsistência a analisar)`);
+  } catch (erro) {
+    return resultado("falha_consulta", `falha ao procurar referências (${descreverErro(erro, execucao.uri)})`);
+  }
+  if (!contexto.storage) return resultado("nao_verificado", "storage não configurado: objeto não verificado");
+  if (execucao.modo === "dry-run") return resultado("seria_concluida_exclusao_pendente", "o arquivo seria excluído do storage e a exclusão registrada");
+  try {
+    await contexto.storage.excluirObjeto(registro.chave);
+  } catch (erro) {
+    return resultado("falha_exclusao", `falha ao excluir o objeto — continua pendente (${descreverErro(erro, execucao.uri)})`);
+  }
+  try {
+    await contexto.leitor.marcarObjetoExcluido(registro._id, agora);
+  } catch (erro) {
+    return resultado("falha_atualizacao", `objeto excluído, mas falha ao registrar a exclusão (${descreverErro(erro, execucao.uri)}); a próxima execução conclui`, null, true);
+  }
+  return resultado("exclusao_pendente_concluida", "arquivo excluído do storage e exclusão registrada", null, true);
+}
+
 const DESFECHOS_PARA_ANALISE = new Set<Desfecho>([
+  "chave_fora_do_produto",
   "preservado_referencia",
   "falha_consulta",
   "falha_leitura_storage",
@@ -385,7 +439,7 @@ function relatar(escrever: (linha: string) => void, execucao: ExecucaoAutorizada
   escrever(`  Banco selecionado: ${execucao.banco}`);
   escrever(`  Modo: ${execucao.modo}`);
   escrever(`  Registros analisados: ${analisados}`);
-  escrever(`  Fora do escopo (confirmado, removido ou descartado — nunca tocados): ${contar("fora_de_escopo")}`);
+  escrever(`  Fora do escopo (confirmado, descartado ou removido com o arquivo já excluído — nunca tocados): ${contar("fora_de_escopo")}`);
   escrever(`  Em confirmação (reserva da confirmação — nunca tocados): ${contar("em_confirmacao")}`);
   escrever(`  Confirmações interrompidas (em confirmação após o prazo — análise manual, nunca excluídas): ${contar("confirmacao_interrompida")}`);
   escrever(`  Limpezas em andamento em outra execução (reserva com menos de ${PRAZO_RECUPERACAO_LIMPEZA_MS / 60_000} min — não tocadas): ${contar("limpeza_em_andamento")}`);
@@ -405,6 +459,10 @@ function relatar(escrever: (linha: string) => void, execucao: ExecucaoAutorizada
   escrever(`  Falhas de exclusão: ${contar("falha_exclusao")}`);
   escrever(`  Falhas ao marcar o registro: ${contar("falha_atualizacao")}`);
   escrever(`  Conflitos concorrentes: ${contar("conflito")}`);
+  escrever(
+    `  Exclusões de arquivo pendentes (mídias removidas da galeria): ${aplicar ? `concluídas ${contar("exclusao_pendente_concluida")}` : `seriam concluídas ${contar("seria_concluida_exclusao_pendente")}`}; ` +
+      `chaves fora do produto ${contar("chave_fora_do_produto")}`,
+  );
   escrever(aplicar ? "  Registros de uploads_midia nunca são apagados." : "  Dry-run: nenhuma escrita ocorreu no MongoDB nem no storage.");
   return resultados.some((item) => DESFECHOS_PARA_ANALISE.has(item.desfecho)) ? CODIGOS_DE_SAIDA.intervencaoNecessaria : CODIGOS_DE_SAIDA.sucesso;
 }
@@ -463,6 +521,8 @@ export async function executarComando(dependencias: DependenciasComando): Promis
             ? { ...base, desfecho: "confirmacao_interrompida", detalhe: "em confirmação após o prazo: objeto nunca excluído; reconciliar com uma nova confirmação ou analisar" }
             : { ...base, desfecho: "em_confirmacao" },
         );
+      } else if (registro.estado === "removido" && !registro.objetoExcluidoEm) {
+        resultados.push(await processarExclusaoPendente(contexto, registro, execucao, agora));
       } else resultados.push({ ...base, desfecho: "fora_de_escopo" });
     }
     return relatar(escrever, execucao, resultados, registros.length);

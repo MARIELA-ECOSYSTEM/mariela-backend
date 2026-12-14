@@ -236,8 +236,8 @@ invalida o backup se houver mudança durante a coleta. Escritores que gravam dir
   `falha_recuperavel` com retry vencido ou em até 60 min (o worker poderia escrever durante o dump); vendas
   `em_pagamento` e linhas `requer_intervencao` são registradas.
 - **O backup não desliga o worker, não para a API e não bloqueia nada.** Scripts administrativos (`seed-admin`,
-  `desativar-admin`, `reset-admin-password`, `limpar-uploads-abandonados`, `processar-remocoes-pendentes`,
-  `migrar-midias-legadas`) e integrações não podem rodar na janela — responsabilidade do operador (o backup só detecta
+  `desativar-admin`, `reset-admin-password`, `limpar-uploads-abandonados`, `processar-remocoes-pendentes`)
+  e integrações não podem rodar na janela — responsabilidade do operador (o backup só detecta
   as escritas que eles deixarem).
 
 ## Retenção

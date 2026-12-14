@@ -6,7 +6,7 @@ import { ApiException } from "../../common/exceptions/api.exception.js";
 import type { Configuration } from "../../config/configuration.js";
 import { ProdutosRepository } from "../produtos/produtos.repository.js";
 import type { ProdutoDocument } from "../produtos/schemas/produto.schema.js";
-import { idImagemPrincipal, midiasOrdenadas } from "../produtos/utils/midias.util.js";
+import { idPrincipalDaVariante, imagensDaVariante, midiasOrdenadas } from "../produtos/utils/midias.util.js";
 import type { ConfirmarUploadDto, SolicitarUploadGaleriaDto } from "./dto/galeria.dto.js";
 import { exigirBaseUrlPublica } from "./media-config.util.js";
 import { assinaturaDoFormatoConfere, validarArquivoDeclarado } from "./media-validacao.util.js";
@@ -14,7 +14,7 @@ import {
   BYTES_ASSINATURA_FORMATO,
   CACHE_CONTROL_MIDIA,
   EXPIRACAO_UPLOAD_SEGUNDOS,
-  LIMITE_MIDIAS_POR_PRODUTO,
+  LIMITE_MIDIAS_GALERIA,
   MEDIA_STORAGE,
   PRAZO_LIMPEZA_UPLOAD_MS,
   PREFIXO_CHAVE_PRODUTOS,
@@ -30,15 +30,29 @@ import { ValidadorMidiaService } from "./validacao/validador-midia.service.js";
 /** Elemento de `Produto.midias` (subdocumento serializado com `id` no lugar de `_id`). */
 export type MidiaSubdocumento = ProdutoDocument["midias"][number];
 
-export interface GaleriaResposta {
-  /** Mídias ativas pela `ordem`. */
-  midias: MidiaSubdocumento[];
-  /** Imagem principal efetiva: a marcada, ou a primeira imagem pela ordem; `null` sem imagens. */
+/** Fase 7 — principal efetiva de cada variante (todas as variantes do produto, na ordem delas). */
+export interface PrincipalDaVariante {
+  varianteId: string;
+  /** A marcada ou a primeira imagem da variante pela ordem; `null` se a variante não tem imagens. */
   midiaPrincipalId: string | null;
+}
+
+export interface GaleriaResposta {
+  /** Mídias ativas: imagens variante a variante (na ordem de cada galeria) e, por último, o vídeo do produto. */
+  midias: MidiaSubdocumento[];
+  variantes: PrincipalDaVariante[];
 }
 
 export interface ConfirmacaoResposta extends GaleriaResposta {
   midia: MidiaSubdocumento;
+}
+
+/**
+ * Fase 7 — resposta do `DELETE`. `arquivoPendente: true` = a mídia já saiu da galeria, mas a exclusão do arquivo no
+ * storage falhou; repetir o `DELETE` (ou rodar `midias:limpar-abandonadas`) conclui a exclusão. Nunca silencioso.
+ */
+export interface RemocaoResposta extends GaleriaResposta {
+  arquivoPendente: boolean;
 }
 
 const ROTULO_ESTADO: Record<EstadoUploadMidia, string> = {
@@ -52,6 +66,8 @@ const ROTULO_ESTADO: Record<EstadoUploadMidia, string> = {
 
 const MENSAGEM_MIDIA_NAO_ENCONTRADA = "Mídia não encontrada neste produto.";
 const MENSAGEM_TIPO_SUBSTITUICAO = "A substituição precisa ser do mesmo tipo: imagem por imagem, vídeo por vídeo.";
+const MENSAGEM_VARIANTE_SUBSTITUICAO = "A substituição precisa ser na mesma variante da imagem substituída.";
+const MENSAGEM_VARIANTE_NAO_ENCONTRADA = "Variante não encontrada neste produto.";
 
 function rotuloDoTipo(tipo: TipoMidia, quantidade: number): string {
   if (tipo === "image") return quantidade === 1 ? "imagem" : "imagens";
@@ -68,24 +84,30 @@ function encontrarMidiaOuFalhar(produto: ProdutoDocument, midiaId: string): Midi
   return midia;
 }
 
-function garantirVarianteDoProduto(produto: ProdutoDocument, varianteId: string): void {
-  if (!produto.variantes.some((variante) => String(variante._id) === varianteId)) {
-    throw ApiException.validation("Variante não encontrada neste produto.", [{ field: "varianteId", message: "Variante não encontrada neste produto." }]);
-  }
+function encontrarVariante(produto: ProdutoDocument, varianteId: string) {
+  return produto.variantes.find((variante) => String(variante._id) === varianteId) ?? null;
 }
 
 function erroDeValidacao(campo: string, mensagem: string): ApiException {
   return ApiException.validation(mensagem, [{ field: campo, message: mensagem }]);
 }
 
+/** Imagens da galeria de uma variante, ou o vídeo do produto (`varianteId: null`). */
+function midiasDoEscopo(produto: ProdutoDocument, tipo: TipoMidia, varianteId: string | null): MidiaSubdocumento[] {
+  if (tipo === "image") return varianteId ? imagensDaVariante(produto.midias, varianteId) : [];
+  return produto.midias.filter((midia) => midia.tipo === "video");
+}
+
 /**
- * Fase 60.1 — galeria de mídia do produto (`Produto.midias`/`midiaPrincipalId`) e ciclo de vida dos uploads
- * (`uploads_midia`). O backend é a autoridade da associação: o cliente nunca envia URL nem chave, só `uploadId`.
+ * Galeria de mídia do produto (`Produto.midias`) e ciclo de vida dos uploads (`uploads_midia`). Fase 7 — cada
+ * IMAGEM pertence a uma variante (galeria por variante: ordem, principal e limite próprios); o vídeo é do produto.
+ * O backend é a autoridade da associação: o cliente nunca envia URL nem chave, só `uploadId`, e a variante fica
+ * fixada na solicitação.
  *
  * Toda mutação do produto passa por `ProdutosRepository.salvarComRetentativa` (concorrência otimista pelo `__v`,
- * 409 ao esgotar) e acontece numa ÚNICA escrita do documento — nenhuma transação multi-documento. A coerência
- * entre o produto e `uploads_midia` segue uma regra só: o produto é a verdade, e o registro de upload é
- * ajustado DEPOIS, por transições condicionais idempotentes, reconciliáveis por uma nova chamada.
+ * 409 ao esgotar) e acontece numa ÚNICA escrita do documento. A coerência com `uploads_midia` e com o R2 segue uma
+ * regra só: o produto é a verdade; o registro de upload e o objeto no storage são ajustados DEPOIS, por transições
+ * condicionais idempotentes, reconciliáveis por uma nova chamada.
  */
 @Injectable()
 export class GaleriaService {
@@ -99,7 +121,7 @@ export class GaleriaService {
     private readonly validador: ValidadorMidiaService,
   ) {}
 
-  /** Fase 22.8.9.9 — fila por `${produtoId}:${tipo}` da reserva de vaga na solicitação (ver `emFilaDaGaleria`). */
+  /** Fila por escopo (`produto:tipo:variante`) da reserva de vaga na solicitação (ver `emFilaDaGaleria`). */
   private readonly filasDaGaleria = new Map<string, Promise<void>>();
 
   /**
@@ -110,22 +132,33 @@ export class GaleriaService {
     exigirBaseUrlPublica(this.configService);
     const produto = await this.produtosRepository.encontrarPorIdOuFalhar(produtoId);
     const { extensao } = validarArquivoDeclarado(dto);
-    // Fase 60.1.1 — substituição: o alvo precisa ser uma mídia ATIVA deste produto e do MESMO tipo; ela não conta no
-    // limite (sai na mesma escrita que a nova entra). Upload novo continua contando uma mídia a mais.
+
+    // Fase 7 — imagem: variante obrigatória e do PRÓPRIO produto; vídeo: do produto, nunca de uma variante.
+    const varianteId = dto.kind === "image" ? (dto.varianteId ?? null) : null;
+    if (dto.kind === "video" && dto.varianteId) throw erroDeValidacao("varianteId", "Vídeos são do produto e não podem ser associados a uma variante.");
+    if (dto.kind === "image" && (!varianteId || !encontrarVariante(produto, varianteId))) {
+      throw erroDeValidacao("varianteId", MENSAGEM_VARIANTE_NAO_ENCONTRADA);
+    }
+
+    // Substituição: o alvo precisa ser uma mídia ATIVA deste produto, do MESMO tipo e (imagem) da MESMA variante. Ela
+    // não conta no limite (sai na mesma escrita que a nova entra).
     const substituiMidiaId = dto.substituiMidiaId ?? null;
     if (substituiMidiaId) {
       const antiga = produto.midias.find((midia) => midia._id === substituiMidiaId);
       if (!antiga) throw ApiException.notFound("Mídia a substituir não encontrada neste produto.");
       if (antiga.tipo !== dto.kind) throw erroDeValidacao("substituiMidiaId", MENSAGEM_TIPO_SUBSTITUICAO);
+      if (dto.kind === "image" && String(antiga.varianteId) !== varianteId) throw erroDeValidacao("substituiMidiaId", MENSAGEM_VARIANTE_SUBSTITUICAO);
     }
+
     const uploadId = randomUUID();
+    // Chave 100% controlada pelo backend: produto + UUID novo + extensão canônica (nunca o nome original).
     const chave = `${PREFIXO_CHAVE_PRODUTOS}/${produto.id}/${uploadId}.${extensao}`;
-    // Fase 22.8.9.9 — "conferir vagas" e "registrar o pendente" acontecem juntos, em fila por produto e tipo: duas
-    // solicitações simultâneas nunca contam a mesma vaga livre (cada uma vê o registro da anterior). A fila é deste
-    // processo; com mais de uma instância, a garantia final continua sendo a revalidação atômica na confirmação.
-    await this.emFilaDaGaleria(`${produto.id}:${dto.kind}`, async () => {
+    const varianteObjectId = varianteId ? new Types.ObjectId(varianteId) : null;
+    // "Conferir vagas" e "registrar o pendente" acontecem juntos, em fila por escopo: duas solicitações simultâneas
+    // nunca contam a mesma vaga livre. A fila é deste processo; a garantia final é a revalidação na confirmação.
+    await this.emFilaDaGaleria(`${produto.id}:${dto.kind}:${varianteId ?? "produto"}`, async () => {
       const atual = await this.produtosRepository.encontrarPorIdOuFalhar(produtoId);
-      await this.garantirVagaNaSolicitacao(atual, dto.kind, substituiMidiaId);
+      await this.garantirVagaNaSolicitacao(atual, dto.kind, varianteId, substituiMidiaId);
       const agora = Date.now();
       await this.uploadsRepository.criar({
         _id: uploadId,
@@ -136,6 +169,7 @@ export class GaleriaService {
         tamanho: dto.size,
         nomeOriginal: dto.fileName.trim(),
         substituiMidiaId,
+        varianteId: varianteObjectId,
         criadoPor: usuarioId,
         criadoEm: new Date(agora),
         urlExpiraEm: new Date(agora + EXPIRACAO_UPLOAD_SEGUNDOS * 1000),
@@ -167,26 +201,19 @@ export class GaleriaService {
   }
 
   /**
-   * Confirma um upload e inclui a mídia na galeria. Ordem: registro do produto → produto ativo → reconciliação
-   * (o produto já referencia o `uploadId`) → estado `pendente` → prazo → objeto no storage (existência, tamanho,
-   * `Content-Type`) → assinatura real do formato → conteúdo completo (ETag) → validação estrutural e decodificação
-   * (Fase 60.4.3.4.1, subprocesso isolado) → escrita atômica do produto (variante, limite, substituição e principal
-   * validados DENTRO da mutação) → registro `confirmado`. Qualquer recusa ou falha antes da escrita deixa o registro
-   * `pendente` e a galeria intacta.
-   *
-   * Falhas parciais: qualquer erro antes da escrita do produto deixa o registro `pendente` (nova tentativa
-   * possível); se o produto foi gravado mas o registro não, a resposta é sucesso e a próxima confirmação reconcilia.
-   * O registro só vira `confirmado` depois de o produto comprovadamente referenciar a mídia.
-   *
-   * Fase 60.3.1 — a escrita do produto só acontece segurando a reserva `confirmando` (ver `gravarComReserva`),
-   * excludente com a reserva `limpando` da limpeza de uploads abandonados.
+   * Confirma um upload e inclui a mídia na galeria da variante registrada. Ordem: registro do produto → produto
+   * ativo → reconciliação (o produto já referencia o `uploadId`) → estado `pendente` → prazo → objeto no storage
+   * (existência, tamanho, `Content-Type`) → assinatura real do formato → conteúdo completo (ETag) → validação
+   * estrutural e decodificação (subprocesso isolado) → reserva `confirmando` → escrita atômica do produto (variante,
+   * limite, substituição e principal validados DENTRO da mutação) → registro `confirmado` → exclusão do arquivo
+   * substituído. Qualquer recusa ou falha antes da escrita deixa o registro `pendente` e a galeria intacta.
    */
   async confirmarUpload(produtoId: string, uploadId: string, dto: ConfirmarUploadDto, usuarioId: string | null): Promise<ConfirmacaoResposta> {
     const registro = await this.uploadsRepository.encontrarPorId(uploadId);
     if (!registro || String(registro.produtoId) !== produtoId) throw ApiException.notFound("Upload não encontrado para este produto.");
 
-    // Fase 60.1.1 — a intenção registrada na SOLICITAÇÃO é a fonte de verdade da substituição. O corpo pode repeti-la,
-    // nunca trocá-la nem introduzi-la (registros anteriores, sem o campo, valem como "sem substituição").
+    // A intenção registrada na SOLICITAÇÃO é a fonte de verdade da substituição. O corpo pode repeti-la, nunca
+    // trocá-la nem introduzi-la.
     const alvo = registro.substituiMidiaId ?? null;
     if (dto.substituiMidiaId !== undefined && dto.substituiMidiaId !== alvo) {
       throw ApiException.conflict(
@@ -210,15 +237,18 @@ export class GaleriaService {
     if (registro.estado === "pendente" && Date.now() > registro.limpezaApos.getTime()) {
       throw ApiException.conflict("Upload expirado. Solicite um novo upload.");
     }
-    if (registro.tipo === "video" && dto.varianteId) throw erroDeValidacao("varianteId", "Vídeos não podem ser associados a uma variante.");
     if (registro.tipo === "video" && dto.principal) throw erroDeValidacao("principal", "Somente imagens podem ser a imagem principal.");
+    const varianteId = registro.varianteId ? String(registro.varianteId) : null;
+    if (registro.tipo === "image" && !varianteId) {
+      // Registro sem variante (anterior à Fase 7): não há galeria de destino — um novo upload resolve.
+      throw ApiException.conflict("Este upload não tem variante registrada. Solicite um novo upload para a variante desejada.");
+    }
 
     const baseUrl = exigirBaseUrlPublica(this.configService);
     await this.verificarObjeto(registro);
 
-    // Fase 60.3.1 — RESERVA atômica antes de gravar o produto. As verificações acima são assíncronas (storage) e o
-    // estado lido no início pode estar velho: só a reserva (escrita condicional, mesmo documento que a limpeza
-    // reserva) decide. Se a limpeza assumiu o registro (`limpando`) ou ele venceu, nenhuma escrita no produto acontece.
+    // RESERVA atômica antes de gravar o produto: as verificações acima são assíncronas e o estado lido no início pode
+    // estar velho. Se a limpeza assumiu o registro (`limpando`) ou ele venceu, nenhuma escrita no produto acontece.
     const tokenReserva = randomUUID();
     if (!(await this.uploadsRepository.reservarParaConfirmacao(uploadId, tokenReserva, new Date()))) {
       const atual = await this.produtosRepository.encontrarPorIdOuFalhar(produtoId);
@@ -231,55 +261,59 @@ export class GaleriaService {
     }
 
     const agora = new Date();
-    const desfecho: { substituida: string | null } = { substituida: null };
-    const salvo = await this.gravarComReserva(uploadId, tokenReserva, () => this.produtosRepository.salvarComRetentativa(produtoId, (documento) => {
-      desfecho.substituida = null;
-      // Uma confirmação concorrente do mesmo upload já gravou: nada a fazer (nunca duplica).
-      if (contemMidia(documento, uploadId)) return;
+    const desfecho: { substituida: { id: string; chave: string } | null } = { substituida: null };
+    const salvo = await this.gravarComReserva(uploadId, tokenReserva, () =>
+      this.produtosRepository.salvarComRetentativa(produtoId, (documento) => {
+        desfecho.substituida = null;
+        // Uma confirmação concorrente do mesmo upload já gravou: nada a fazer (nunca duplica).
+        if (contemMidia(documento, uploadId)) return;
 
-      let ordem = documento.midias.reduce((maior, midia) => Math.max(maior, midia.ordem + 1), 0);
-      let varianteId = dto.varianteId ?? null;
-      let principal = dto.principal === true;
-      let antiga: MidiaSubdocumento | null = null;
+        // A variante pode ter sido removida entre a solicitação e a confirmação: a imagem não tem mais destino.
+        const variante = varianteId ? encontrarVariante(documento, varianteId) : null;
+        if (registro.tipo === "image" && !variante) throw ApiException.conflict("A variante desta imagem não existe mais. Solicite um novo upload.");
 
-      if (alvo) {
-        // Revalidado DENTRO da mutação: o alvo pode ter sido removido (ou já substituído por outro upload) depois da
-        // solicitação. Erro controlado, galeria intacta, registro pendente.
-        antiga = documento.midias.find((midia) => midia._id === alvo) ?? null;
-        if (!antiga) throw ApiException.conflict("A mídia a ser substituída não está mais na galeria. Solicite um novo upload.");
-        if (antiga.tipo !== registro.tipo) throw ApiException.conflict(MENSAGEM_TIPO_SUBSTITUICAO);
-        ordem = antiga.ordem;
-        if (dto.varianteId === undefined) varianteId = antiga.varianteId ? String(antiga.varianteId) : null;
-        if (documento.midiaPrincipalId === antiga._id && registro.tipo === "image") principal = true;
-      }
+        const doEscopo = midiasDoEscopo(documento, registro.tipo, varianteId);
+        let ordem = doEscopo.reduce((maior, midia) => Math.max(maior, midia.ordem + 1), 0);
+        let principal = dto.principal === true;
+        let antiga: MidiaSubdocumento | null = null;
 
-      if (registro.tipo === "video" && varianteId) throw erroDeValidacao("varianteId", "Vídeos não podem ser associados a uma variante.");
-      if (varianteId) garantirVarianteDoProduto(documento, varianteId);
-      this.garantirLimite(documento, registro.tipo, antiga?._id ?? null);
+        if (alvo) {
+          // Revalidado DENTRO da mutação: o alvo pode ter sido removido (ou já substituído) depois da solicitação.
+          antiga = documento.midias.find((midia) => midia._id === alvo) ?? null;
+          if (!antiga) throw ApiException.conflict("A mídia a ser substituída não está mais na galeria. Solicite um novo upload.");
+          if (antiga.tipo !== registro.tipo) throw ApiException.conflict(MENSAGEM_TIPO_SUBSTITUICAO);
+          if (registro.tipo === "image" && String(antiga.varianteId) !== varianteId) throw ApiException.conflict(MENSAGEM_VARIANTE_SUBSTITUICAO);
+          ordem = antiga.ordem;
+          if (variante && variante.midiaPrincipalId === antiga._id) principal = true;
+        }
 
-      if (antiga) {
-        if (documento.midiaPrincipalId === antiga._id) documento.midiaPrincipalId = null;
-        documento.midias.pull({ _id: antiga._id });
-        desfecho.substituida = antiga._id;
-      }
-      documento.midias.push({
-        _id: uploadId,
-        tipo: registro.tipo,
-        chave: registro.chave,
-        url: `${baseUrl}/${registro.chave}`,
-        contentType: registro.contentType,
-        tamanho: registro.tamanho,
-        nomeOriginal: registro.nomeOriginal,
-        origem: "upload",
-        varianteId: varianteId ? new Types.ObjectId(varianteId) : null,
-        ordem,
-        criadoEm: agora,
-        criadoPor: usuarioId,
-      });
-      if (principal) documento.midiaPrincipalId = uploadId;
-    }));
+        this.garantirLimite(doEscopo.length, registro.tipo, antiga?._id ?? null);
 
-    await this.concluirRegistros(produtoId, uploadId, desfecho.substituida, false);
+        if (antiga) {
+          if (variante && variante.midiaPrincipalId === antiga._id) variante.midiaPrincipalId = null;
+          documento.midias.pull({ _id: antiga._id });
+          desfecho.substituida = { id: antiga._id, chave: antiga.chave };
+        }
+        documento.midias.push({
+          _id: uploadId,
+          tipo: registro.tipo,
+          chave: registro.chave,
+          url: `${baseUrl}/${registro.chave}`,
+          contentType: registro.contentType,
+          tamanho: registro.tamanho,
+          nomeOriginal: registro.nomeOriginal,
+          varianteId: registro.tipo === "image" ? registro.varianteId : null,
+          ordem,
+          criadoEm: agora,
+          criadoPor: usuarioId,
+        });
+        if (principal && variante) variante.midiaPrincipalId = uploadId;
+      }),
+    );
+
+    await this.concluirRegistros(produtoId, uploadId, desfecho.substituida?.id ?? null, false);
+    // O arquivo substituído saiu da galeria nesta escrita: o objeto também sai do storage (pendência registrada se falhar).
+    if (desfecho.substituida) await this.excluirArquivo(produtoId, desfecho.substituida.id, desfecho.substituida.chave);
     return this.respostaConfirmacao(salvo, uploadId);
   }
 
@@ -287,69 +321,91 @@ export class GaleriaService {
     return this.galeria(await this.produtosRepository.encontrarPorIdOuFalhar(produtoId));
   }
 
-  async associarVariante(produtoId: string, midiaId: string, varianteId: string | null): Promise<GaleriaResposta> {
-    const salvo = await this.produtosRepository.salvarComRetentativa(produtoId, (documento) => {
-      const midia = encontrarMidiaOuFalhar(documento, midiaId);
-      if (midia.tipo !== "image") throw erroDeValidacao("varianteId", "Somente imagens podem ser associadas a uma variante.");
-      if (varianteId) garantirVarianteDoProduto(documento, varianteId);
-      midia.varianteId = varianteId ? new Types.ObjectId(varianteId) : null;
-    });
-    return this.galeria(salvo);
-  }
-
+  /** A imagem passa a ser a principal da variante a que pertence (só da própria galeria). */
   async definirPrincipal(produtoId: string, midiaId: string): Promise<GaleriaResposta> {
     const salvo = await this.produtosRepository.salvarComRetentativa(produtoId, (documento) => {
       const midia = encontrarMidiaOuFalhar(documento, midiaId);
       if (midia.tipo !== "image") throw erroDeValidacao("midiaId", "Somente imagens podem ser a imagem principal.");
-      documento.midiaPrincipalId = midiaId;
+      const variante = midia.varianteId ? encontrarVariante(documento, String(midia.varianteId)) : null;
+      if (!variante) throw ApiException.conflict("A imagem não pertence a nenhuma variante deste produto.");
+      variante.midiaPrincipalId = midiaId;
     });
     return this.galeria(salvo);
   }
 
-  /** `midiaIds` precisa ser exatamente o conjunto atual da galeria (conferido dentro da mutação); `ordem` = posição na lista. */
-  async reordenar(produtoId: string, midiaIds: string[]): Promise<GaleriaResposta> {
+  /** `midiaIds` precisa ser exatamente o conjunto atual das imagens DA VARIANTE (conferido dentro da mutação). */
+  async reordenar(produtoId: string, varianteId: string, midiaIds: string[]): Promise<GaleriaResposta> {
     if (new Set(midiaIds).size !== midiaIds.length) {
-      throw ApiException.validation("A lista de mídias contém ids repetidos.", [{ field: "midiaIds", message: "A lista de mídias contém ids repetidos." }]);
+      throw erroDeValidacao("midiaIds", "A lista de mídias contém ids repetidos.");
     }
     const salvo = await this.produtosRepository.salvarComRetentativa(produtoId, (documento) => {
-      const atuais = new Set(documento.midias.map((midia) => midia._id));
-      if (midiaIds.length !== atuais.size || midiaIds.some((id) => !atuais.has(id))) {
-        const mensagem = "A lista deve conter exatamente todas as mídias atuais da galeria, sem ausentes nem adicionais.";
-        throw ApiException.validation(mensagem, [{ field: "midiaIds", message: mensagem }]);
+      if (!encontrarVariante(documento, varianteId)) throw erroDeValidacao("varianteId", MENSAGEM_VARIANTE_NAO_ENCONTRADA);
+      const atuais = imagensDaVariante(documento.midias, varianteId);
+      const idsAtuais = new Set(atuais.map((midia) => midia._id));
+      if (midiaIds.length !== idsAtuais.size || midiaIds.some((id) => !idsAtuais.has(id))) {
+        throw erroDeValidacao("midiaIds", "A lista deve conter exatamente todas as imagens atuais da variante, sem ausentes nem de outras variantes.");
       }
-      for (const midia of documento.midias) midia.ordem = midiaIds.indexOf(midia._id);
+      for (const midia of atuais) midia.ordem = midiaIds.indexOf(midia._id);
     });
     return this.galeria(salvo);
   }
 
   /**
-   * Tira a mídia da galeria (e da principal, se for o caso) numa escrita só; depois marca o registro `removido`.
-   * O objeto no R2 NÃO é apagado. Mídia legada (sem registro) é removida do mesmo jeito — a marcação não encontra
-   * nada e não faz nada. Se a remoção anterior gravou o produto mas falhou ao marcar o registro, repetir o DELETE
-   * conclui essa marcação.
+   * Tira a mídia da galeria (e da principal da variante) numa escrita só; marca o registro `removido`; e EXCLUI o
+   * objeto do storage. Falha no storage depois da escrita = `arquivoPendente: true` (a mídia já saiu da galeria).
+   * Repetir o `DELETE` de uma mídia que já saiu retoma a exclusão pendente do arquivo (idempotente).
    */
-  async remover(produtoId: string, midiaId: string): Promise<GaleriaResposta> {
+  async remover(produtoId: string, midiaId: string): Promise<RemocaoResposta> {
     const produto = await this.produtosRepository.encontrarPorIdOuFalhar(produtoId);
     if (!contemMidia(produto, midiaId)) {
-      if (await this.uploadsRepository.marcarRemovidoSeConfirmado(midiaId, produtoId, new Date())) return this.galeria(produto);
-      throw ApiException.notFound(MENSAGEM_MIDIA_NAO_ENCONTRADA);
+      // Retomada: a mídia já saiu da galeria antes. Conclui a marcação e/ou a exclusão do arquivo, se pendentes.
+      await this.uploadsRepository.marcarRemovidoSeConfirmado(midiaId, produtoId, new Date());
+      const registro = await this.uploadsRepository.encontrarPorId(midiaId);
+      if (!registro || String(registro.produtoId) !== produtoId || registro.estado !== "removido") {
+        throw ApiException.notFound(MENSAGEM_MIDIA_NAO_ENCONTRADA);
+      }
+      const arquivoPendente = registro.objetoExcluidoEm ? false : await this.excluirArquivo(produtoId, registro._id, registro.chave);
+      return { ...this.galeria(produto), arquivoPendente };
     }
 
+    let chave = "";
     const salvo = await this.produtosRepository.salvarComRetentativa(produtoId, (documento) => {
-      encontrarMidiaOuFalhar(documento, midiaId);
-      if (documento.midiaPrincipalId === midiaId) documento.midiaPrincipalId = null;
+      const midia = encontrarMidiaOuFalhar(documento, midiaId);
+      chave = midia.chave;
+      const variante = midia.varianteId ? encontrarVariante(documento, String(midia.varianteId)) : null;
+      if (variante && variante.midiaPrincipalId === midiaId) variante.midiaPrincipalId = null;
       documento.midias.pull({ _id: midiaId });
     });
     await this.tolerarFalha("marcar upload como removido", midiaId, () => this.uploadsRepository.marcarRemovido(midiaId, new Date()));
-    return this.galeria(salvo);
+    const arquivoPendente = await this.excluirArquivo(produtoId, midiaId, chave);
+    return { ...this.galeria(salvo), arquivoPendente };
   }
 
   /**
-   * Fase 60.3.1 — executa a escrita do produto segurando a reserva de confirmação. Se a escrita for RECUSADA com
-   * certeza (erro de domínio: validação, limite, mídia substituída sumiu, produto inexistente, concorrência
-   * esgotada — todos antes de qualquer gravação), a reserva volta a `pendente` (só pelo dono, via token). Qualquer
-   * outro erro (ex.: rede, sem saber se a gravação aconteceu) mantém `confirmando`: a limpeza nunca o toca, e a
-   * próxima confirmação reentra e reconcilia — preferimos um registro preso a arriscar excluir uma mídia gravada.
+   * Fase 7 — exclui o objeto de uma mídia que JÁ saiu da galeria e registra a exclusão. Devolve `true` quando a
+   * exclusão ficou PENDENTE (falha do storage). Proteção: só exclui chaves do próprio produto
+   * (`products/{produtoId}/…`), nunca uma chave arbitrária; a exclusão no S3/R2 é idempotente.
+   */
+  private async excluirArquivo(produtoId: string, uploadId: string, chave: string): Promise<boolean> {
+    if (!chave.startsWith(`${PREFIXO_CHAVE_PRODUTOS}/${produtoId}/`)) {
+      this.logger.error(`Exclusão recusada: a chave do upload ${uploadId} não pertence ao produto ${produtoId}.`);
+      return true;
+    }
+    try {
+      await this.storage.excluirObjeto(chave);
+    } catch (erro) {
+      const nome = erro instanceof Error ? erro.name : typeof erro;
+      this.logger.warn(`Exclusão do arquivo do upload ${uploadId} pendente (${nome}); será retomada por novo DELETE ou pela limpeza.`);
+      return true;
+    }
+    await this.tolerarFalha("registrar a exclusão do arquivo", uploadId, () => this.uploadsRepository.marcarObjetoExcluido(uploadId, new Date()));
+    return false;
+  }
+
+  /**
+   * Executa a escrita do produto segurando a reserva de confirmação. Se a escrita for RECUSADA com certeza (erro de
+   * domínio antes de qualquer gravação), a reserva volta a `pendente` (só pelo dono, via token). Qualquer outro erro
+   * mantém `confirmando`: a limpeza nunca o toca, e a próxima confirmação reentra e reconcilia.
    */
   private async gravarComReserva<T>(uploadId: string, token: string, gravar: () => Promise<T>): Promise<T> {
     try {
@@ -362,39 +418,31 @@ export class GaleriaService {
     }
   }
 
-  /**
-   * Conta só as mídias ATIVAS do tipo. Fase 22.8.9.9 — uma substituição (`substituida` informada) troca uma mídia por
-   * outra do mesmo tipo e nunca aumenta a galeria: não consome vaga, inclusive num produto legado que já esteja acima
-   * do limite atual (antes, a conta "ativas menos a substituída" recusava a troca nesse caso).
-   */
-  private garantirLimite(produto: ProdutoDocument, tipo: TipoMidia, substituida: string | null): void {
+  /** Limite do escopo (imagens da variante ou vídeos do produto). Substituição não consome vaga. */
+  private garantirLimite(quantidadeAtual: number, tipo: TipoMidia, substituida: string | null): void {
     if (substituida) return;
-    const limite = LIMITE_MIDIAS_POR_PRODUTO[tipo];
-    const atuais = produto.midias.filter((midia) => midia.tipo === tipo).length;
-    if (atuais >= limite) {
-      throw ApiException.conflict(`Limite de ${limite} ${rotuloDoTipo(tipo, limite)} por produto atingido.`);
+    const limite = LIMITE_MIDIAS_GALERIA[tipo];
+    if (quantidadeAtual >= limite) {
+      throw ApiException.conflict(`Limite de ${limite} ${rotuloDoTipo(tipo, limite)} ${tipo === "image" ? "por variante" : "por produto"} atingido.`);
     }
   }
 
-  /**
-   * Fase 22.8.9.9 — na SOLICITAÇÃO, além das mídias ativas, contam as vagas já reservadas por uploads novos em
-   * andamento (`UploadsMidiaRepository.contarReservasDeVagas`): não se emite uma URL de envio para uma vaga que não
-   * existe. Substituição não reserva vaga.
-   */
-  private async garantirVagaNaSolicitacao(produto: ProdutoDocument, tipo: TipoMidia, substituida: string | null): Promise<void> {
-    this.garantirLimite(produto, tipo, substituida);
+  /** Na SOLICITAÇÃO, além das mídias ativas, contam as vagas reservadas por uploads novos em andamento no mesmo escopo. */
+  private async garantirVagaNaSolicitacao(produto: ProdutoDocument, tipo: TipoMidia, varianteId: string | null, substituida: string | null): Promise<void> {
+    const atuais = midiasDoEscopo(produto, tipo, varianteId).length;
+    this.garantirLimite(atuais, tipo, substituida);
     if (substituida) return;
-    const limite = LIMITE_MIDIAS_POR_PRODUTO[tipo];
-    const atuais = produto.midias.filter((midia) => midia.tipo === tipo).length;
+    const limite = LIMITE_MIDIAS_GALERIA[tipo];
     const reservas = await this.uploadsRepository.contarReservasDeVagas(
       produto._id,
       tipo,
+      varianteId ? new Types.ObjectId(varianteId) : null,
       new Date(),
       produto.midias.map((midia) => midia._id),
     );
     if (atuais + reservas >= limite) {
       throw ApiException.conflict(
-        `Limite de ${limite} ${rotuloDoTipo(tipo, limite)} por produto atingido, contando ${reservas} envio(s) ainda não confirmado(s). ` +
+        `Limite de ${limite} ${rotuloDoTipo(tipo, limite)} ${tipo === "image" ? "por variante" : "por produto"} atingido, contando ${reservas} envio(s) ainda não confirmado(s). ` +
           "Conclua esses envios ou aguarde até 10 minutos para que expirem.",
       );
     }
@@ -434,8 +482,8 @@ export class GaleriaService {
       throw erroDeValidacao("contentType", "O conteúdo do arquivo não corresponde ao formato declarado.");
     }
 
-    // Fase 60.4.3.4.1 — conteúdo COMPLETO (≤ tamanho registrado), condicionado ao ETag inspecionado, e validação
-    // estrutural + decodificação real num subprocesso isolado. Só depois disso a reserva e a escrita da galeria acontecem.
+    // Conteúdo COMPLETO (≤ tamanho registrado), condicionado ao ETag inspecionado, e validação estrutural +
+    // decodificação real num subprocesso isolado. Só depois disso a reserva e a escrita da galeria acontecem.
     const leitura = await this.chamarStorage(() =>
       this.storage.lerObjeto(registro.chave, { tamanhoMaximo: registro.tamanho, ...(inspecao.etag ? { ifMatch: inspecao.etag } : {}) }),
     );
@@ -485,7 +533,13 @@ export class GaleriaService {
   }
 
   private galeria(produto: ProdutoDocument): GaleriaResposta {
-    return { midias: midiasOrdenadas(produto.midias), midiaPrincipalId: idImagemPrincipal(produto) };
+    return {
+      midias: midiasOrdenadas(produto),
+      variantes: produto.variantes.map((variante) => ({
+        varianteId: String(variante._id),
+        midiaPrincipalId: idPrincipalDaVariante(produto.midias, variante),
+      })),
+    };
   }
 
   private respostaConfirmacao(produto: ProdutoDocument, uploadId: string): ConfirmacaoResposta {

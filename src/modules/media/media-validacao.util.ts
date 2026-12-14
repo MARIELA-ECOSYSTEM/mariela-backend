@@ -11,8 +11,8 @@ export interface ArquivoDeclarado {
 
 /**
  * Regras cruzadas do arquivo declarado (MIME × `kind`, extensão × MIME, limite por tipo) — única implementação,
- * usada pelo endpoint antigo (Fase 40) e pela solicitação de upload da galeria (Fase 60.1). Devolve a extensão
- * canônica usada na chave do objeto.
+ * usada pela solicitação de upload da galeria. Devolve a extensão canônica usada na chave do objeto (o nome
+ * original nunca entra na chave: sem path traversal nem colisão).
  */
 export function validarArquivoDeclarado(arquivo: ArquivoDeclarado): { extensao: string } {
   const erros: ApiFieldError[] = [];

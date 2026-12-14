@@ -27,11 +27,13 @@ export class Variante {
   @Prop({ type: Number, required: true, min: 0, default: 0 })
   quantidadeVariante!: number;
 
+  /**
+   * Fase 7 — imagem principal da GALERIA DESTA VARIANTE: `_id` de uma imagem de `Produto.midias` com este
+   * `varianteId`, ou `null`. Sem marcação válida, a principal efetiva é a primeira imagem da variante pela ordem
+   * (`utils/midias.util.ts`). Substitui os campos legados `foto`/`video` (removidos).
+   */
   @Prop({ type: String, default: null })
-  foto!: string | null;
-
-  @Prop({ type: String, default: null })
-  video!: string | null;
+  midiaPrincipalId!: string | null;
 
   @Prop({ type: [TamanhoSchema], default: [] })
   tamanhos!: Types.DocumentArray<Tamanho>;

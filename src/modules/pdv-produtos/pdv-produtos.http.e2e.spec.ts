@@ -114,7 +114,7 @@ describe("HTTP — PDV Produtos (integração — servidor real)", () => {
   async function criarProdutoComEstoque(nome: string, precoVenda = 150, quantidade = 5) {
     const produtosService = app.get(ProdutosService);
     const produto = await produtosService.criar({ nome, categoria: "Vestidos", precoCusto: 60, precoVenda, ehNovidade: false }, null);
-    const variante = await produtosService.adicionarVariante(produto.id, { cor: "Azul", foto: "https://exemplo.com/azul.jpg" }, null);
+    const variante = await produtosService.adicionarVariante(produto.id, { cor: "Azul" }, null);
     await produtosService.adicionarTamanho(produto.id, String(variante._id), { tamanho: "M", quantidade }, null);
     return produto;
   }

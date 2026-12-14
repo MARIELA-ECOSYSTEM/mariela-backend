@@ -20,9 +20,11 @@ export interface RegistroUpload {
   /** Fase 60.3.1 — dono e instante da reserva atual (`limpando`/`confirmando`); ausentes em registros antigos. */
   tokenReserva?: string | null;
   reservadoEm?: Date | null;
+  /** Fase 7 — quando o objeto de um registro `removido` saiu do storage; `null`/ausente = exclusão pendente. */
+  objetoExcluidoEm?: Date | null;
 }
 
-const PROJECAO_REGISTRO = { _id: 1, produtoId: 1, chave: 1, estado: 1, limpezaApos: 1, tokenReserva: 1, reservadoEm: 1 } as const;
+const PROJECAO_REGISTRO = { _id: 1, produtoId: 1, chave: 1, estado: 1, limpezaApos: 1, tokenReserva: 1, reservadoEm: 1, objetoExcluidoEm: 1 } as const;
 
 function escaparRegex(texto: string): string {
   return texto.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -54,19 +56,28 @@ export class LeitorLimpezaUploads {
   }
 
   /**
-   * Procura QUALQUER referência ao arquivo, em todos os produtos (não só no dono do registro) e nas vendas: mídia
-   * com `_id` = uploadId ou `chave` igual; `variante.foto`/`variante.video` legados terminando na chave; foto
-   * copiada num item de venda terminando na chave (histórico). Devolve a descrição da primeira encontrada, ou `null`.
+   * Procura QUALQUER referência ao arquivo em todos os produtos (não só no dono do registro): mídia com `_id` =
+   * uploadId ou `chave` igual; com `incluirVendas`, também a foto copiada num item de venda terminando na chave
+   * (histórico). Devolve a descrição da primeira encontrada, ou `null`.
+   *
+   * Fase 7 — para uma exclusão PENDENTE (mídia removida da galeria pelo usuário) as vendas não contam: o `DELETE`
+   * da galeria exclui o arquivo mesmo que uma venda antiga tenha copiado a URL (a tela mostra o fallback visual).
    */
-  async buscarReferencia(uploadId: string, chave: string): Promise<string | null> {
-    const sufixo = new RegExp(`/${escaparRegex(chave)}$`);
-    const produto = await this.conexao.collection("produtos").findOne(
-      { $or: [{ "midias._id": uploadId }, { "midias.chave": chave }, { "variantes.foto": sufixo }, { "variantes.video": sufixo }] },
-      { projection: { _id: 1 } },
-    );
+  async buscarReferencia(uploadId: string, chave: string, incluirVendas = true): Promise<string | null> {
+    const produto = await this.conexao
+      .collection("produtos")
+      .findOne({ $or: [{ "midias._id": uploadId }, { "midias.chave": chave }] }, { projection: { _id: 1 } });
     if (produto) return `produto ${String(produto._id)}`;
+    if (!incluirVendas) return null;
+    const sufixo = new RegExp(`/${escaparRegex(chave)}$`);
     const venda = await this.conexao.collection("vendas").findOne({ "itens.foto": sufixo }, { projection: { _id: 1 } });
     return venda ? `venda ${String(venda._id)}` : null;
+  }
+
+  /** Fase 7 — registra a exclusão do objeto de um registro `removido` (condicional: só a primeira marcação vale). */
+  async marcarObjetoExcluido(uploadId: string, agora: Date): Promise<boolean> {
+    const resultado = await this.uploads().updateOne({ _id: uploadId, estado: "removido", objetoExcluidoEm: null }, { $set: { objetoExcluidoEm: agora } });
+    return resultado.modifiedCount === 1;
   }
 
   /**

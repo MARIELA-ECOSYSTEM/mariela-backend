@@ -1,0 +1,202 @@
+# Galeria de mídia por variante e Cloudflare R2 (Fase 7)
+
+O backend **não recebe arquivos**. Ele autoriza o envio, confere o resultado e registra a mídia. O arquivo vai
+direto do Backoffice para o bucket do Cloudflare R2 por uma URL pré-assinada. O MongoDB guarda só metadados e URLs
+públicas; nada de mídia fica no disco do servidor.
+
+## 1. Estrutura definitiva
+
+Cada **variante** tem a sua galeria de **imagens**; o **vídeo** é do produto. Tudo fica embutido no documento do
+produto (uma escrita atômica por operação, concorrência otimista pelo `__v`).
+
+```text
+Produto
+├── variantes[]
+│   └── midiaPrincipalId: string | null    ← principal da galeria DESTA variante
+└── midias[]                                ← todas as mídias ativas
+    ├── _id        (= uploadId, UUID)
+    ├── tipo       "image" | "video"
+    ├── varianteId ObjectId (imagem: obrigatório) | null (vídeo)
+    ├── ordem      posição dentro da galeria da própria variante
+    ├── chave      products/{produtoId}/{uploadId}.{ext}
+    ├── url        R2_PUBLIC_BASE_URL + "/" + chave
+    ├── contentType, tamanho, nomeOriginal, criadoEm, criadoPor
+```
+
+Regras de leitura (`src/modules/produtos/utils/midias.util.ts`, única fonte):
+
+- **Principal da variante:** `variante.midiaPrincipalId`, se for uma imagem dela; senão, a primeira imagem da variante
+  pela ordem; `null` se ela não tem imagens.
+- **Capa do produto:** a principal da primeira variante (na ordem das variantes) que tem imagens. É o `imagem` do PDV e o
+  `foto` do Estoque.
+- **Foto da variante:** é o `foto` de cada variante no PDV e a foto copiada no item da venda.
+
+Ciclo de vida de cada arquivo em `uploads_midia` (um registro por chave assinada):
+
+```text
+pendente ──► confirmando ──► confirmado ──► removido (objetoExcluidoEm = data da exclusão no R2)
+   │                                            └── objetoExcluidoEm = null → exclusão PENDENTE
+   ├──► descartado   (assinatura falhou, ou abandonado e limpo)
+   └──► limpando ──► descartado / pendente   (reserva da limpeza)
+```
+
+Campos eliminados na Fase 7 (não existem mais em schema, DTO, resposta, mock nem tela): `variante.foto`,
+`variante.video`, `Produto.fotoPrincipalVarianteId`, `Produto.midiaPrincipalId`, `midia.origem` (e a origem
+"legado"), o endpoint `POST /media/presigned-upload`, `PATCH /produtos/:id/foto-principal`,
+`PATCH /produtos/:id/midias/:midiaId` (reassociação) e o comando `midias:migrar-legado`. Não há migração: o sistema
+não tinha dados reais a preservar.
+
+## 2. Endpoints (todos exigem `ADMIN` do Backoffice; o token do PDV é recusado com 401)
+
+| Método e rota | Corpo | Resposta |
+|---|---|---|
+| `POST /produtos/:id/midias/uploads` | `{ fileName, contentType, kind, size, varianteId?, substituiMidiaId? }` | `200 { uploadId, uploadUrl, method: "PUT", headers, expiresIn: 600 }` |
+| `POST /produtos/:id/midias/uploads/:uploadId/confirmacao` | `{ principal?, substituiMidiaId? }` | `201 { midia, midias, variantes }` |
+| `GET /produtos/:id/midias` | — | `200 { midias, variantes }` |
+| `PUT /produtos/:id/midias/principal` | `{ midiaId }` | `200 { midias, variantes }` |
+| `PUT /produtos/:id/midias/ordem` | `{ varianteId, midiaIds }` | `200 { midias, variantes }` |
+| `DELETE /produtos/:id/midias/:midiaId` | — | `200 { midias, variantes, arquivoPendente }` |
+
+- `varianteId` é **obrigatório** para `kind: "image"` e **proibido** para vídeo. Ele é fixado na solicitação e a
+  confirmação não o troca: o corpo da confirmação não aceita `varianteId`, e o whitelist global recusa com 400.
+- `variantes` é a lista de **todas** as variantes do produto, na ordem delas, com a principal efetiva de cada uma:
+  `[{ varianteId, midiaPrincipalId }]`.
+- `midias` vem na ordem de exibição: imagens variante a variante, cada galeria pela sua `ordem`, e por último o vídeo.
+- `PUT principal`: a imagem passa a ser a principal **da variante a que pertence**. Vídeo dá 400; mídia inexistente
+  dá 404.
+- `PUT ordem`: `midiaIds` precisa ser **exatamente** o conjunto atual de imagens daquela variante. Se faltar alguma,
+  sobrar alguma, houver repetida, vídeo ou imagem de outra variante, a resposta é 400.
+- `substituiMidiaId`: a nova mídia troca uma ativa do mesmo tipo e, se for imagem, da mesma variante. Ela herda a
+  ordem e a principal e não consome vaga. O arquivo substituído é excluído do R2.
+- **Remover variante com fotos** (`DELETE /produtos/:id/variantes/:varianteId`): 422 `VALIDATION_ERROR`. As fotos
+  saem antes, pela galeria, que também exclui os arquivos.
+
+## 3. Fluxo de upload
+
+1. **Solicitação.** O backend valida o tipo, a extensão (pelo `fileName`), o tamanho, a variante e as vagas, contando
+   as reservas de envios ainda não confirmados. Depois cria o registro `pendente` com a variante e devolve a URL
+   assinada. A galeria não muda.
+2. **`PUT uploadUrl`** direto ao R2, com **exatamente** os `headers` devolvidos (`Content-Type` e
+   `Cache-Control: public, max-age=31536000, immutable`). O `Content-Length` precisa ser igual ao `size`. Os três estão
+   na assinatura: qualquer diferença faz o R2 responder 403. A URL vale **10 minutos**.
+3. **Confirmação.** O backend:
+   - lê no R2 o `HeadObject` (existência, tamanho, tipo), os primeiros bytes (assinatura real do formato) e o objeto
+     inteiro com `If-Match` no ETag;
+   - valida a estrutura e decodifica o arquivo num subprocesso isolado;
+   - reserva o registro (`confirmando`) e grava a mídia no produto numa escrita só, revalidando ali dentro a variante,
+     o limite, a substituição e a principal.
+
+   Repetir a confirmação é idempotente.
+
+O nome original nunca entra na chave: ela é `products/{produtoId}/{UUID}.{extensão canônica}`. Isso impede colisão,
+path traversal e chaves previsíveis. O cliente nunca informa bucket, chave nem URL; esses campos no corpo são
+recusados com 400.
+
+## 4. Exclusão e consistência
+
+O produto é a fonte da verdade. A ordem de um `DELETE` é:
+
+1. a mídia sai da galeria (e da principal da variante) numa escrita só do produto;
+2. o registro vira `removido`;
+3. o objeto é excluído do R2 e `objetoExcluidoEm` é registrado.
+
+Se o passo 3 falhar, a resposta é `200` com `arquivoPendente: true`. Nada fica silencioso:
+
+- a mídia já saiu da galeria e o registro fica `removido` com `objetoExcluidoEm: null`;
+- repetir o `DELETE` da mesma mídia retoma a exclusão (é idempotente: com o arquivo já excluído, responde 200 sem
+  excluir de novo);
+- `bun run midias:limpar-abandonadas --banco <banco> [--apply]` também conclui as exclusões pendentes.
+
+Proteções:
+
+- só são excluídas chaves sob `products/{produtoId}/` do próprio produto; outra chave é recusada e fica pendente,
+  para análise;
+- a limpeza preserva o arquivo se algum produto ainda referenciar a mídia;
+- foto copiada numa venda **não** impede a exclusão de uma mídia que o usuário removeu: a tela da venda mostra o
+  fallback visual.
+
+**Cache da CDN.** Os objetos são servidos com `Cache-Control: public, max-age=31536000, immutable`, porque cada chave é
+um UUID nunca reaproveitado. Medido na homologação da Fase 7:
+
+- depois do `DELETE`, o objeto sai do bucket (`HeadObject` dá 404);
+- uma URL pública **já acessada** continua respondendo 200 pela borda da Cloudflare até o cache expirar ou ser purgado;
+- a mesma URL com outra query string responde 404.
+
+Até haver purge automático (API da Cloudflare, com token de zona) ou TTL menor, a remoção de uma foto não é imediata
+para quem já tinha a URL.
+
+Órfãos:
+
+- um upload solicitado e nunca confirmado fica `pendente`; depois de 24 h (mais 15 min de margem), a limpeza exclui
+  o objeto (se existir) e marca o registro `descartado`, com reserva atômica excludente com a confirmação;
+- uma assinatura que falhou vira `descartado` na hora;
+- registros de `uploads_midia` nunca são apagados.
+
+## 5. Limites e formatos
+
+| | Imagem | Vídeo |
+|---|---|---|
+| Tipos aceitos pelo backend | `image/jpeg`, `image/png`, `image/webp`, `image/gif` | `video/mp4` |
+| Oferecidos pelo Backoffice | JPEG, PNG, WebP | MP4 (até 30 s) |
+| Tamanho máximo | 5 MB | 15 MB |
+| Quantidade | **10 por variante** | 1 por produto |
+
+Limite de requisições, por ADMIN, em janela de 60 s: 30 solicitações e 30 confirmações. O excesso recebe `429` com
+`Retry-After`.
+
+## 6. Configuração do R2
+
+Variáveis (opcionais para o boot; sem elas a mídia responde `503 STORAGE_NOT_CONFIGURED`):
+
+| Variável | Conteúdo |
+|---|---|
+| `R2_ACCOUNT_ID` | id da conta Cloudflare (endpoint `https://<id>.r2.cloudflarestorage.com`) |
+| `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | token R2 com leitura e escrita de objetos, restrito ao bucket |
+| `R2_BUCKET_NAME` | bucket |
+| `R2_PUBLIC_BASE_URL` | base pública de leitura (ex.: `https://media.mariela.app`), apontando para a raiz do bucket |
+| `R2_CONNECTION_TIMEOUT_MS` / `R2_REQUEST_TIMEOUT_MS` / `R2_MAX_ATTEMPTS` | transporte: padrões 3000 / 10000 / 2 |
+
+Configuração externa, feita no Cloudflare:
+
+- leitura pública do bucket pelo domínio da base;
+- **CORS do bucket** com:
+  - as origens do Backoffice (`http://tauri.localhost` no Windows empacotado; `http://localhost:8081` em
+    desenvolvimento);
+  - o método `PUT`;
+  - os cabeçalhos `content-type` e `cache-control`.
+
+Os valores nunca são logados nem devolvidos: os logs do storage registram só a operação e o nome do erro, nunca a URL
+assinada.
+
+`bun run midias:verificar-r2` confere sem rede se as variáveis existem e têm formato válido.
+
+## 7. Homologação com o R2 real
+
+Use sempre um MongoDB descartável (nunca o 27017), um backend local apontado para ele e o bucket configurado. Os
+objetos ficam sob `products/{produtoId de um produto sintético}/`. O ciclo é:
+
+1. criar um produto e variantes sintéticos;
+2. enviar imagens pelo Backoffice;
+3. conferir o objeto no R2 (`HeadObject`) e o registro `confirmado` no MongoDB;
+4. consultar a galeria;
+5. definir a principal e reordenar;
+6. abrir a URL pública e conferir o hash;
+7. excluir uma imagem e conferir o R2 (404) e o banco (`removido` com `objetoExcluidoEm`);
+8. conferir que as imagens das outras variantes continuam intactas;
+9. remover só os objetos sintéticos e listar o prefixo do produto para provar a limpeza.
+
+## 8. Diagnóstico
+
+| Sintoma | Causa provável |
+|---|---|
+| `503 STORAGE_NOT_CONFIGURED` | alguma das 5 variáveis `R2_*` ausente (a mensagem cita só os nomes) |
+| `503 STORAGE_UNAVAILABLE` | R2 indisponível, credencial recusada ou prazo esgotado (ver log: operação e nome do erro) |
+| `PUT` ao R2 com 403 | cabeçalhos diferentes dos assinados, `Content-Length` ≠ `size`, ou URL vencida (10 min) |
+| `PUT` bloqueado no navegador (CORS) | origem fora do CORS do bucket, ou `cache-control` não permitido |
+| Confirmação 400 "não foi encontrado" | o `PUT` não aconteceu ou falhou |
+| Confirmação 400 `arquivo` | conteúdo corrompido, animado, com dados extras ou codec não aceito |
+| Confirmação 409 "variante não existe mais" | a variante foi removida depois da solicitação; solicite de novo |
+| `409` limite | 10 imagens na variante (contando envios em andamento) ou 1 vídeo no produto |
+| `DELETE` com `arquivoPendente: true` | o R2 falhou ao excluir; repita o `DELETE` ou rode a limpeza |
+| `422` ao remover variante | a variante ainda tem fotos na galeria |
+| Foto excluída ainda abre pela URL pública | cache de borda da Cloudflare (ver seção 4); o objeto já não está no bucket |

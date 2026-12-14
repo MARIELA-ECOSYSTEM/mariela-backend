@@ -373,7 +373,7 @@ export class VendasService {
         codVariante: variante.codVariante,
         cor: variante.cor,
         tamanho: tamanho.tamanho,
-        // Fase 60.1 — foto histórica copiada no item: imagem da galeria associada à variante, senão `variante.foto`.
+        // Foto histórica copiada no item: principal da galeria da variante vendida (Fase 7), ou `null`.
         foto: fotoDaVariante(produto, variante),
         quantidade: solicitado.quantidade,
         precoOriginal,

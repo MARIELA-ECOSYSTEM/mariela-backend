@@ -6,8 +6,8 @@ import { ESTADOS_UPLOAD_MIDIA, TIPOS_DE_MIDIA, type EstadoUploadMidia, type Tipo
 /**
  * Fase 60.1 — registro de TODA chave de objeto que o backend assinou para a galeria (`uploads_midia`). É a fonte
  * de verdade do ciclo de vida do arquivo no R2: `pendente` (assinado, aguardando confirmação) → `confirmado`
- * (o produto referencia a mídia) → `removido` (saiu da galeria; o objeto NÃO é apagado nesta fase). `descartado`
- * marca uma assinatura que falhou (e, no futuro, a limpeza de pendentes abandonados).
+ * (o produto referencia a mídia) → `removido` (saiu da galeria; Fase 7: o objeto é excluído do R2 em seguida e
+ * `objetoExcluidoEm` registra quando). `descartado` marca uma assinatura que falhou ou um pendente abandonado limpo.
  *
  * `urlExpiraEm` (validade da URL assinada, 10 min) e `limpezaApos` (prazo do registro pendente, 24 h) são
  * conceitos diferentes e nunca compartilham campo. A limpeza futura deve sempre conferir o produto antes de
@@ -46,6 +46,13 @@ export class UploadMidia {
   @Prop({ type: String, default: null })
   substituiMidiaId!: string | null;
 
+  /**
+   * Fase 7 — variante DONA da imagem, fixada na SOLICITAÇÃO (fonte de verdade: a confirmação nunca a troca). `null`
+   * só para vídeo, que é do produto.
+   */
+  @Prop({ type: SchemaTypes.ObjectId, default: null })
+  varianteId!: Types.ObjectId | null;
+
   @Prop({ type: String, required: true, enum: ESTADOS_UPLOAD_MIDIA, default: "pendente" })
   estado!: EstadoUploadMidia;
 
@@ -66,6 +73,15 @@ export class UploadMidia {
 
   @Prop({ type: Date, default: null })
   removidoEm!: Date | null;
+
+  /**
+   * Fase 7 — quando o OBJETO no R2 foi efetivamente excluído. Um registro `removido` com este campo `null` é uma
+   * exclusão de arquivo PENDENTE (o R2 falhou depois de a mídia sair da galeria): ela é retomada por um novo
+   * `DELETE` da mesma mídia ou pelo comando `midias:limpar-abandonadas`. Nunca fica silenciosa: a resposta do
+   * `DELETE` informa `arquivoPendente`.
+   */
+  @Prop({ type: Date, default: null })
+  objetoExcluidoEm!: Date | null;
 
   /**
    * Fase 60.3.1 — dono da reserva atual (`confirmando` ou `limpando`): token aleatório gerado por quem a adquiriu.
@@ -98,5 +114,7 @@ aplicarSerializacaoPadrao(UploadMidiaSchema);
 UploadMidiaSchema.index({ estado: 1, limpezaApos: 1 });
 // Consultas por produto (ex.: pendentes de um produto).
 UploadMidiaSchema.index({ produtoId: 1, estado: 1 });
+// Fase 7 — exclusões de arquivo pendentes (removidos cujo objeto ainda não saiu do R2).
+UploadMidiaSchema.index({ estado: 1, objetoExcluidoEm: 1 });
 // Uma chave de objeto nunca é assinada duas vezes.
 UploadMidiaSchema.index({ chave: 1 }, { unique: true });

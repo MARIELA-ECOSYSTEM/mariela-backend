@@ -6,7 +6,7 @@ import { ProdutosService } from "../produtos/produtos.service.js";
 import type { ProdutoDocument } from "../produtos/schemas/produto.schema.js";
 import type { Tamanho } from "../produtos/schemas/tamanho.schema.js";
 import type { Variante } from "../produtos/schemas/variante.schema.js";
-import { fotoDaVariante, urlImagemPrincipalDaGaleria } from "../produtos/utils/midias.util.js";
+import { fotoDaVariante, urlCapaDoProduto } from "../produtos/utils/midias.util.js";
 import { precoEfetivo } from "../produtos/utils/precos.util.js";
 import type { ListarProdutosPdvQueryDto } from "./dto/listar-produtos-pdv-query.dto.js";
 import type { ProdutoCatalogoPdv, TamanhoCatalogoPdv, VarianteCatalogoPdv } from "./pdv-produtos.types.js";
@@ -83,7 +83,7 @@ export class PdvProdutosService {
     return {
       id: String(variante._id),
       cor: variante.cor,
-      // Fase 60.1 — imagem da galeria associada à variante; sem ela, `variante.foto` (legado, inalterado).
+      // Fase 7 — principal da galeria DESTA variante (`null` sem fotos: o PDV mostra o fallback visual).
       foto: fotoDaVariante(produto, variante),
       quantidade: variante.quantidadeVariante,
       disponivel: variante.quantidadeVariante > 0,
@@ -98,22 +98,8 @@ export class PdvProdutosService {
     };
   }
 
-  /**
-   * Mesma regra de `fotosDoProduto` (`src/utils/produto.ts`, frontend): a
-   * imagem principal é a variante marcada em `fotoPrincipalVarianteId`; sem
-   * marcação (ou se a variante marcada não tiver foto), vale a primeira foto
-   * cadastrada. Nunca duplicar esta decisão de forma divergente.
-   *
-   * Fase 60.1 — se a galeria tiver imagens, `imagem` passa a ser a principal da galeria (`midiaPrincipalId`, ou a
-   * primeira pela ordem); a regra acima continua valendo, idêntica, para produtos sem galeria.
-   */
+  /** Fase 7 — capa do produto: principal da primeira variante com fotos (`urlCapaDoProduto`, regra única). */
   private imagemPrincipal(produto: ProdutoDocument): string | null {
-    const daGaleria = urlImagemPrincipalDaGaleria(produto);
-    if (daGaleria) return daGaleria;
-    const comFoto = produto.variantes.filter((variante) => Boolean(variante.foto));
-    if (comFoto.length === 0) return null;
-    const principalId = produto.fotoPrincipalVarianteId ? String(produto.fotoPrincipalVarianteId) : null;
-    const principal = comFoto.find((variante) => String(variante._id) === principalId);
-    return (principal ?? comFoto[0])!.foto;
+    return urlCapaDoProduto(produto);
   }
 }

@@ -337,8 +337,7 @@ describe("ProdutosService (integração — MongoDB real)", () => {
         corNormalizada: "!!!",
         codVariante: produto.codProduto,
         quantidadeVariante: 0,
-        foto: null,
-        video: null,
+        midiaPrincipalId: null,
         tamanhos: [],
       });
       expect(primeira).not.toBeNull();
@@ -348,8 +347,7 @@ describe("ProdutosService (integração — MongoDB real)", () => {
         corNormalizada: "###", // diferente de "!!!" — passa pela checagem de corNormalizada
         codVariante: produto.codProduto, // MESMO codVariante da primeira
         quantidadeVariante: 0,
-        foto: null,
-        video: null,
+        midiaPrincipalId: null,
         tamanhos: [],
       });
       expect(segunda).not.toBeNull(); // nenhum erro — confirma que o índice sozinho NÃO bastava
@@ -698,16 +696,10 @@ describe("ProdutosService (integração — MongoDB real)", () => {
       // Mongo só para o SETUP do teste, nunca como fluxo de produção.
       await connection.collection<Configuracao>("configuracoes").updateOne({}, { $pull: { cores: corHistorica, coresNormalizadas: corHistorica.toLowerCase() } });
 
-      // Editar só a foto, reenviando a MESMA cor (o DTO exige o campo) não
-      // deve falhar mesmo com a cor já fora das configurações.
-      const atualizada = await service.atualizarVariante(
-        produto.id,
-        String(variante._id),
-        { cor: corHistorica, foto: "https://cdn.mariela.com/produtos/historico.jpg" },
-        null,
-      );
+      // Reenviar a MESMA cor (o DTO exige o campo) não deve falhar mesmo com a cor já fora das configurações.
+      // Fase 7 — a variante não tem mais foto/vídeo (as imagens vêm da galeria); o reenvio da cor é o que importa aqui.
+      const atualizada = await service.atualizarVariante(produto.id, String(variante._id), { cor: corHistorica }, null);
       expect(atualizada.cor).toBe(corHistorica);
-      expect(atualizada.foto).toBe("https://cdn.mariela.com/produtos/historico.jpg");
     });
 
     it("cria tamanho com valor existente nas configurações", async () => {
@@ -953,7 +945,7 @@ describe("ProdutosService (integração — MongoDB real)", () => {
     /** Formato persistido (lido direto da coleção, sem hidratar pelo Mongoose). */
     type ProdutoPersistido = {
       _id: Types.ObjectId;
-      variantes: { _id: Types.ObjectId; foto: string | null; quantidadeVariante: number; tamanhos: { tamanho: string; quantidade: number }[] }[];
+      variantes: { _id: Types.ObjectId; cor: string; quantidadeVariante: number; tamanhos: { tamanho: string; quantidade: number }[] }[];
     };
 
     async function varianteNoBanco(produtoId: string, varianteId: string) {
@@ -1071,16 +1063,16 @@ describe("ProdutosService (integração — MongoDB real)", () => {
         ]);
       });
 
-      it("atualizar a variante (foto) × adicionar tamanho: nenhuma das duas escritas se perde", async () => {
+      it("atualizar a variante (cor) × adicionar tamanho: nenhuma das duas escritas se perde", async () => {
         const { produtoId, varianteId } = await produtoComVariante("CONC-FOTO");
         const { a, leituras } = await corrida(
           () => service.adicionarTamanho(produtoId, varianteId, { tamanho: "M", quantidade: 4 }, null),
-          () => service.atualizarVariante(produtoId, varianteId, { cor: "Preto", foto: "https://exemplo.com/foto-concorrente.jpg" }, null),
+          () => service.atualizarVariante(produtoId, varianteId, { cor: "Verde" }, null),
         );
         expect(a.ok).toBe(true);
         expect(leituras).toBe(4); // A leu; B leu (validação) e leu de novo (salvarComRetentativa); A releu
         const variante = await varianteNoBanco(produtoId, varianteId);
-        expect(variante?.foto).toBe("https://exemplo.com/foto-concorrente.jpg");
+        expect(variante?.cor).toBe("Verde");
         expect(variante?.tamanhos.map((item) => item.tamanho)).toEqual(["M"]);
       });
     });

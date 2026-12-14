@@ -4,7 +4,10 @@ import type { Model, Types } from "mongoose";
 import type { TipoMidia } from "../media.constants.js";
 import { UploadMidia, type UploadMidiaDocument } from "./schemas/upload-midia.schema.js";
 
-export type DadosCriarUploadMidia = Omit<UploadMidia, "estado" | "confirmadoEm" | "removidoEm" | "tokenReserva" | "reservadoEm" | "limpezaIniciadaEm">;
+export type DadosCriarUploadMidia = Omit<
+  UploadMidia,
+  "estado" | "confirmadoEm" | "removidoEm" | "objetoExcluidoEm" | "tokenReserva" | "reservadoEm" | "limpezaIniciadaEm"
+>;
 
 /**
  * Fase 60.1 — transições de estado de `uploads_midia`. Cada transição é UMA escrita condicional pelo estado de
@@ -20,7 +23,16 @@ export class UploadsMidiaRepository {
   constructor(@InjectModel(UploadMidia.name) private readonly uploadModel: Model<UploadMidiaDocument>) {}
 
   async criar(dados: DadosCriarUploadMidia): Promise<UploadMidiaDocument> {
-    return this.uploadModel.create({ ...dados, estado: "pendente", confirmadoEm: null, removidoEm: null, tokenReserva: null, reservadoEm: null, limpezaIniciadaEm: null });
+    return this.uploadModel.create({
+      ...dados,
+      estado: "pendente",
+      confirmadoEm: null,
+      removidoEm: null,
+      objetoExcluidoEm: null,
+      tokenReserva: null,
+      reservadoEm: null,
+      limpezaIniciadaEm: null,
+    });
   }
 
   /**
@@ -31,11 +43,19 @@ export class UploadsMidiaRepository {
    * conferido de novo na confirmação, dentro da escrita do produto. `idsNaGaleria`: uploads já gravados no produto
    * (o registro ainda não foi marcado) não contam duas vezes.
    */
-  async contarReservasDeVagas(produtoId: Types.ObjectId, tipo: TipoMidia, agora: Date, idsNaGaleria: readonly string[]): Promise<number> {
+  async contarReservasDeVagas(
+    produtoId: Types.ObjectId,
+    tipo: TipoMidia,
+    varianteId: Types.ObjectId | null,
+    agora: Date,
+    idsNaGaleria: readonly string[],
+  ): Promise<number> {
     return this.uploadModel
       .countDocuments({
         produtoId,
         tipo,
+        // Fase 7 — imagem: vagas por VARIANTE; vídeo: do produto (`varianteId: null`).
+        varianteId,
         substituiMidiaId: null,
         _id: { $nin: [...idsNaGaleria] },
         $or: [{ estado: "confirmando" }, { estado: "pendente", urlExpiraEm: { $gt: agora }, limpezaIniciadaEm: null }],
@@ -110,6 +130,26 @@ export class UploadsMidiaRepository {
       .updateOne({ _id: uploadId, produtoId, estado: "confirmado" }, { $set: { estado: "removido", removidoEm: em } })
       .exec();
     return resultado.modifiedCount === 1;
+  }
+
+  /** Fase 7 — o objeto de um registro `removido` foi excluído do R2 (idempotente: só a primeira marcação vale). */
+  async marcarObjetoExcluido(uploadId: string, em: Date): Promise<boolean> {
+    const resultado = await this.uploadModel
+      .updateOne({ _id: uploadId, estado: "removido", objetoExcluidoEm: null }, { $set: { objetoExcluidoEm: em } })
+      .exec();
+    return resultado.modifiedCount === 1;
+  }
+
+  /**
+   * Fase 7 — exclusões de arquivo PENDENTES: registros `removido` cujo objeto ainda não saiu do R2 (o `DELETE` da
+   * mídia gravou o produto, mas a exclusão no storage falhou). `produtoId` restringe a um produto.
+   */
+  async listarExclusoesPendentes(limite: number, produtoId?: Types.ObjectId): Promise<UploadMidiaDocument[]> {
+    return this.uploadModel
+      .find({ estado: "removido", objetoExcluidoEm: null, ...(produtoId ? { produtoId } : {}) })
+      .sort({ removidoEm: 1 })
+      .limit(limite)
+      .exec();
   }
 
   /** `pendente` → `descartado`: a assinatura falhou e a URL nunca chegou ao cliente. */

@@ -19,14 +19,14 @@ import { ProdutosService } from "../produtos/produtos.service.js";
 import type { Sequencia } from "../sequencias/schemas/sequencia.schema.js";
 import type { ConfirmarUploadDto, SolicitarUploadGaleriaDto } from "./dto/galeria.dto.js";
 import { GaleriaService } from "./galeria.service.js";
-import { CACHE_CONTROL_MIDIA, LIMITE_MIDIAS_POR_PRODUTO, MEDIA_STORAGE } from "./media.constants.js";
+import { CACHE_CONTROL_MIDIA, LIMITE_MIDIAS_GALERIA, MEDIA_STORAGE } from "./media.constants.js";
 import { MediaModule } from "./media.module.js";
 import { UploadsMidiaRepository } from "./uploads/uploads-midia.repository.js";
 
 const JWT_MODULO_DE_TESTE = JwtModule.register({ global: true, secret: "segredo-de-teste", signOptions: { expiresIn: "15m" } });
-/** Fase 22.8.9.9 — os testes seguem a constante (10 imagens / 1 vídeo); antes eram 20 / 3. */
-const LIMITE_IMAGENS = LIMITE_MIDIAS_POR_PRODUTO.image;
-const LIMITE_VIDEOS = LIMITE_MIDIAS_POR_PRODUTO.video;
+/** Os testes seguem a constante: 10 imagens POR VARIANTE (Fase 7) e 1 vídeo por produto. */
+const LIMITE_IMAGENS = LIMITE_MIDIAS_GALERIA.image;
+const LIMITE_VIDEOS = LIMITE_MIDIAS_GALERIA.video;
 const BASE_PUBLICA = "https://midia.exemplo.com";
 // Credenciais FICTÍCIAS: o storage é o falso (`MediaStorageFalso`); o R2 real nunca é chamado.
 const CONFIG_DE_TESTE = () => ({
@@ -51,12 +51,14 @@ interface RegistroUpload {
   limpezaApos: Date;
   confirmadoEm: Date | null;
   removidoEm: Date | null;
+  varianteId?: Types.ObjectId | null;
+  objetoExcluidoEm?: Date | null;
 }
 interface ProdutoBruto {
   _id: Types.ObjectId;
   __v: number;
   excluidoEm: Date | null;
-  midiaPrincipalId?: string | null;
+  variantes: { _id: Types.ObjectId; midiaPrincipalId?: string | null }[];
   midias?: { _id: string; ordem: number; varianteId: Types.ObjectId | null }[];
 }
 
@@ -111,25 +113,43 @@ describe("GaleriaService (integração — MongoDB real, storage falso)", () => 
   const uploads = () => connection.collection<RegistroUpload>("uploads_midia");
   const produtosBrutos = () => connection.collection<ProdutoBruto>("produtos");
 
+  /** Fase 7 — variante padrão (cor "Azul") criada com cada produto: é a dona das imagens quando o teste não escolhe outra. */
+  const variantePadrao = new Map<string, string>();
   async function novoProduto(): Promise<string> {
     contador += 1;
     const produto = await produtosService.criar({ nome: `Produto Galeria ${contador}`, categoria: "Vestidos", precoCusto: 50, precoVenda: 100, ehNovidade: false }, null);
+    variantePadrao.set(produto.id, String((await produtosService.adicionarVariante(produto.id, { cor: "Azul" }, null))._id));
     return produto.id;
   }
-  async function novaVariante(produtoId: string, cor = "Azul"): Promise<string> {
+  /** A variante padrão já é "Azul": novas variantes do mesmo produto usam outra cor (padrão "Preto"). */
+  async function novaVariante(produtoId: string, cor = "Preto"): Promise<string> {
     return String((await produtosService.adicionarVariante(produtoId, { cor }, null))._id);
   }
-  async function solicitar(produtoId: string, extra: Partial<SolicitarUploadGaleriaDto> = {}) {
-    return galeria.solicitarUpload(produtoId, { fileName: "foto.jpg", contentType: "image/jpeg", kind: "image", size: 1024, ...extra }, "admin-teste");
+  function variante(produtoId: string): string {
+    const id = variantePadrao.get(produtoId);
+    if (!id) throw new Error(`Produto ${produtoId} sem variante padrão.`);
+    return id;
   }
-  /** Solicita e "envia" (PUT simulado) um arquivo real do formato. */
-  async function enviado(produtoId: string, formato = "image/jpeg", tamanho = 1024, substituiMidiaId?: string): Promise<{ uploadId: string; chave: string }> {
+  async function solicitar(produtoId: string, extra: Partial<SolicitarUploadGaleriaDto> = {}) {
+    const kind = extra.kind ?? "image";
+    const padrao = kind === "image" && variantePadrao.has(produtoId) ? { varianteId: variante(produtoId) } : {};
+    return galeria.solicitarUpload(produtoId, { fileName: "foto.jpg", contentType: "image/jpeg", kind: "image", size: 1024, ...padrao, ...extra }, "admin-teste");
+  }
+  /** Solicita e "envia" (PUT simulado) um arquivo real do formato. `varianteId`: dona da imagem (padrão: a do produto). */
+  async function enviado(
+    produtoId: string,
+    formato = "image/jpeg",
+    tamanho = 1024,
+    substituiMidiaId?: string,
+    varianteId?: string,
+  ): Promise<{ uploadId: string; chave: string }> {
     const { uploadId } = await solicitar(produtoId, {
       fileName: NOME_POR_FORMATO[formato]!,
       contentType: formato,
       kind: formato.startsWith("video") ? "video" : "image",
       size: tamanho,
       ...(substituiMidiaId ? { substituiMidiaId } : {}),
+      ...(varianteId ? { varianteId } : {}),
     });
     const chave = storage.ultimaChave();
     storage.enviar(chave, arquivoDoFormato(formato, tamanho), formato);
@@ -138,10 +158,14 @@ describe("GaleriaService (integração — MongoDB real, storage falso)", () => 
   async function confirmar(produtoId: string, uploadId: string, dto: ConfirmarUploadDto = {}) {
     return galeria.confirmarUpload(produtoId, uploadId, dto, "admin-teste");
   }
-  async function confirmada(produtoId: string, dto: ConfirmarUploadDto = {}, formato = "image/jpeg"): Promise<string> {
-    const { uploadId } = await enviado(produtoId, formato);
+  async function confirmada(produtoId: string, dto: ConfirmarUploadDto = {}, formato = "image/jpeg", varianteId?: string): Promise<string> {
+    const { uploadId } = await enviado(produtoId, formato, 1024, undefined, varianteId);
     await confirmar(produtoId, uploadId, dto);
     return uploadId;
+  }
+  /** Principal efetiva da variante (padrão: a do produto) na resposta da galeria. */
+  function principalDe(resposta: { variantes: { varianteId: string; midiaPrincipalId: string | null }[] }, varianteId: string): string | null {
+    return resposta.variantes.find((item) => item.varianteId === varianteId)?.midiaPrincipalId ?? null;
   }
   async function registro(uploadId: string): Promise<RegistroUpload> {
     const doc = await uploads().findOne({ _id: uploadId });
@@ -296,18 +320,19 @@ describe("GaleriaService (integração — MongoDB real, storage falso)", () => 
       expect(resposta.midia._id).toBe(uploadId);
       expect(resposta.midia.url).toBe(`${BASE_PUBLICA}/${chave}`);
       expect(resposta.midia.chave).toBe(chave);
-      expect(resposta.midia.origem).toBe("upload");
       expect(resposta.midia.tipo).toBe("image");
       expect(resposta.midia.contentType).toBe("image/jpeg");
       expect(resposta.midia.tamanho).toBe(1024);
       expect(resposta.midia.nomeOriginal).toBe("foto.jpg");
       expect(resposta.midia.ordem).toBe(0);
-      expect(resposta.midia.varianteId).toBeNull();
+      // Fase 7 — a imagem pertence à variante registrada na solicitação.
+      expect(String(resposta.midia.varianteId)).toBe(variante(produtoId));
       expect(resposta.midia.criadoPor).toBe("admin-teste");
       expect(resposta.midias.map((midia) => midia._id)).toEqual([uploadId]);
-      // Sem principal marcada, a leitura usa a primeira imagem.
-      expect(resposta.midiaPrincipalId).toBe(uploadId);
-      expect((await produtoBruto(produtoId)).midiaPrincipalId).toBeNull();
+      // Sem principal marcada, a leitura usa a primeira imagem DA VARIANTE.
+      expect(principalDe(resposta, variante(produtoId))).toBe(uploadId);
+      expect((await produtoBruto(produtoId)).variantes[0]!.midiaPrincipalId).toBeNull();
+      expect(String((await registro(uploadId)).varianteId)).toBe(variante(produtoId));
 
       const doc = await registro(uploadId);
       expect(doc.estado).toBe("confirmado");
@@ -321,16 +346,23 @@ describe("GaleriaService (integração — MongoDB real, storage falso)", () => 
       for (const formato of ["image/jpeg", "image/png", "image/gif", "image/webp", "video/mp4"]) ids.push(await confirmada(produtoId, {}, formato));
       const { midias } = await galeria.listar(produtoId);
       expect(midias.map((midia) => midia._id)).toEqual(ids);
-      expect(midias.map((midia) => midia.ordem)).toEqual([0, 1, 2, 3, 4]);
+      // Fase 7 — a ordem é por escopo: as 4 imagens na galeria da variante; o vídeo (do produto) começa em 0.
+      expect(midias.map((midia) => midia.ordem)).toEqual([0, 1, 2, 3, 0]);
       expect(midias[4]!.tipo).toBe("video");
     });
 
-    it("principal: true define a imagem principal", async () => {
+    it("principal: true define a imagem principal DA VARIANTE (a de outra variante não muda)", async () => {
       const produtoId = await novoProduto();
+      const preta = await novaVariante(produtoId);
+      const daPreta = await confirmada(produtoId, { principal: true }, "image/jpeg", preta);
       await confirmada(produtoId);
       const segunda = await confirmada(produtoId, { principal: true });
-      expect((await produtoBruto(produtoId)).midiaPrincipalId).toBe(segunda);
-      expect((await galeria.listar(produtoId)).midiaPrincipalId).toBe(segunda);
+      const bruto = await produtoBruto(produtoId);
+      expect(bruto.variantes.find((v) => String(v._id) === variante(produtoId))!.midiaPrincipalId).toBe(segunda);
+      expect(bruto.variantes.find((v) => String(v._id) === preta)!.midiaPrincipalId).toBe(daPreta);
+      const lista = await galeria.listar(produtoId);
+      expect(principalDe(lista, variante(produtoId))).toBe(segunda);
+      expect(principalDe(lista, preta)).toBe(daPreta);
     });
 
     it("objeto inexistente, tamanho divergente, Content-Type divergente e assinatura inválida retornam 400 sem gravar", async () => {
@@ -390,28 +422,36 @@ describe("GaleriaService (integração — MongoDB real, storage falso)", () => 
       expect((await registro(uploadId)).estado).toBe("pendente");
     });
 
-    it("variante inexistente ou de outro produto retorna 400; variante do produto associa", async () => {
+    it("Fase 7 — solicitação de imagem: variante ausente, inexistente ou de outro produto é 400 sem registro; a da variante pedida associa", async () => {
       const produtoId = await novoProduto();
       const outro = await novoProduto();
-      const varianteOutro = await novaVariante(outro);
-      const variante = await novaVariante(produtoId);
+      const preta = await novaVariante(produtoId);
 
-      const a = await enviado(produtoId);
-      expect((await erroApi(confirmar(produtoId, a.uploadId, { varianteId: new Types.ObjectId().toHexString() }))).getStatus()).toBe(400);
-      expect((await erroApi(confirmar(produtoId, a.uploadId, { varianteId: varianteOutro }))).getStatus()).toBe(400);
-      expect((await registro(a.uploadId)).estado).toBe("pendente");
+      const semVariante = await erroApi(galeria.solicitarUpload(produtoId, { fileName: "foto.jpg", contentType: "image/jpeg", kind: "image", size: 1024 }, "admin-teste"));
+      expect(semVariante.getStatus()).toBe(400);
+      expect(semVariante.errors.map((e) => e.field)).toContain("varianteId");
+      for (const varianteId of [new Types.ObjectId().toHexString(), variante(outro)]) {
+        const erro = await erroApi(solicitar(produtoId, { varianteId }));
+        expect(erro.getStatus()).toBe(400);
+        expect(erro.errors.map((e) => e.field)).toContain("varianteId");
+      }
+      expect(await uploads().countDocuments({ produtoId: new Types.ObjectId(produtoId) })).toBe(0);
 
-      const resposta = await confirmar(produtoId, a.uploadId, { varianteId: variante });
-      expect(String(resposta.midia.varianteId)).toBe(variante);
+      const { uploadId } = await enviado(produtoId, "image/jpeg", 1024, undefined, preta);
+      const resposta = await confirmar(produtoId, uploadId);
+      expect(String(resposta.midia.varianteId)).toBe(preta);
     });
 
-    it("vídeo não aceita variante nem principal (400)", async () => {
+    it("vídeo é do produto: solicitação com variante é 400; confirmação não aceita principal (400)", async () => {
       const produtoId = await novoProduto();
-      const variante = await novaVariante(produtoId);
+      const erro = await erroApi(solicitar(produtoId, { fileName: "v.mp4", contentType: "video/mp4", kind: "video", varianteId: variante(produtoId) }));
+      expect(erro.getStatus()).toBe(400);
+      expect(erro.errors.map((e) => e.field)).toContain("varianteId");
       const { uploadId } = await enviado(produtoId, "video/mp4");
-      expect((await erroApi(confirmar(produtoId, uploadId, { varianteId: variante }))).getStatus()).toBe(400);
       expect((await erroApi(confirmar(produtoId, uploadId, { principal: true }))).getStatus()).toBe(400);
-      expect((await confirmar(produtoId, uploadId)).midia.tipo).toBe("video");
+      const confirmado = await confirmar(produtoId, uploadId);
+      expect(confirmado.midia.tipo).toBe("video");
+      expect(confirmado.midia.varianteId).toBeNull();
     });
 
     it("confirmação repetida não duplica a mídia e devolve o mesmo resultado", async () => {
@@ -654,12 +694,12 @@ describe("GaleriaService (integração — MongoDB real, storage falso)", () => 
       expect(resposta.midias[7]!._id).toBe(uploadId);
     });
 
-    it("abaixo do limite: herda ordem, variante e principal na mesma escrita; registro antigo removido; objeto preservado", async () => {
+    it("abaixo do limite: herda ordem, variante e principal na mesma escrita; registro antigo removido; Fase 7: arquivo antigo excluído", async () => {
       const produtoId = await novoProduto();
-      const variante = await novaVariante(produtoId);
       const primeira = await confirmada(produtoId);
-      const antiga = await confirmada(produtoId, { varianteId: variante, principal: true });
+      const antiga = await confirmada(produtoId, { principal: true });
       const terceira = await confirmada(produtoId);
+      const chaveAntiga = (await registro(antiga)).chave;
       const antes = await produtoBruto(produtoId);
 
       const { uploadId: nova } = await enviado(produtoId, "image/png", 1024, antiga);
@@ -667,15 +707,27 @@ describe("GaleriaService (integração — MongoDB real, storage falso)", () => 
 
       expect(resposta.midias.map((midia) => midia._id)).toEqual([primeira, nova, terceira]);
       expect(resposta.midia.ordem).toBe(1);
-      expect(String(resposta.midia.varianteId)).toBe(variante);
-      expect(resposta.midiaPrincipalId).toBe(nova);
+      expect(String(resposta.midia.varianteId)).toBe(variante(produtoId));
+      expect(principalDe(resposta, variante(produtoId))).toBe(nova);
       const depois = await produtoBruto(produtoId);
-      expect(depois.midiaPrincipalId).toBe(nova);
+      expect(depois.variantes[0]!.midiaPrincipalId).toBe(nova);
       expect(depois.__v).toBe(antes.__v + 1); // uma única escrita
       expect((await registro(antiga)).estado).toBe("removido");
       expect((await registro(antiga)).removidoEm).toBeInstanceOf(Date);
+      expect((await registro(antiga)).objetoExcluidoEm).toBeInstanceOf(Date);
       expect((await registro(nova)).estado).toBe("confirmado");
-      expect(storage.exclusoes).toHaveLength(0);
+      expect(storage.exclusoes).toEqual([chaveAntiga]);
+    });
+
+    it("Fase 7 — substituição exige a MESMA variante: alvo de outra variante é 400 na solicitação", async () => {
+      const produtoId = await novoProduto();
+      const preta = await novaVariante(produtoId);
+      const daPreta = await confirmada(produtoId, {}, "image/jpeg", preta);
+      storage.reiniciar();
+      const erro = await erroApi(solicitar(produtoId, { substituiMidiaId: daPreta })); // variante padrão (Azul)
+      expect(erro.getStatus()).toBe(400);
+      expect(erro.errors.map((e) => e.field)).toContain("substituiMidiaId");
+      expect(storage.assinaturas).toHaveLength(0);
     });
 
     it("vídeo por vídeo com o limite de vídeos atingido: autorizado e confirmado sem passar do limite; vídeo nunca vira principal", async () => {
@@ -687,7 +739,7 @@ describe("GaleriaService (integração — MongoDB real, storage falso)", () => 
       const { uploadId } = await enviado(produtoId, "video/mp4", 1024, alvo);
       const resposta = await confirmar(produtoId, uploadId);
       expect(resposta.midias.filter((midia) => midia.tipo === "video").map((midia) => midia._id)).toEqual([...videos.slice(0, -1), uploadId]);
-      expect(resposta.midiaPrincipalId).toBe(imagem);
+      expect(principalDe(resposta, variante(produtoId))).toBe(imagem);
     });
 
     it("alvo de outro produto, já removido ou inexistente: 404 na solicitação, sem registro nem assinatura", async () => {
@@ -819,13 +871,16 @@ describe("GaleriaService (integração — MongoDB real, storage falso)", () => 
       expect(final.midias.map((midia) => midia._id)).not.toContain(ids[segunda]!);
     });
 
-    it("varianteId explícito na confirmação prevalece sobre a variante herdada", async () => {
+    it("Fase 7 — variante removida entre a solicitação e a confirmação: 409 controlado, galeria intacta, registro pendente", async () => {
       const produtoId = await novoProduto();
-      const azul = await novaVariante(produtoId, "Azul");
-      const preto = await novaVariante(produtoId, "Preto");
-      const antiga = await confirmada(produtoId, { varianteId: azul });
-      const { uploadId: nova } = await enviado(produtoId, "image/jpeg", 1024, antiga);
-      expect(String((await confirmar(produtoId, nova, { varianteId: preto })).midia.varianteId)).toBe(preto);
+      const preta = await novaVariante(produtoId);
+      const { uploadId } = await enviado(produtoId, "image/jpeg", 1024, undefined, preta);
+      await produtosService.removerVariante(produtoId, preta, null);
+      const erro = await erroApi(confirmar(produtoId, uploadId));
+      expect(erro.getStatus()).toBe(409);
+      expect(erro.message).toContain("variante");
+      expect(await idsDaGaleria(produtoId)).toEqual([]);
+      expect((await registro(uploadId)).estado).toBe("pendente");
     });
 
     it("falha parcial (registro antigo não marcado): a repetição conclui a remoção do substituído e é idempotente", async () => {
@@ -847,93 +902,177 @@ describe("GaleriaService (integração — MongoDB real, storage falso)", () => 
       expect(await idsDaGaleria(produtoId)).toEqual([nova]);
       expect((await registro(nova)).estado).toBe("confirmado");
     });
+
+    it("Fase 7 — falha do storage ao excluir o arquivo substituído: a substituição conclui; a exclusão fica pendente e registrada", async () => {
+      const produtoId = await novoProduto();
+      const antiga = await confirmada(produtoId);
+      const { uploadId: nova } = await enviado(produtoId, "image/jpeg", 1024, antiga);
+      storage.falhas.excluir = true;
+      const resposta = await confirmar(produtoId, nova);
+      storage.falhas.excluir = false;
+      expect(resposta.midias.map((midia) => midia._id)).toEqual([nova]);
+      const doc = await registro(antiga);
+      expect(doc.estado).toBe("removido");
+      expect(doc.objetoExcluidoEm ?? null).toBeNull();
+      // Retomada pelo DELETE da mídia já substituída: exclui o arquivo e registra.
+      const retomada = await galeria.remover(produtoId, antiga);
+      expect(retomada.arquivoPendente).toBe(false);
+      expect((await registro(antiga)).objetoExcluidoEm).toBeInstanceOf(Date);
+      expect(storage.exclusoes).toEqual([doc.chave]);
+    });
   });
 
   describe("galeria", () => {
-    it("consulta: mídias pela ordem e principal com fallback para a primeira imagem (vídeo nunca é principal)", async () => {
+    it("consulta: imagens variante a variante pela ordem, depois o vídeo; principal de cada variante com fallback (vídeo nunca é principal)", async () => {
       const produtoId = await novoProduto();
+      const preta = await novaVariante(produtoId);
       const video = await inserirMidiaDiretamente(connection, produtoId, { tipo: "video", ordem: 0 });
       const b = await inserirMidiaDiretamente(connection, produtoId, { ordem: 2 });
+      const p = await inserirMidiaDiretamente(connection, produtoId, { ordem: 0, varianteId: preta });
       const a = await inserirMidiaDiretamente(connection, produtoId, { ordem: 1 });
       const consulta = await galeria.listar(produtoId);
-      expect(consulta.midias.map((midia) => midia._id)).toEqual([video, a, b]);
-      expect(consulta.midiaPrincipalId).toBe(a);
+      expect(consulta.midias.map((midia) => midia._id)).toEqual([a, b, p, video]);
+      expect(consulta.variantes).toEqual([
+        { varianteId: variante(produtoId), midiaPrincipalId: a },
+        { varianteId: preta, midiaPrincipalId: p },
+      ]);
     });
 
-    it("produto antigo sem os campos da galeria: consulta vazia, sem erro", async () => {
+    it("variante sem imagens: aparece com principal null; produto sem nenhuma variante: galeria vazia, sem erro", async () => {
       const produtoId = await novoProduto();
-      await produtosBrutos().updateOne({ _id: new Types.ObjectId(produtoId) }, { $unset: { midias: "", midiaPrincipalId: "" } });
-      expect(await galeria.listar(produtoId)).toEqual({ midias: [], midiaPrincipalId: null });
+      expect(await galeria.listar(produtoId)).toEqual({ midias: [], variantes: [{ varianteId: variante(produtoId), midiaPrincipalId: null }] });
+      contador += 1;
+      const semVariantes = await produtosService.criar({ nome: `Produto Sem Variante ${contador}`, categoria: "Vestidos", precoCusto: 50, precoVenda: 100, ehNovidade: false }, null);
+      expect(await galeria.listar(semVariantes.id)).toEqual({ midias: [], variantes: [] });
+    });
+
+    it("produto sem o campo midias gravado: consulta vazia, sem erro; o primeiro upload funciona", async () => {
+      const produtoId = await novoProduto();
+      await produtosBrutos().updateOne({ _id: new Types.ObjectId(produtoId) }, { $unset: { midias: "" } });
+      expect((await galeria.listar(produtoId)).midias).toEqual([]);
       expect((await confirmar(produtoId, (await enviado(produtoId)).uploadId)).midias).toHaveLength(1);
     });
 
-    it("definir principal: aceita imagem do produto; rejeita vídeo (400) e mídia inexistente (404)", async () => {
+    it("definir principal: aceita imagem do produto (vira principal da SUA variante); rejeita vídeo (400) e mídia inexistente (404)", async () => {
       const produtoId = await novoProduto();
       await confirmada(produtoId);
       const segunda = await confirmada(produtoId);
       const video = await confirmada(produtoId, {}, "video/mp4");
-      expect((await galeria.definirPrincipal(produtoId, segunda)).midiaPrincipalId).toBe(segunda);
+      expect(principalDe(await galeria.definirPrincipal(produtoId, segunda), variante(produtoId))).toBe(segunda);
       expect((await erroApi(galeria.definirPrincipal(produtoId, video))).getStatus()).toBe(400);
       expect((await erroApi(galeria.definirPrincipal(produtoId, "nao-existe"))).getStatus()).toBe(404);
-      expect((await produtoBruto(produtoId)).midiaPrincipalId).toBe(segunda);
+      expect((await produtoBruto(produtoId)).variantes[0]!.midiaPrincipalId).toBe(segunda);
     });
 
-    it("reordenar: lista válida regrava todas as ordens numa escrita; incompleta, com adicional ou duplicada é 400", async () => {
+    it("reordenar a galeria de UMA variante: lista válida regrava numa escrita; incompleta, com adicional, duplicada, vídeo ou imagem de outra variante é 400", async () => {
       const produtoId = await novoProduto();
+      const preta = await novaVariante(produtoId);
       const a = await confirmada(produtoId);
       const b = await confirmada(produtoId);
-      const c = await confirmada(produtoId, {}, "video/mp4");
+      const c = await confirmada(produtoId);
+      const video = await confirmada(produtoId, {}, "video/mp4");
+      const daPreta = await confirmada(produtoId, {}, "image/jpeg", preta);
       const antes = await produtoBruto(produtoId);
-      const resposta = await galeria.reordenar(produtoId, [c, a, b]);
-      expect(resposta.midias.map((midia) => [midia._id, midia.ordem])).toEqual([[c, 0], [a, 1], [b, 2]]);
+      const resposta = await galeria.reordenar(produtoId, variante(produtoId), [c, a, b]);
+      expect(resposta.midias.filter((m) => String(m.varianteId) === variante(produtoId)).map((m) => [m._id, m.ordem])).toEqual([
+        [c, 0],
+        [a, 1],
+        [b, 2],
+      ]);
       expect((await produtoBruto(produtoId)).__v).toBe(antes.__v + 1);
 
-      for (const lista of [[a, b], [a, b, c, "extra"], [a, a, b, c], [a, b, "outro"]]) {
-        expect((await erroApi(galeria.reordenar(produtoId, lista))).getStatus()).toBe(400);
+      for (const lista of [[a, b], [a, b, c, "extra"], [a, a, b, c], [a, b, "outro"], [a, b, c, video], [a, b, c, daPreta]]) {
+        expect((await erroApi(galeria.reordenar(produtoId, variante(produtoId), lista))).getStatus()).toBe(400);
       }
-      expect(await idsDaGaleria(produtoId)).toEqual([c, a, b]);
+      expect((await erroApi(galeria.reordenar(produtoId, new Types.ObjectId().toHexString(), [a]))).getStatus()).toBe(400);
+      expect(await idsDaGaleria(produtoId)).toEqual([c, a, b, daPreta, video]);
     });
 
-    it("associar imagem a variante, desassociar; vídeo e variante inexistente rejeitados (400)", async () => {
+    it("galerias de variantes diferentes são independentes: ordem, principal e remoção de uma não afetam a outra", async () => {
       const produtoId = await novoProduto();
-      const variante = await novaVariante(produtoId);
-      const imagem = await confirmada(produtoId);
-      const video = await confirmada(produtoId, {}, "video/mp4");
-
-      let resposta = await galeria.associarVariante(produtoId, imagem, variante);
-      expect(String(resposta.midias.find((midia) => midia._id === imagem)!.varianteId)).toBe(variante);
-      resposta = await galeria.associarVariante(produtoId, imagem, null);
-      expect(resposta.midias.find((midia) => midia._id === imagem)!.varianteId).toBeNull();
-
-      expect((await erroApi(galeria.associarVariante(produtoId, video, variante))).getStatus()).toBe(400);
-      expect((await erroApi(galeria.associarVariante(produtoId, imagem, new Types.ObjectId().toHexString()))).getStatus()).toBe(400);
-      expect((await erroApi(galeria.associarVariante(produtoId, "nao-existe", null))).getStatus()).toBe(404);
+      const preta = await novaVariante(produtoId);
+      const a1 = await confirmada(produtoId);
+      const a2 = await confirmada(produtoId);
+      const p1 = await confirmada(produtoId, {}, "image/jpeg", preta);
+      const p2 = await confirmada(produtoId, { principal: true }, "image/jpeg", preta);
+      await galeria.reordenar(produtoId, variante(produtoId), [a2, a1]);
+      await galeria.definirPrincipal(produtoId, a1);
+      const resposta = await galeria.remover(produtoId, a2);
+      expect(resposta.midias.filter((m) => String(m.varianteId) === preta).map((m) => [m._id, m.ordem])).toEqual([
+        [p1, 0],
+        [p2, 1],
+      ]);
+      expect(principalDe(resposta, preta)).toBe(p2);
+      expect(principalDe(resposta, variante(produtoId))).toBe(a1);
+      expect((await registro(p1)).estado).toBe("confirmado");
+      expect((await registro(p2)).estado).toBe("confirmado");
     });
 
-    it("remover a principal: sai da galeria, a principal gravada é limpa (leitura cai na próxima imagem), registro removido, objeto preservado", async () => {
+    it("Fase 7 — remover a principal: sai da galeria, a principal gravada é limpa, registro removido e ARQUIVO EXCLUÍDO; repetir é idempotente", async () => {
       const produtoId = await novoProduto();
       const a = await confirmada(produtoId, { principal: true });
       const b = await confirmada(produtoId);
+      const chaveA = (await registro(a)).chave;
       const resposta = await galeria.remover(produtoId, a);
       expect(resposta.midias.map((midia) => midia._id)).toEqual([b]);
-      expect(resposta.midiaPrincipalId).toBe(b);
-      expect((await produtoBruto(produtoId)).midiaPrincipalId).toBeNull();
-      expect((await registro(a)).estado).toBe("removido");
-      expect(storage.exclusoes).toHaveLength(0);
-      expect(storage.objetos.size).toBe(2);
-      expect((await erroApi(galeria.remover(produtoId, a))).getStatus()).toBe(404);
+      expect(resposta.arquivoPendente).toBe(false);
+      expect(principalDe(resposta, variante(produtoId))).toBe(b);
+      expect((await produtoBruto(produtoId)).variantes[0]!.midiaPrincipalId).toBeNull();
+      const doc = await registro(a);
+      expect(doc.estado).toBe("removido");
+      expect(doc.objetoExcluidoEm).toBeInstanceOf(Date);
+      expect(storage.exclusoes).toEqual([chaveA]);
+      expect(storage.objetos.has(chaveA)).toBe(false);
+      expect(storage.objetos.size).toBe(1);
+      // Repetir: a mídia já saiu e o arquivo já foi excluído — resposta idempotente, sem nova exclusão.
+      const repetida = await galeria.remover(produtoId, a);
+      expect(repetida.arquivoPendente).toBe(false);
+      expect(storage.exclusoes).toEqual([chaveA]);
+      // Mídia que nunca existiu neste produto: 404.
+      expect((await erroApi(galeria.remover(produtoId, "nao-existe"))).getStatus()).toBe(404);
     });
 
-    it("remover mídia legada sem registro de upload: sai da galeria e nenhum registro é criado", async () => {
+    it("Fase 7 — falha do storage na exclusão: a mídia sai da galeria, arquivoPendente=true e o registro fica pendente de exclusão; novo DELETE conclui", async () => {
       const produtoId = await novoProduto();
-      const legada = await inserirMidiaDiretamente(connection, produtoId, { origem: "legado" });
-      await galeria.definirPrincipal(produtoId, legada);
-      const resposta = await galeria.remover(produtoId, legada);
-      expect(resposta).toEqual({ midias: [], midiaPrincipalId: null });
-      expect(await uploads().countDocuments({ _id: legada })).toBe(0);
+      const a = await confirmada(produtoId);
+      storage.falhas.excluir = true;
+      const resposta = await galeria.remover(produtoId, a);
+      expect(resposta.midias).toEqual([]);
+      expect(resposta.arquivoPendente).toBe(true);
+      expect((await registro(a)).objetoExcluidoEm ?? null).toBeNull();
+      expect(await uploadsRepository.listarExclusoesPendentes(10, new Types.ObjectId(produtoId))).toHaveLength(1);
+      storage.falhas.excluir = false;
+      const retomada = await galeria.remover(produtoId, a);
+      expect(retomada.arquivoPendente).toBe(false);
+      expect((await registro(a)).objetoExcluidoEm).toBeInstanceOf(Date);
+      expect(await uploadsRepository.listarExclusoesPendentes(10, new Types.ObjectId(produtoId))).toHaveLength(0);
     });
 
-    it("remoção que gravou o produto mas falhou ao marcar o registro: repetir o DELETE conclui a marcação", async () => {
+    it("Fase 7 — exclusão nunca atinge objeto de outro produto: chave adulterada fora de products/{produtoId}/ é recusada (pendente, nada excluído)", async () => {
+      const produtoId = await novoProduto();
+      const outro = await novoProduto();
+      const a = await confirmada(produtoId);
+      const chaveAlheia = `products/${outro}/alheio.jpg`;
+      storage.enviar(chaveAlheia, arquivoDoFormato("image/jpeg"), "image/jpeg");
+      await produtosBrutos().updateOne({ _id: new Types.ObjectId(produtoId), "midias._id": a }, { $set: { "midias.$.chave": chaveAlheia } });
+      const resposta = await galeria.remover(produtoId, a);
+      expect(resposta.arquivoPendente).toBe(true);
+      expect(storage.exclusoes).toEqual([]);
+      expect(storage.objetos.has(chaveAlheia)).toBe(true);
+    });
+
+    it("mídia sem registro de upload (inserida direto): sai da galeria e o arquivo é excluído pela chave do produto", async () => {
+      const produtoId = await novoProduto();
+      const direta = await inserirMidiaDiretamente(connection, produtoId);
+      await galeria.definirPrincipal(produtoId, direta);
+      const resposta = await galeria.remover(produtoId, direta);
+      expect(resposta.midias).toEqual([]);
+      expect(resposta.arquivoPendente).toBe(false);
+      expect(storage.exclusoes).toEqual([`products/${produtoId}/${direta}.jpg`]);
+      expect(await uploads().countDocuments({ _id: direta })).toBe(0);
+    });
+
+    it("remoção que gravou o produto mas falhou ao marcar o registro: repetir o DELETE conclui a marcação e a exclusão", async () => {
       const produtoId = await novoProduto();
       const a = await confirmada(produtoId);
       const espiao = spyOn(uploadsRepository, "marcarRemovido").mockImplementationOnce(async () => {
@@ -947,38 +1086,41 @@ describe("GaleriaService (integração — MongoDB real, storage falso)", () => 
       expect((await registro(a)).estado).toBe("confirmado");
       expect((await galeria.remover(produtoId, a)).midias).toEqual([]);
       expect((await registro(a)).estado).toBe("removido");
+      expect((await registro(a)).objetoExcluidoEm).toBeInstanceOf(Date);
     });
 
-    it("remover variante desassocia suas imagens na mesma escrita, sem removê-las", async () => {
+    it("Fase 7 — remover variante COM fotos é recusado (422) sem alterar nada; sem fotos, a variante sai e a outra galeria continua intacta", async () => {
       const produtoId = await novoProduto();
-      const azul = await novaVariante(produtoId, "Azul");
-      const preto = await novaVariante(produtoId, "Preto");
-      const daAzul = await confirmada(produtoId, { varianteId: azul });
-      const daPreta = await confirmada(produtoId, { varianteId: preto });
+      const preta = await novaVariante(produtoId);
+      const daAzul = await confirmada(produtoId);
+      const daPreta = await confirmada(produtoId, {}, "image/jpeg", preta);
       const antes = await produtoBruto(produtoId);
-      await produtosService.removerVariante(produtoId, azul, null);
+      const erro = await erroApi(produtosService.removerVariante(produtoId, variante(produtoId), null));
+      expect(erro.getStatus()).toBe(422);
+      expect(erro.message).toContain("foto");
+      expect((await produtoBruto(produtoId)).__v).toBe(antes.__v);
+
+      await galeria.remover(produtoId, daAzul);
+      await produtosService.removerVariante(produtoId, variante(produtoId), null);
       const depois = await produtoBruto(produtoId);
-      expect(depois.__v).toBe(antes.__v + 1);
-      expect(depois.midias!.map((midia) => [midia._id, midia.varianteId === null ? null : String(midia.varianteId)])).toEqual([
-        [daAzul, null],
-        [daPreta, preto],
-      ]);
+      expect(depois.variantes.map((v) => String(v._id))).toEqual([preta]);
+      expect(depois.midias!.map((midia) => [midia._id, String(midia.varianteId)])).toEqual([[daPreta, preta]]);
     });
   });
 
   describe("concorrência (barreiras determinísticas, conflitos reais de versão)", () => {
-    it("confirmação × remoção da variante: a confirmação refaz a mutação, encontra a variante removida e recusa (400) sem gravar", async () => {
+    it("confirmação × remoção da variante: a confirmação refaz a mutação, encontra a variante removida e recusa (409) sem gravar", async () => {
       const produtoId = await novoProduto();
-      const variante = await novaVariante(produtoId);
-      const { uploadId } = await enviado(produtoId);
+      const preta = await novaVariante(produtoId);
+      const { uploadId } = await enviado(produtoId, "image/jpeg", 1024, undefined, preta);
       const { resultado, tentativas } = await executarComConflitosDeVersao(
         produtosRepository,
         1,
-        () => confirmar(produtoId, uploadId, { varianteId: variante }),
-        () => produtosService.removerVariante(produtoId, variante, null),
+        () => confirmar(produtoId, uploadId),
+        () => produtosService.removerVariante(produtoId, preta, null),
       );
       expect(tentativas).toBe(2);
-      expect((erroDe(resultado) as ApiException).getStatus()).toBe(400);
+      expect((erroDe(resultado) as ApiException).getStatus()).toBe(409);
       expect(await idsDaGaleria(produtoId)).toEqual([]);
       expect((await registro(uploadId)).estado).toBe("pendente");
     });
@@ -991,12 +1133,15 @@ describe("GaleriaService (integração — MongoDB real, storage falso)", () => 
       const { resultado } = await executarComConflitosDeVersao(
         produtosRepository,
         1,
-        () => galeria.reordenar(produtoId, [c, b, a]),
+        () => galeria.reordenar(produtoId, variante(produtoId), [c, b, a]),
         () => galeria.remover(produtoId, b),
       );
       expect((erroDe(resultado) as ApiException).getStatus()).toBe(400);
       const final = await galeria.listar(produtoId);
-      expect(final.midias.map((midia) => [midia._id, midia.ordem])).toEqual([[a, 0], [c, 2]]);
+      expect(final.midias.map((midia) => [midia._id, midia.ordem])).toEqual([
+        [a, 0],
+        [c, 2],
+      ]);
       expect((await registro(b)).estado).toBe("removido");
     });
 
@@ -1011,9 +1156,8 @@ describe("GaleriaService (integração — MongoDB real, storage falso)", () => 
         () => galeria.remover(produtoId, b),
       );
       expect((erroDe(resultado) as ApiException).getStatus()).toBe(404);
-      const bruto = await produtoBruto(produtoId);
-      expect(bruto.midiaPrincipalId ?? null).toBeNull();
-      expect((await galeria.listar(produtoId)).midiaPrincipalId).toBe(a);
+      expect((await produtoBruto(produtoId)).variantes[0]!.midiaPrincipalId ?? null).toBeNull();
+      expect(principalDe(await galeria.listar(produtoId), variante(produtoId))).toBe(a);
     });
 
     it("remoção × definição de principal da mesma mídia: a remoção refeita remove e limpa a principal recém-gravada", async () => {
@@ -1027,7 +1171,7 @@ describe("GaleriaService (integração — MongoDB real, storage falso)", () => 
         () => galeria.definirPrincipal(produtoId, b),
       );
       expect(resultado.ok).toBe(true);
-      expect((await produtoBruto(produtoId)).midiaPrincipalId).toBeNull();
+      expect((await produtoBruto(produtoId)).variantes[0]!.midiaPrincipalId).toBeNull();
       expect(await idsDaGaleria(produtoId)).not.toContain(b);
     });
 
@@ -1045,7 +1189,7 @@ describe("GaleriaService (integração — MongoDB real, storage falso)", () => 
       const erro = erroDe(resultado) as ApiException;
       expect(erro.getStatus()).toBe(409);
       expect(erro.code).toBe("CONFLICT");
-      expect((await produtoBruto(produtoId)).midiaPrincipalId ?? null).toBeNull();
+      expect((await produtoBruto(produtoId)).variantes[0]!.midiaPrincipalId ?? null).toBeNull();
     });
 
     it("exclusão de produto (agora por salvarComRetentativa) × mutação da galeria: refaz e conclui, preservando a galeria", async () => {
@@ -1061,7 +1205,7 @@ describe("GaleriaService (integração — MongoDB real, storage falso)", () => 
       expect(tentativas).toBe(2);
       const bruto = await produtoBruto(produtoId);
       expect(bruto.excluidoEm).toBeInstanceOf(Date);
-      expect(bruto.midiaPrincipalId).toBe(a);
+      expect(bruto.variantes[0]!.midiaPrincipalId).toBe(a);
       expect(bruto.midias!.map((midia) => midia._id)).toEqual([a]);
       expect((await erroApi(galeria.listar(produtoId))).getStatus()).toBe(404);
     });
@@ -1180,13 +1324,22 @@ describe("GaleriaService (integração — MongoDB real, storage falso)", () => 
       expect((await confirmar(produtoId, uploadId)).midia._id).toBe(uploadId);
     });
   });
-  describe("Fase 22.8.9.9 — limites de 10 imagens e 1 vídeo por produto", () => {
+  describe("limites: 10 imagens POR VARIANTE (Fase 7) e 1 vídeo por produto", () => {
     const VIDEO = { fileName: "v.mp4", contentType: "video/mp4", kind: "video" as const };
     const reservasPendentes = (produtoId: string) =>
       uploads().countDocuments({ produtoId: new Types.ObjectId(produtoId), estado: "pendente", substituiMidiaId: null });
 
     it("valores: 10 imagens e 1 vídeo", () => {
-      expect(LIMITE_MIDIAS_POR_PRODUTO).toEqual({ image: 10, video: 1 });
+      expect(LIMITE_MIDIAS_GALERIA).toEqual({ image: 10, video: 1 });
+    });
+
+    it("Fase 7 — o limite é por variante: com a galeria da Azul cheia, a Preta ainda recebe imagens", async () => {
+      const produtoId = await novoProduto();
+      const preta = await novaVariante(produtoId);
+      for (let i = 0; i < 10; i += 1) await inserirMidiaDiretamente(connection, produtoId, { ordem: i });
+      expect((await erroApi(solicitar(produtoId))).message).toBe("Limite de 10 imagens por variante atingido.");
+      const { uploadId } = await enviado(produtoId, "image/jpeg", 1024, undefined, preta);
+      expect(String((await confirmar(produtoId, uploadId)).midia.varianteId)).toBe(preta);
     });
 
     describe("imagens", () => {
@@ -1199,7 +1352,7 @@ describe("GaleriaService (integração — MongoDB real, storage falso)", () => 
         const erro = await erroApi(solicitar(produtoId));
         expect(erro.getStatus()).toBe(409);
         expect(erro.code).toBe("CONFLICT");
-        expect(erro.message).toBe("Limite de 10 imagens por produto atingido.");
+        expect(erro.message).toBe("Limite de 10 imagens por variante atingido.");
         expect(await uploads().countDocuments({ produtoId: new Types.ObjectId(produtoId) })).toBe(antes);
         expect(storage.assinaturas).toHaveLength(0);
       });
@@ -1261,7 +1414,7 @@ describe("GaleriaService (integração — MongoDB real, storage falso)", () => 
         expect(await idsDaGaleria(produtoId)).toHaveLength(10);
       });
 
-      it("7/8. produto LEGADO com 12 imagens: nada é excluído; upload novo é 409; substituir, reordenar, definir principal e remover funcionam", async () => {
+      it("7/8. galeria ACIMA do limite (12 imagens gravadas direto): upload novo é 409; substituir, reordenar, definir principal e remover funcionam", async () => {
         const produtoId = await novoProduto();
         const ids: string[] = [];
         for (let i = 0; i < 12; i += 1) ids.push(await inserirMidiaDiretamente(connection, produtoId, { ordem: i }));
@@ -1272,12 +1425,12 @@ describe("GaleriaService (integração — MongoDB real, storage falso)", () => 
         const trocada = await confirmar(produtoId, uploadId);
         expect(trocada.midias).toHaveLength(12);
         const atuais = trocada.midias.map((midia) => midia._id);
-        await galeria.reordenar(produtoId, [...atuais].reverse());
+        await galeria.reordenar(produtoId, variante(produtoId), [...atuais].reverse());
         await galeria.definirPrincipal(produtoId, atuais[5]!);
         expect((await galeria.remover(produtoId, atuais[11]!)).midias).toHaveLength(11);
-        // Ainda acima do limite: continua sem receber imagem nova; o storage nunca apagou nada.
+        // Ainda acima do limite: continua sem receber imagem nova. Fase 7: só os 2 arquivos que saíram (substituído e removido) foram excluídos.
         expect((await erroApi(solicitar(produtoId))).getStatus()).toBe(409);
-        expect(storage.exclusoes).toHaveLength(0);
+        expect(storage.exclusoes).toHaveLength(2);
         for (const id of ids.slice(1, 11)) expect(await idsDaGaleria(produtoId)).toContain(id);
       });
     });
@@ -1300,6 +1453,7 @@ describe("GaleriaService (integração — MongoDB real, storage falso)", () => 
         const resposta = await confirmar(produtoId, uploadId);
         expect(resposta.midias.filter((midia) => midia.tipo === "video").map((midia) => midia._id)).toEqual([uploadId]);
         expect((await registro(antigo)).estado).toBe("removido");
+        expect((await registro(antigo)).objetoExcluidoEm).toBeInstanceOf(Date); // Fase 7: arquivo do vídeo antigo excluído
         expect((await confirmar(produtoId, uploadId)).midias.filter((midia) => midia.tipo === "video")).toHaveLength(1); // repetir é idempotente
       });
 
@@ -1325,7 +1479,7 @@ describe("GaleriaService (integração — MongoDB real, storage falso)", () => 
         expect((await galeria.listar(outro)).midias.filter((midia) => midia.tipo === "video")).toHaveLength(1);
       });
 
-      it("14. produto LEGADO com 3 vídeos: preservados; vídeo novo é 409; substituição mantém os 3", async () => {
+      it("14. produto ACIMA do limite com 3 vídeos (gravados direto): vídeo novo é 409; substituição mantém os 3", async () => {
         const produtoId = await novoProduto();
         const videos: string[] = [];
         for (let i = 0; i < 3; i += 1) videos.push(await inserirMidiaDiretamente(connection, produtoId, { tipo: "video", ordem: i }));
@@ -1333,7 +1487,7 @@ describe("GaleriaService (integração — MongoDB real, storage falso)", () => 
         const { uploadId } = await enviado(produtoId, "video/mp4", 1024, videos[1]!);
         const resposta = await confirmar(produtoId, uploadId);
         expect(resposta.midias.map((midia) => midia._id)).toEqual([videos[0]!, uploadId, videos[2]!]);
-        expect(storage.exclusoes).toHaveLength(0);
+        expect(storage.exclusoes).toEqual([`products/${produtoId}/${videos[1]!}.mp4`]); // Fase 7: só o substituído sai do storage
       });
     });
   });

@@ -45,7 +45,7 @@ export interface CorsConfig {
  * (API compatível com S3). `secretAccessKey`/`accessKeyId` são credenciais:
  * nunca lidas fora deste namespace, nunca logadas nem devolvidas por API.
  * Tudo opcional: qualquer variável ausente só desabilita o upload
- * (`MediaService` responde `STORAGE_NOT_CONFIGURED`), nunca impede o boot.
+ * (a galeria responde `STORAGE_NOT_CONFIGURED`), nunca impede o boot.
  */
 export interface StorageConfig {
   r2: {

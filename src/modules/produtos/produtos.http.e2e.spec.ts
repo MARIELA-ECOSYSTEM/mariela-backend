@@ -409,21 +409,29 @@ describe("HTTP — Produtos (integração — servidor real)", () => {
       expect(resposta.status).toBe(400);
     });
 
-    it("atualiza cor/foto/vídeo de uma variante, mantendo o codVariante original", async () => {
+    it("atualiza a cor de uma variante, mantendo o codVariante original; foto/vídeo no corpo são recusados (Fase 7: só pela galeria)", async () => {
       const produto = await criarProdutoViaHttp();
       const variante = await adicionarVarianteViaHttp(produto.id, { cor: "Rosa" });
       const resposta = await fetch(`${baseUrl}/api/v1/produtos/${produto.id}/variantes/${variante.id}`, {
         method: "PUT",
         headers: jsonHeaders(adminAccessToken),
-        body: JSON.stringify({ cor: "Rosa Claro", foto: "https://cdn.mariela.com/rosa-claro.jpg" }),
+        body: JSON.stringify({ cor: "Rosa Claro" }),
       });
       expect(resposta.status).toBe(200);
-      const corpo = (await resposta.json()) as { data: { cor: string; codVariante: string; foto: string } };
+      const corpo = (await resposta.json()) as { data: Record<string, unknown> & { cor: string; codVariante: string } };
       expect(corpo.data.cor).toBe("Rosa Claro");
       expect(corpo.data.codVariante).toBe(`${produto.codProduto}-ROSA`); // imutável, gerado na criação
-      expect(corpo.data.foto).toBe("https://cdn.mariela.com/rosa-claro.jpg");
-    });
+      expect(corpo.data["midiaPrincipalId"]).toBeNull();
+      expect(corpo.data).not.toHaveProperty("foto");
+      expect(corpo.data).not.toHaveProperty("video");
 
+      const comFoto = await fetch(`${baseUrl}/api/v1/produtos/${produto.id}/variantes/${variante.id}`, {
+        method: "PUT",
+        headers: jsonHeaders(adminAccessToken),
+        body: JSON.stringify({ cor: "Rosa Claro", foto: "https://cdn.mariela.com/rosa-claro.jpg" }),
+      });
+      expect(comFoto.status).toBe(400);
+    });
     it("PUT em variante inexistente retorna 404", async () => {
       const produto = await criarProdutoViaHttp();
       const resposta = await fetch(`${baseUrl}/api/v1/produtos/${produto.id}/variantes/65f1a2b3c4d5e6f7a8b9c0d1`, {
@@ -551,42 +559,19 @@ describe("HTTP — Produtos (integração — servidor real)", () => {
     });
   });
 
-  describe("PATCH /produtos/:id/foto-principal", () => {
-    it("define a variante principal quando ela tem foto", async () => {
+  describe("Fase 7 — foto principal só pela galeria da variante", () => {
+    it("PATCH /produtos/:id/foto-principal foi removido (404) e o produto não expõe fotoPrincipalVarianteId", async () => {
       const produto = await criarProdutoViaHttp();
-      const variante = await adicionarVarianteViaHttp(produto.id, { cor: "Prata", foto: "https://cdn.mariela.com/prata.jpg" });
-
+      const variante = await adicionarVarianteViaHttp(produto.id, { cor: "Prata" });
       const resposta = await fetch(`${baseUrl}/api/v1/produtos/${produto.id}/foto-principal`, {
         method: "PATCH",
         headers: jsonHeaders(adminAccessToken),
         body: JSON.stringify({ varianteId: variante.id }),
       });
-      expect(resposta.status).toBe(200);
-      const corpo = (await resposta.json()) as { data: { fotoPrincipalVarianteId: string } };
-      expect(corpo.data.fotoPrincipalVarianteId).toBe(variante.id);
-    });
-
-    it("rejeita variante sem foto como principal (400)", async () => {
-      const produto = await criarProdutoViaHttp();
-      const variante = await adicionarVarianteViaHttp(produto.id, { cor: "Grafite" }); // sem foto
-      const resposta = await fetch(`${baseUrl}/api/v1/produtos/${produto.id}/foto-principal`, {
-        method: "PATCH",
-        headers: jsonHeaders(adminAccessToken),
-        body: JSON.stringify({ varianteId: variante.id }),
-      });
-      expect(resposta.status).toBe(400);
-    });
-
-    it("aceita varianteId nulo para limpar a marcação", async () => {
-      const produto = await criarProdutoViaHttp();
-      const resposta = await fetch(`${baseUrl}/api/v1/produtos/${produto.id}/foto-principal`, {
-        method: "PATCH",
-        headers: jsonHeaders(adminAccessToken),
-        body: JSON.stringify({ varianteId: null }),
-      });
-      expect(resposta.status).toBe(200);
-      const corpo = (await resposta.json()) as { data: { fotoPrincipalVarianteId: string | null } };
-      expect(corpo.data.fotoPrincipalVarianteId).toBeNull();
+      expect(resposta.status).toBe(404);
+      const obtido = (await (await fetch(`${baseUrl}/api/v1/produtos/${produto.id}`, { headers: jsonHeaders(adminAccessToken) })).json()) as { data: Record<string, unknown> };
+      expect(obtido.data).not.toHaveProperty("fotoPrincipalVarianteId");
+      expect(obtido.data).not.toHaveProperty("midiaPrincipalId");
     });
   });
 

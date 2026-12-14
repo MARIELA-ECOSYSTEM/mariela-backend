@@ -23,13 +23,11 @@ export interface DadosCriarProduto {
   ehPromocao: false;
   precoPromocional: null;
   quantidadeTotal: 0;
-  fotoPrincipalVarianteId: null;
   estoqueZeradoEm: null;
   excluidoEm: null;
   variantes: [];
-  /** Fase 60.1 — a galeria sempre nasce vazia: mídia só entra por upload confirmado, depois do produto existir. */
+  /** A galeria sempre nasce vazia: mídia só entra por upload confirmado, depois do produto (e da variante) existir. */
   midias: [];
-  midiaPrincipalId: null;
 }
 
 export interface DadosNovaVariante {
@@ -37,8 +35,8 @@ export interface DadosNovaVariante {
   corNormalizada: string;
   codVariante: string;
   quantidadeVariante: 0;
-  foto: string | null;
-  video: string | null;
+  /** Fase 7 — a galeria da variante nasce vazia (sem principal). */
+  midiaPrincipalId: null;
   tamanhos: [];
 }
 

@@ -249,7 +249,7 @@ for (const [classe, modulo] of inventario.controllersDeModulos) {
 
 describe("Inventário de controllers — autenticação/autorização (Fase 22.8.1)", () => {
   it("a descoberta encontrou controllers e módulos (sanidade: a varredura não está vazia)", () => {
-    expect(inventario.controllersDeArquivos.size).toBeGreaterThanOrEqual(24);
+    expect(inventario.controllersDeArquivos.size).toBeGreaterThanOrEqual(23);
     expect(inventario.modulosComControllers.length).toBeGreaterThanOrEqual(23);
   });
 
@@ -298,7 +298,8 @@ describe("Inventário de controllers — autenticação/autorização (Fase 22.8
     // Fase 22.8.9.10.5: +1 PÚBLICO (`WebhookWhatsappController`, autenticado pela assinatura da Meta) → 28 = 19 + 5 + 4.
     // Fase 4 (envio de WhatsApp removido do backend): −3 ADMIN (`WhatsappController`, `EnviosWhatsappController`,
     // `BloqueiosWhatsappController`) e −1 PÚBLICO (`WebhookWhatsappController`) → 24 = 16 + 5 + 3.
-    expect(porCategoria["ADMIN"]).toHaveLength(16);
+    // Fase 7: −1 ADMIN (`MediaController`, endpoint legado `POST /media/presigned-upload` removido) → 23 = 15 + 5 + 3.
+    expect(porCategoria["ADMIN"]).toHaveLength(15);
     expect(porCategoria["PDV"]).toHaveLength(5);
     expect(porCategoria["PUBLICO"]).toHaveLength(3);
   });

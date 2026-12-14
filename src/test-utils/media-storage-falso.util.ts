@@ -7,8 +7,8 @@ import type { AssinarUploadParams, InspecaoObjeto, LeituraObjeto, LerObjetoOpcoe
 /**
  * Fase 60.1 — storage de mídia FALSO e determinístico para os testes (nenhum teste fala com o R2 real). Simula o
  * bucket em memória: `enviar` faz o papel do `PUT` do cliente; `falhas` liga a indisponibilidade de cada operação
- * (sempre `STORAGE_UNAVAILABLE`, como o provider R2). `exclusoes` registra qualquer exclusão física — nesta fase
- * nenhuma deve acontecer.
+ * (sempre `STORAGE_UNAVAILABLE`, como o provider R2). `exclusoes` registra cada exclusão física (Fase 7: remoção e
+ * substituição excluem o arquivo; a limpeza exclui abandonados e pendentes).
  */
 export class MediaStorageFalso implements MediaStorage {
   readonly objetos = new Map<string, { bytes: Uint8Array; contentType: string | null; tamanho: number | null; etag: string }>();
@@ -231,48 +231,57 @@ export function prefixoDoFormato(formato: string, quantidade: number): Uint8Arra
 export interface MidiaDiretaOpcoes {
   tipo?: "image" | "video";
   url?: string;
-  origem?: "upload" | "legado";
-  varianteId?: string | null;
+  /** Dona da imagem. Ausente: a PRIMEIRA variante do produto (Fase 7: toda imagem tem variante). Vídeo: sempre `null`. */
+  varianteId?: string;
   ordem?: number;
 }
 
-/**
- * Insere um item de galeria DIRETO no documento (sem passar pela confirmação) — só para preparar cenários de
- * leitura/compatibilidade ou de limite. Devolve o `_id` usado.
- */
+/** Item de galeria como gravado no MongoDB (Fase 7: sem `origem`; chave, tipo e tamanho sempre presentes). */
 interface MidiaBruta {
   _id: string;
   tipo: string;
-  chave: string | null;
+  chave: string;
   url: string;
-  contentType: string | null;
-  tamanho: number | null;
+  contentType: string;
+  tamanho: number;
   nomeOriginal: string | null;
-  origem: string;
   varianteId: Types.ObjectId | null;
   ordem: number;
   criadoEm: Date;
   criadoPor: string | null;
 }
 
+/**
+ * Insere um item de galeria DIRETO no documento (sem passar pela confirmação) — só para preparar cenários de
+ * leitura ou de limite. Devolve o `_id` usado.
+ */
 export async function inserirMidiaDiretamente(connection: Connection, produtoId: string, opcoes: MidiaDiretaOpcoes = {}): Promise<string> {
   const id: string = randomUUID();
   const tipo = opcoes.tipo ?? "image";
-  const origem = opcoes.origem ?? "legado";
-  await connection.collection<{ _id: Types.ObjectId; __v: number; midias: MidiaBruta[] }>("produtos").updateOne(
+  const produtos = connection.collection<{ _id: Types.ObjectId; __v: number; midias: MidiaBruta[]; variantes: { _id: Types.ObjectId }[] }>("produtos");
+  let varianteId: Types.ObjectId | null = null;
+  if (tipo === "image") {
+    if (opcoes.varianteId) varianteId = new Types.ObjectId(opcoes.varianteId);
+    else {
+      const produto = await produtos.findOne({ _id: new Types.ObjectId(produtoId) }, { projection: { variantes: 1 } });
+      varianteId = produto?.variantes?.[0]?._id ?? null;
+      if (!varianteId) throw new Error(`inserirMidiaDiretamente: o produto ${produtoId} não tem variante para receber a imagem.`);
+    }
+  }
+  const extensao = tipo === "image" ? "jpg" : "mp4";
+  await produtos.updateOne(
     { _id: new Types.ObjectId(produtoId) },
     {
       $push: {
         midias: {
           _id: id,
           tipo,
-          chave: origem === "legado" ? null : `products/${produtoId}/${id}.${tipo === "image" ? "jpg" : "mp4"}`,
-          url: opcoes.url ?? `https://externo.exemplo.com/${id}.${tipo === "image" ? "jpg" : "mp4"}`,
-          contentType: null,
-          tamanho: null,
+          chave: `products/${produtoId}/${id}.${extensao}`,
+          url: opcoes.url ?? `https://midia.exemplo.com/products/${produtoId}/${id}.${extensao}`,
+          contentType: tipo === "image" ? "image/jpeg" : "video/mp4",
+          tamanho: 1024,
           nomeOriginal: null,
-          origem,
-          varianteId: opcoes.varianteId ? new Types.ObjectId(opcoes.varianteId) : null,
+          varianteId,
           ordem: opcoes.ordem ?? 0,
           criadoEm: new Date(),
           criadoPor: null,

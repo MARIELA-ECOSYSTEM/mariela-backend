@@ -345,30 +345,37 @@ describe("EstoqueService (integração — MongoDB real)", () => {
       expect(item.totalVariantes).toBe(1);
     });
 
-    it("Fase 60.1 — sem galeria, foto/fotos seguem exatamente a regra legada (foto da 1ª variante; fotos das variantes com foto)", async () => {
+    it("Fase 7 — sem imagens na galeria: foto null e fotos vazias (o vídeo do produto não conta)", async () => {
       const produto = await criarProduto();
       await produtosService.adicionarVariante(produto.id, { cor: "Azul" }, null);
-      await produtosService.adicionarVariante(produto.id, { cor: "Rosa", foto: "https://exemplo.com/rosa.jpg" }, null);
-      await inserirMidiaDiretamente(connection, produto.id, { tipo: "video", ordem: 0 }); // vídeo não conta como galeria de imagens
+      await inserirMidiaDiretamente(connection, produto.id, { tipo: "video", ordem: 0 });
       const item = (await service.listar({ busca: produto.codProduto })).find((registro) => registro.produtoId === produto.id)!;
       expect(item.foto).toBeNull();
-      expect(item.fotos).toEqual(["https://exemplo.com/rosa.jpg"]);
+      expect(item.fotos).toEqual([]);
     });
 
-    it("Fase 60.1 — com imagens na galeria, foto é a principal e fotos são as imagens pela ordem", async () => {
+    it("Fase 7 — foto é a capa (principal da 1ª variante com imagens) e fotos são todas, variante a variante, principal primeiro", async () => {
       const produto = await criarProduto();
-      await produtosService.adicionarVariante(produto.id, { cor: "Rosa", foto: "https://exemplo.com/rosa.jpg" }, null);
-      await inserirMidiaDiretamente(connection, produto.id, { ordem: 1, url: "https://midia.exemplo.com/b.jpg" });
-      await inserirMidiaDiretamente(connection, produto.id, { ordem: 0, url: "https://midia.exemplo.com/a.jpg" });
-      const principal = await inserirMidiaDiretamente(connection, produto.id, { ordem: 2, url: "https://midia.exemplo.com/c.jpg" });
-      await connection.collection("produtos").updateOne({ _id: new Types.ObjectId(produto.id) }, { $set: { midiaPrincipalId: principal } });
+      const azul = String((await produtosService.adicionarVariante(produto.id, { cor: "Azul" }, null))._id);
+      const rosa = String((await produtosService.adicionarVariante(produto.id, { cor: "Rosa" }, null))._id);
+      await inserirMidiaDiretamente(connection, produto.id, { ordem: 1, varianteId: rosa, url: "https://midia.exemplo.com/r2.jpg" });
+      const r1 = await inserirMidiaDiretamente(connection, produto.id, { ordem: 0, varianteId: rosa, url: "https://midia.exemplo.com/r1.jpg" });
+      await inserirMidiaDiretamente(connection, produto.id, { ordem: 0, varianteId: azul, url: "https://midia.exemplo.com/a1.jpg" });
+      const a2 = await inserirMidiaDiretamente(connection, produto.id, { ordem: 1, varianteId: azul, url: "https://midia.exemplo.com/a2.jpg" });
+      await connection
+        .collection("produtos")
+        .updateOne({ _id: new Types.ObjectId(produto.id) }, { $set: { "variantes.0.midiaPrincipalId": a2, "variantes.1.midiaPrincipalId": r1 } });
 
       const item = (await service.listar({ busca: produto.codProduto })).find((registro) => registro.produtoId === produto.id)!;
-      expect(item.foto).toBe("https://midia.exemplo.com/c.jpg");
-      expect(item.fotos).toEqual(["https://midia.exemplo.com/a.jpg", "https://midia.exemplo.com/b.jpg", "https://midia.exemplo.com/c.jpg"]);
+      expect(item.foto).toBe("https://midia.exemplo.com/a2.jpg");
+      expect(item.fotos).toEqual([
+        "https://midia.exemplo.com/a2.jpg",
+        "https://midia.exemplo.com/a1.jpg",
+        "https://midia.exemplo.com/r1.jpg",
+        "https://midia.exemplo.com/r2.jpg",
+      ]);
     });
   });
-
   describe("concorrência (mesma estratégia de salvarComRetentativa já usada em Produtos)", () => {
     it("duas saídas concorrentes disputando a ÚLTIMA unidade: exatamente uma sucede, saldo final nunca negativo", async () => {
       const { produtoId, varianteId, tamanhoId } = await criarProdutoComTamanho(1);

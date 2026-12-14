@@ -18,7 +18,6 @@ import type { AtualizarProdutoDto } from "./dto/atualizar-produto.dto.js";
 import type { AtualizarVarianteDto } from "./dto/atualizar-variante.dto.js";
 import type { CriarProdutoDto } from "./dto/criar-produto.dto.js";
 import type { CriarVarianteDto } from "./dto/criar-variante.dto.js";
-import type { DefinirFotoPrincipalDto } from "./dto/definir-foto-principal.dto.js";
 import type { DefinirNovidadeDto } from "./dto/definir-novidade.dto.js";
 import type { DefinirPromocaoDto } from "./dto/definir-promocao.dto.js";
 import type { ListarProdutosQueryDto } from "./dto/listar-produtos-query.dto.js";
@@ -91,12 +90,10 @@ export class ProdutosService {
       ehPromocao: false,
       precoPromocional: null,
       quantidadeTotal: 0,
-      fotoPrincipalVarianteId: null,
       estoqueZeradoEm: null,
       excluidoEm: null,
       variantes: [],
       midias: [],
-      midiaPrincipalId: null,
     });
 
     await this.registrarEvento(produto.id, null, "produto.criado", usuarioId, { codProduto });
@@ -266,29 +263,6 @@ export class ProdutosService {
     return produto;
   }
 
-  async definirFotoPrincipal(
-    id: string,
-    dto: DefinirFotoPrincipalDto,
-    usuarioId: string | null,
-  ): Promise<ProdutoDocument> {
-    const produto = await this.produtosRepository.salvarComRetentativa(id, (documento) => {
-      const varianteId = dto.varianteId ?? null;
-      if (varianteId) {
-        const variante = documento.variantes.find((item) => String(item._id) === varianteId);
-        if (!variante?.foto) {
-          throw ApiException.validation("Dados inválidos.", [
-            { field: "varianteId", message: "A variante selecionada não possui foto." },
-          ]);
-        }
-      }
-      documento.fotoPrincipalVarianteId = varianteId as unknown as Types.ObjectId | null;
-    });
-    await this.registrarEvento(produto.id, null, "foto-principal.alterada", usuarioId, {
-      varianteId: produto.fotoPrincipalVarianteId ? String(produto.fotoPrincipalVarianteId) : null,
-    });
-    return produto;
-  }
-
   async adicionarVariante(produtoId: string, dto: CriarVarianteDto, usuarioId: string | null): Promise<VarianteSubdocumento> {
     // Confirma a existência do produto ANTES de tudo, só para reportar 404 vs.
     // "cor duplicada" corretamente — a inserção em si é atômica (ver repository).
@@ -328,8 +302,7 @@ export class ProdutosService {
       corNormalizada,
       codVariante: formatarCodigoVariante(produtoAtual.codProduto, dto.cor),
       quantidadeVariante: 0,
-      foto: dto.foto?.trim() || null,
-      video: dto.video?.trim() || null,
+      midiaPrincipalId: null,
       tamanhos: [],
     };
 
@@ -354,9 +327,9 @@ export class ProdutosService {
     const corNormalizada = normalizarCor(dto.cor);
 
     // Só valida contra `configuracoes.cores` quando a cor está REALMENTE
-    // mudando — editar foto/vídeo reenviando a mesma cor (o DTO exige o
-    // campo sempre) nunca deve falhar por causa de um dado histórico cuja
-    // cor não está mais nas configurações (Fase 54.2, seção 7).
+    // mudando — reenviar a mesma cor (o DTO exige o campo sempre) nunca deve
+    // falhar por causa de um dado histórico cuja cor não está mais nas
+    // configurações (Fase 54.2, seção 7).
     const produtoAtual = await this.produtosRepository.encontrarPorIdOuFalhar(produtoId);
     const varianteAtual = this.encontrarVarianteOuFalhar(produtoAtual, varianteId);
     if (varianteAtual.corNormalizada !== corNormalizada) {
@@ -376,8 +349,6 @@ export class ProdutosService {
       variante.cor = dto.cor.trim();
       variante.corNormalizada = corNormalizada;
       // `codVariante` é imutável após a criação — decisão de negócio já aprovada.
-      variante.foto = dto.foto?.trim() || null;
-      variante.video = dto.video?.trim() || null;
     });
 
     const variante = this.encontrarVarianteOuFalhar(produto, varianteId);
@@ -400,15 +371,17 @@ export class ProdutosService {
           "varianteId",
         );
       }
+      // Fase 7 — cada imagem pertence a uma variante: com fotos na galeria dela, a remoção é recusada (mesmo padrão do
+      // estoque) — as fotos são removidas antes pela galeria, que também exclui os arquivos do storage. Nenhuma
+      // imagem fica órfã nem é apagada sem passar pelo fluxo que registra a exclusão do arquivo.
+      const fotos = documento.midias.filter((midia) => midia.varianteId !== null && String(midia.varianteId) === varianteId).length;
+      if (fotos > 0) {
+        throw recusaPorSaldo(
+          `Esta variante ainda tem ${fotos} foto(s) na galeria. Remova as fotos da variante antes de removê-la.`,
+          "varianteId",
+        );
+      }
       snapshot = { cor: variante.cor, codVariante: variante.codVariante };
-      if (String(documento.fotoPrincipalVarianteId) === varianteId) {
-        documento.fotoPrincipalVarianteId = null;
-      }
-      // Fase 60.1 — as imagens da galeria associadas à variante são DESASSOCIADAS (nunca removidas), na mesma
-      // escrita que remove a variante: nenhuma mídia fica apontando para uma variante inexistente.
-      for (const midia of documento.midias) {
-        if (midia.varianteId && String(midia.varianteId) === varianteId) midia.varianteId = null;
-      }
       documento.variantes.pull({ _id: varianteId });
       this.recalcularDerivados(documento);
     });

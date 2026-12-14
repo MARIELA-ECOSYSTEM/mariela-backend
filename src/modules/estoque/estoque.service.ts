@@ -6,7 +6,7 @@ import { executarEmTransacao } from "../../database/transacao.util.js";
 import { ProdutosRepository } from "../produtos/produtos.repository.js";
 import { ProdutosService } from "../produtos/produtos.service.js";
 import type { ProdutoDocument } from "../produtos/schemas/produto.schema.js";
-import { urlImagemPrincipalDaGaleria, urlsImagensDaGaleria } from "../produtos/utils/midias.util.js";
+import { urlCapaDoProduto, urlsImagensDoProduto } from "../produtos/utils/midias.util.js";
 import { normalizarTamanho } from "../produtos/utils/normalizacao.util.js";
 import type { EntradaEstoqueDto } from "./dto/entrada-estoque.dto.js";
 import type { ListarEstoqueQueryDto } from "./dto/listar-estoque-query.dto.js";
@@ -263,17 +263,14 @@ function ehChaveDeIdempotenciaDuplicada(erro: unknown): boolean {
 }
 
 function mapearResumo(produto: ProdutoDocument): ResumoEstoqueProduto {
-  // Fase 60.1 — com imagens na galeria: `foto` é a principal e `fotos` as imagens pela ordem. Sem galeria, a regra
-  // legada exatamente como era (foto da 1ª variante; fotos das variantes que têm foto).
-  const fotosDaGaleria = urlsImagensDaGaleria(produto);
-  const temGaleria = fotosDaGaleria.length > 0;
+  // Fase 7 — `foto` é a capa do produto e `fotos` todas as imagens, variante a variante (principal primeiro).
   return {
     produtoId: produto.id,
     codProduto: produto.codProduto,
     nome: produto.nome,
     categoria: produto.categoria,
-    foto: temGaleria ? urlImagemPrincipalDaGaleria(produto) : (produto.variantes[0]?.foto ?? null),
-    fotos: temGaleria ? fotosDaGaleria : produto.variantes.map((variante) => variante.foto).filter((foto): foto is string => Boolean(foto)),
+    foto: urlCapaDoProduto(produto),
+    fotos: urlsImagensDoProduto(produto),
     cores: produto.variantes.map((variante) => ({
       varianteId: String(variante._id),
       cor: variante.cor,

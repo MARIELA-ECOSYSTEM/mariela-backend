@@ -1,11 +1,12 @@
 import type { Types } from "mongoose";
 
 /**
- * Fase 60.1 — leitura da galeria (`Produto.midias`/`midiaPrincipalId`) com compatibilidade legada. Única fonte
- * destas regras: PDV, Estoque e Vendas chamam estas funções, nunca reimplementam a decisão.
+ * Fase 7 — leitura da galeria POR VARIANTE. Única fonte destas regras: galeria, PDV, Estoque e Vendas chamam estas
+ * funções, nunca reimplementam a decisão.
  *
- * Regra de transição: quando a galeria tem ao menos uma imagem, ela é a fonte; senão vale EXATAMENTE a regra
- * legada (`variante.foto`/`fotoPrincipalVarianteId`), que estas funções nunca alteram.
+ * - Cada imagem pertence a uma variante (`varianteId`); a ordem é comparada só dentro da variante.
+ * - Principal da variante: `variante.midiaPrincipalId` se ainda for uma imagem DELA; senão a primeira pela ordem.
+ * - Capa do produto: a principal da primeira variante (na ordem das variantes) que tem imagens.
  */
 export interface MidiaParaLeitura {
   _id: string;
@@ -15,45 +16,57 @@ export interface MidiaParaLeitura {
   varianteId: Types.ObjectId | null;
 }
 
-export interface GaleriaParaLeitura {
-  midias: readonly MidiaParaLeitura[];
+export interface VarianteParaLeitura {
+  _id: Types.ObjectId;
   midiaPrincipalId: string | null;
 }
 
-/** Imagens da galeria pela `ordem` (desempate estável pela posição no array). */
-export function imagensOrdenadas<T extends MidiaParaLeitura>(midias: readonly T[]): T[] {
-  return midias.filter((midia) => midia.tipo === "image").sort((a, b) => a.ordem - b.ordem);
+export interface GaleriaParaLeitura {
+  midias: readonly MidiaParaLeitura[];
+  variantes: readonly VarianteParaLeitura[];
 }
 
-/** Galeria em ordem de exibição (imagens e vídeos), sem alterar o array original. */
-export function midiasOrdenadas<T extends MidiaParaLeitura>(midias: readonly T[]): T[] {
-  return [...midias].sort((a, b) => a.ordem - b.ordem);
+/** Imagens de UMA variante, pela ordem (desempate estável pela posição no array). */
+export function imagensDaVariante<T extends MidiaParaLeitura>(midias: readonly T[], varianteId: string): T[] {
+  return midias
+    .filter((midia) => midia.tipo === "image" && midia.varianteId !== null && String(midia.varianteId) === varianteId)
+    .sort((a, b) => a.ordem - b.ordem);
 }
 
-/** `_id` da imagem principal: a marcada, se ainda for uma imagem do produto; senão a primeira imagem pela ordem. */
-export function idImagemPrincipal(produto: GaleriaParaLeitura): string | null {
-  const imagens = imagensOrdenadas(produto.midias);
-  const marcada = imagens.find((midia) => midia._id === produto.midiaPrincipalId);
+/** `_id` da principal efetiva da variante, ou `null` se ela não tem imagens. */
+export function idPrincipalDaVariante(midias: readonly MidiaParaLeitura[], variante: VarianteParaLeitura): string | null {
+  const imagens = imagensDaVariante(midias, String(variante._id));
+  const marcada = imagens.find((midia) => midia._id === variante.midiaPrincipalId);
   return (marcada ?? imagens[0])?._id ?? null;
 }
 
-/** URL da imagem principal pela galeria, ou `null` quando a galeria não tem imagens (o chamador usa o legado). */
-export function urlImagemPrincipalDaGaleria(produto: GaleriaParaLeitura): string | null {
-  const id = idImagemPrincipal(produto);
+/** URL da principal efetiva da variante, ou `null` (variante sem imagens). */
+export function fotoDaVariante(produto: Pick<GaleriaParaLeitura, "midias">, variante: VarianteParaLeitura): string | null {
+  const id = idPrincipalDaVariante(produto.midias, variante);
   return produto.midias.find((midia) => midia._id === id)?.url ?? null;
 }
 
-/** URLs das imagens da galeria pela ordem (vazio quando não há imagens). */
-export function urlsImagensDaGaleria(produto: GaleriaParaLeitura): string[] {
-  return imagensOrdenadas(produto.midias).map((midia) => midia.url);
+/** Capa do produto: principal da primeira variante com imagens; `null` sem nenhuma imagem. */
+export function urlCapaDoProduto(produto: GaleriaParaLeitura): string | null {
+  for (const variante of produto.variantes) {
+    const foto = fotoDaVariante(produto, variante);
+    if (foto) return foto;
+  }
+  return null;
 }
 
-/**
- * Foto de uma variante: a primeira imagem da galeria associada a ela (pela ordem); sem imagem associada, a
- * `variante.foto` legada — a mesma de antes da galeria existir.
- */
-export function fotoDaVariante(produto: GaleriaParaLeitura, variante: { _id: Types.ObjectId; foto: string | null }): string | null {
-  const id = String(variante._id);
-  const associada = imagensOrdenadas(produto.midias).find((midia) => midia.varianteId !== null && String(midia.varianteId) === id);
-  return associada?.url ?? variante.foto;
+/** URLs de todas as imagens: variante a variante (na ordem das variantes), principal primeiro, depois a ordem. */
+export function urlsImagensDoProduto(produto: GaleriaParaLeitura): string[] {
+  return produto.variantes.flatMap((variante) => {
+    const imagens = imagensDaVariante(produto.midias, String(variante._id));
+    const principal = idPrincipalDaVariante(produto.midias, variante);
+    return [...imagens.filter((m) => m._id === principal), ...imagens.filter((m) => m._id !== principal)].map((m) => m.url);
+  });
+}
+
+/** Galeria em ordem de exibição: variante a variante (na ordem das variantes) e, por último, o vídeo do produto. */
+export function midiasOrdenadas<T extends MidiaParaLeitura>(produto: { midias: readonly T[]; variantes: readonly VarianteParaLeitura[] }): T[] {
+  const imagens = produto.variantes.flatMap((variante) => imagensDaVariante(produto.midias, String(variante._id)));
+  const videos = produto.midias.filter((midia) => midia.tipo !== "image").sort((a, b) => a.ordem - b.ordem);
+  return [...imagens, ...videos];
 }

@@ -148,7 +148,7 @@ describe("comando limpar-uploads-abandonados (Fase 60.3)", () => {
       chave: string | null;
       url: string;
       ordem: number;
-      origem?: string;
+
       varianteId?: null;
     }
     const produtos = () => connection.collection<{ _id: Types.ObjectId; midias: MidiaCrua[] }>("produtos");
@@ -169,7 +169,7 @@ describe("comando limpar-uploads-abandonados (Fase 60.3)", () => {
 
     async function produto(midias: Record<string, unknown>[] = [], variantes: Record<string, unknown>[] = []): Promise<Types.ObjectId> {
       const _id = new Types.ObjectId();
-      await connection.collection("produtos").insertOne({ _id, __v: 0, codProduto: `LIMP-${_id.toHexString()}`, excluidoEm: null, variantes, midias, midiaPrincipalId: null });
+      await connection.collection("produtos").insertOne({ _id, __v: 0, codProduto: `LIMP-${_id.toHexString()}`, excluidoEm: null, variantes, midias });
       return _id;
     }
 
@@ -200,7 +200,9 @@ describe("comando limpar-uploads-abandonados (Fase 60.3)", () => {
         urlExpiraEm: new Date(LIMPEZA[prazo].getTime() - 23 * 60 * 60 * 1000),
         limpezaApos: LIMPEZA[prazo],
         confirmadoEm: null,
-        removidoEm: null,
+        removidoEm: estado === "removido" ? AGORA : null,
+        // Fase 7 — por padrão um `removido` já teve o arquivo excluído (fora do escopo); exclusões PENDENTES são montadas à parte.
+        objetoExcluidoEm: estado === "removido" ? AGORA : null,
         tokenReserva: reserva?.token ?? null,
         reservadoEm: reserva?.em ?? null,
       });
@@ -218,12 +220,13 @@ describe("comando limpar-uploads-abandonados (Fase 60.3)", () => {
         listarRegistros: sobrescritas.listarRegistros ?? (() => real.listarRegistros()),
         lerRegistro: sobrescritas.lerRegistro ?? ((id) => real.lerRegistro(id)),
         produtoExiste: sobrescritas.produtoExiste ?? ((id) => real.produtoExiste(id)),
-        buscarReferencia: sobrescritas.buscarReferencia ?? ((id, chave) => real.buscarReferencia(id, chave)),
+        buscarReferencia: sobrescritas.buscarReferencia ?? ((id, chave, incluirVendas) => real.buscarReferencia(id, chave, incluirVendas)),
         assumirLimpeza: sobrescritas.assumirLimpeza ?? ((id, limite, token, agora) => real.assumirLimpeza(id, limite, token, agora)),
         recuperarLimpeza: sobrescritas.recuperarLimpeza ?? ((id, antigo, limite, token, agora) => real.recuperarLimpeza(id, antigo, limite, token, agora)),
         possuiReserva: sobrescritas.possuiReserva ?? ((id, token) => real.possuiReserva(id, token)),
         liberarLimpeza: sobrescritas.liberarLimpeza ?? ((id, token) => real.liberarLimpeza(id, token)),
         marcarDescartado: sobrescritas.marcarDescartado ?? ((id, token) => real.marcarDescartado(id, token)),
+        marcarObjetoExcluido: sobrescritas.marcarObjetoExcluido ?? ((id, agora) => real.marcarObjetoExcluido(id, agora)),
       };
     }
 
@@ -275,8 +278,8 @@ describe("comando limpar-uploads-abandonados (Fase 60.3)", () => {
           $push: {
             midias: {
               $each: [
-                { _id: refId.uploadId, tipo: "image", chave: null, url: "https://x/a.jpg", origem: "upload", varianteId: null, ordem: 0 },
-                { _id: "outro-id", tipo: "image", chave: refChave.chave, url: "https://x/b.jpg", origem: "legado", varianteId: null, ordem: 1 },
+                { _id: refId.uploadId, tipo: "image", chave: `products/${dono.toHexString()}/outra.jpg`, url: "https://x/a.jpg", varianteId: null, ordem: 0 },
+                { _id: "outro-id", tipo: "image", chave: refChave.chave, url: "https://x/b.jpg", varianteId: null, ordem: 1 },
               ],
             },
           },
@@ -299,7 +302,7 @@ describe("comando limpar-uploads-abandonados (Fase 60.3)", () => {
       expect(texto).toContain(`[PRESERVADO_REFERENCIA] upload ${r.refChave.uploadId}`);
       for (const linha of [
         "Registros analisados: 9",
-        "Fora do escopo (confirmado, removido ou descartado — nunca tocados): 3",
+        "Fora do escopo (confirmado, descartado ou removido com o arquivo já excluído — nunca tocados): 3",
         "Pendentes não expirados: 1",
         "dentro da margem de segurança (15 min): 1",
         "Registros elegíveis: 4",
@@ -350,11 +353,11 @@ describe("comando limpar-uploads-abandonados (Fase 60.3)", () => {
       expect(transicoes.filter(([, para]) => para === "pendente")).toEqual(Array(2).fill(["limpando", "pendente", "string"]));
     });
 
-    it("referência legada (variante.foto) ou foto histórica de venda encontrada depois da reserva preserva o objeto e devolve o registro", async () => {
+    it("referência em OUTRO produto (mídia com a mesma chave) ou foto histórica de venda preserva o objeto e devolve o registro", async () => {
       const dono = await produto();
       const legado = await registro(dono);
       const vendido = await registro(dono);
-      await produto([], [{ _id: new Types.ObjectId(), foto: `https://media.exemplo.com/${legado.chave}`, video: null }]);
+      await produto([{ _id: "copia", tipo: "image", chave: legado.chave, url: `https://media.exemplo.com/${legado.chave}`, varianteId: null, ordem: 0 }]);
       const vendaId = new Types.ObjectId();
       await connection.collection("vendas").insertOne({ _id: vendaId, itens: [{ foto: `https://media.exemplo.com/${vendido.chave}` }] });
       try {
@@ -688,5 +691,70 @@ describe("comando limpar-uploads-abandonados (Fase 60.3)", () => {
       expect(await estado(r.uploadId)).toBe("pendente");
       expect(texto).not.toContain(MONGODB_URI_TESTE);
     });
-  });
+
+    describe("Fase 7 — exclusões de arquivo pendentes (removido sem objetoExcluidoEm)", () => {
+      async function pendente(dono: Types.ObjectId) {
+        const r = await registro(dono, "removido");
+        await uploads().updateOne({ _id: r.uploadId }, { $set: { objetoExcluidoEm: null } });
+        return r;
+      }
+
+      it("dry-run prevê; --apply exclui o arquivo e registra objetoExcluidoEm; a segunda execução não encontra nada", async () => {
+        const dono = await produto();
+        const r = await pendente(dono);
+        const previsao = await executar(ARGS_DRY_RUN, abrirComStorageFalso());
+        expect(previsao.texto).toContain(`[SERIA_CONCLUIDA_EXCLUSAO_PENDENTE] upload ${r.uploadId}`);
+        expect(storage.exclusoes).toEqual([]);
+
+        const aplicada = await executar(ARGS_APPLY, abrirComStorageFalso());
+        expect(aplicada.codigo).toBe(CODIGOS_DE_SAIDA.sucesso);
+        expect(aplicada.texto).toContain(`[EXCLUSAO_PENDENTE_CONCLUIDA] upload ${r.uploadId}`);
+        expect(storage.exclusoes).toEqual([r.chave]);
+        expect((await uploads().findOne({ _id: r.uploadId }))?.["objetoExcluidoEm"]).toBeInstanceOf(Date);
+        expect(await estado(r.uploadId)).toBe("removido");
+
+        storage.reiniciar();
+        const segunda = await executar(ARGS_APPLY, abrirComStorageFalso());
+        expect(segunda.texto).not.toContain("EXCLUSAO_PENDENTE");
+        expect(storage.exclusoes).toEqual([]);
+      });
+
+      it("mídia ainda referenciada por algum produto: arquivo preservado e relatado para análise", async () => {
+        const dono = await produto();
+        const r = await pendente(dono);
+        await produtos().updateOne({ _id: dono }, { $push: { midias: { _id: r.uploadId, tipo: "image", chave: r.chave, url: "https://x/r.jpg", ordem: 0 } } });
+        const { codigo, texto } = await executar(ARGS_APPLY, abrirComStorageFalso());
+        expect(codigo).toBe(CODIGOS_DE_SAIDA.intervencaoNecessaria);
+        expect(texto).toContain(`[PRESERVADO_REFERENCIA] upload ${r.uploadId}`);
+        expect(storage.exclusoes).toEqual([]);
+      });
+
+      it("foto histórica numa venda NÃO impede a exclusão pendente (a mídia foi removida da galeria pelo usuário)", async () => {
+        const dono = await produto();
+        const r = await pendente(dono);
+        const vendaId = new Types.ObjectId();
+        await connection.collection("vendas").insertOne({ _id: vendaId, itens: [{ foto: `https://media.exemplo.com/${r.chave}` }] });
+        try {
+          await executar(ARGS_APPLY, abrirComStorageFalso());
+          expect(storage.exclusoes).toEqual([r.chave]);
+        } finally {
+          await connection.collection("vendas").deleteOne({ _id: vendaId });
+        }
+      });
+
+      it("chave fora de products/{produtoId}/ é recusada (nada excluído, análise manual); falha do storage mantém pendente", async () => {
+        const dono = await produto();
+        const alheia = await pendente(dono);
+        await uploads().updateOne({ _id: alheia.uploadId }, { $set: { chave: `products/${new Types.ObjectId().toHexString()}/x.jpg` } });
+        const comFalha = await pendente(dono);
+        storage.falhas.excluir = true;
+        const { codigo, texto } = await executar(ARGS_APPLY, abrirComStorageFalso());
+        storage.falhas.excluir = false;
+        expect(codigo).toBe(CODIGOS_DE_SAIDA.intervencaoNecessaria);
+        expect(texto).toContain(`[CHAVE_FORA_DO_PRODUTO] upload ${alheia.uploadId}`);
+        expect(texto).toContain(`[FALHA_EXCLUSAO] upload ${comFalha.uploadId}`);
+        expect(storage.exclusoes).toEqual([]);
+        expect((await uploads().findOne({ _id: comFalha.uploadId }))?.["objetoExcluidoEm"] ?? null).toBeNull();
+      });
+    });  });
 });

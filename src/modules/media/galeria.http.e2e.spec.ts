@@ -18,7 +18,8 @@ import { ConfiguracoesService } from "../configuracoes/configuracoes.service.js"
 import { ProdutosService } from "../produtos/produtos.service.js";
 import type { Sequencia } from "../sequencias/schemas/sequencia.schema.js";
 import { VendedoresService } from "../vendedores/vendedores.service.js";
-import { LIMITE_MIDIAS_POR_PRODUTO, MEDIA_STORAGE } from "./media.constants.js";
+import { LimiteUploadMidiaService } from "./limite-upload-midia.js";
+import { LIMITE_MIDIAS_GALERIA, MEDIA_STORAGE } from "./media.constants.js";
 import { ValidadorMidiaService } from "./validacao/validador-midia.service.js";
 
 const BASE_PUBLICA = "https://midia.exemplo.com";
@@ -41,12 +42,12 @@ interface MidiaJson {
   url: string;
   ordem: number;
   varianteId: string | null;
-  origem: string;
   [campo: string]: unknown;
 }
 interface GaleriaJson {
   midias: MidiaJson[];
-  midiaPrincipalId: string | null;
+  variantes: { varianteId: string; midiaPrincipalId: string | null }[];
+  arquivoPendente?: boolean;
 }
 
 /** `data` de uma resposta de sucesso, com o tipo esperado pelo teste. */
@@ -55,8 +56,8 @@ function dados<T>(resposta: Resposta): T {
 }
 
 /**
- * Fase 60.1 — aplicação HTTP DE VERDADE (mesmos guards, pipes, filtro e interceptor) com o storage substituído
- * pelo falso (`overrideProvider(MEDIA_STORAGE)`): nenhum teste fala com o R2.
+ * Aplicação HTTP DE VERDADE (mesmos guards, pipes, filtro e interceptor) com o storage substituído pelo falso
+ * (`overrideProvider(MEDIA_STORAGE)`): nenhum teste fala com o R2. Fase 7 — galeria POR VARIANTE.
  */
 describe("HTTP — Galeria de mídia do produto (integração — servidor real, storage falso)", () => {
   let app: NestExpressApplication;
@@ -68,6 +69,8 @@ describe("HTTP — Galeria de mídia do produto (integração — servidor real,
   const storage = new MediaStorageFalso();
   const originais: Record<string, string | undefined> = {};
   let contador = 0;
+  /** Variante padrão ("Azul") criada com cada produto. */
+  const variantePadrao = new Map<string, string>();
 
   async function chamar(metodo: string, caminho: string, token: string | undefined, corpo?: unknown): Promise<Resposta> {
     const resposta = await fetch(`${baseUrl}/api/v1${caminho}`, {
@@ -75,19 +78,34 @@ describe("HTTP — Galeria de mídia do produto (integração — servidor real,
       headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
       body: corpo === undefined ? undefined : JSON.stringify(corpo),
     });
-    return { status: resposta.status, json: (await resposta.json()) as Record<string, unknown> };
+    // Rota inexistente responde com o 404 padrão do Express (HTML): o corpo não é JSON e o teste olha só o status.
+    const texto = await resposta.text();
+    let json: Record<string, unknown> = {};
+    try {
+      json = JSON.parse(texto) as Record<string, unknown>;
+    } catch {
+      json = {};
+    }
+    return { status: resposta.status, json };
   }
 
   async function novoProduto(): Promise<string> {
     contador += 1;
-    return (await produtosService.criar({ nome: `Produto Galeria HTTP ${contador}`, categoria: "Vestidos", precoCusto: 50, precoVenda: 100, ehNovidade: false }, null)).id;
+    const id = (await produtosService.criar({ nome: `Produto Galeria HTTP ${contador}`, categoria: "Vestidos", precoCusto: 50, precoVenda: 100, ehNovidade: false }, null)).id;
+    variantePadrao.set(id, String((await produtosService.adicionarVariante(id, { cor: "Azul" }, null))._id));
+    return id;
   }
+  const variante = (produtoId: string) => variantePadrao.get(produtoId)!;
   const corpoUpload = (extra: Record<string, unknown> = {}) => ({ fileName: "foto.jpg", contentType: "image/jpeg", kind: "image", size: 1024, ...extra });
+  /** Corpo de uma IMAGEM da variante padrão do produto. */
+  const corpoImagem = (produtoId: string, extra: Record<string, unknown> = {}) => corpoUpload({ varianteId: variante(produtoId), ...extra });
+  const corpoVideo = () => corpoUpload({ fileName: "v.mp4", contentType: "video/mp4", kind: "video" });
 
   /** Solicita pelo HTTP, simula o PUT no storage e confirma pelo HTTP. */
-  async function midiaConfirmada(produtoId: string, corpoConfirmacao: Record<string, unknown> = {}, formato = "image/jpeg"): Promise<string> {
+  async function midiaConfirmada(produtoId: string, corpoConfirmacao: Record<string, unknown> = {}, formato = "image/jpeg", varianteId?: string): Promise<string> {
     const video = formato === "video/mp4";
-    const solicitado = await chamar("POST", `/produtos/${produtoId}/midias/uploads`, adminToken, corpoUpload(video ? { fileName: "v.mp4", contentType: formato, kind: "video" } : {}));
+    const corpo = video ? corpoVideo() : corpoImagem(produtoId, varianteId ? { varianteId } : {});
+    const solicitado = await chamar("POST", `/produtos/${produtoId}/midias/uploads`, adminToken, corpo);
     const { uploadId } = dados<{ uploadId: string }>(solicitado);
     storage.enviar(storage.ultimaChave(), arquivoDoFormato(formato, 1024), formato);
     const confirmado = await chamar("POST", `/produtos/${produtoId}/midias/uploads/${uploadId}/confirmacao`, adminToken, corpoConfirmacao);
@@ -118,14 +136,19 @@ describe("HTTP — Galeria de mídia do produto (integração — servidor real,
     await authService.criarAdminSeed({ nome: "HTTP Galeria", email, senha: "senha-forte-123" });
     adminToken = (await authService.login({ usuario: email, senha: "senha-forte-123" }, { ip: null, userAgent: null })).accessToken;
     await garantirItemConfiguracao(app.get(ConfiguracoesService), "categorias", "Vestidos");
-    await garantirItemConfiguracao(app.get(ConfiguracoesService), "cores", "Azul");
+    for (const cor of ["Azul", "Preto"]) await garantirItemConfiguracao(app.get(ConfiguracoesService), "cores", cor);
 
     const vendedor = await app.get(VendedoresService).criar({ nome: "Vendedora Galeria", telefone: `1193${String(Date.now()).slice(-6)}`, ativo: true, senha: "senha123" }, null);
     const login = await chamar("POST", "/pdv/auth/login", undefined, { codigo: vendedor.codigo, senha: "senha123" });
     tokenPdv = dados<{ accessToken: string }>(login).accessToken;
   });
 
-  beforeEach(() => storage.reiniciar());
+  // A cota de upload por ADMIN (30/min) tem testes próprios (`limite-upload-midia.http.e2e.spec.ts`); aqui cada teste
+  // começa com a cota zerada para não depender da quantidade de requisições dos testes anteriores.
+  beforeEach(() => {
+    storage.reiniciar();
+    app.get(LimiteUploadMidiaService).reiniciar();
+  });
 
   afterAll(async () => {
     await connection.collection("produtos").deleteMany({});
@@ -151,12 +174,11 @@ describe("HTTP — Galeria de mídia do produto (integração — servidor real,
       const produtoId = await novoProduto();
       const uploadId = "00000000-0000-0000-0000-000000000000";
       const rotas: [string, string, unknown][] = [
-        ["POST", `/produtos/${produtoId}/midias/uploads`, corpoUpload()],
+        ["POST", `/produtos/${produtoId}/midias/uploads`, corpoImagem(produtoId)],
         ["POST", `/produtos/${produtoId}/midias/uploads/${uploadId}/confirmacao`, {}],
         ["GET", `/produtos/${produtoId}/midias`, undefined],
-        ["PATCH", `/produtos/${produtoId}/midias/${uploadId}`, { varianteId: null }],
         ["PUT", `/produtos/${produtoId}/midias/principal`, { midiaId: uploadId }],
-        ["PUT", `/produtos/${produtoId}/midias/ordem`, { midiaIds: [] }],
+        ["PUT", `/produtos/${produtoId}/midias/ordem`, { varianteId: variante(produtoId), midiaIds: [] }],
         ["DELETE", `/produtos/${produtoId}/midias/${uploadId}`, undefined],
       ];
       expect(tokenPdv).toBeTruthy();
@@ -166,14 +188,23 @@ describe("HTTP — Galeria de mídia do produto (integração — servidor real,
         }
       }
       expect(storage.assinaturas).toHaveLength(0);
+      expect(storage.exclusoes).toHaveLength(0);
       expect(await connection.collection("uploads_midia").countDocuments({ produtoId: new Types.ObjectId(produtoId) })).toBe(0);
+    });
+
+    it("Fase 7 — rotas legadas removidas: PATCH de associação, POST /media/presigned-upload e PATCH foto-principal respondem 404", async () => {
+      const produtoId = await novoProduto();
+      const imagem = await midiaConfirmada(produtoId);
+      expect((await chamar("PATCH", `/produtos/${produtoId}/midias/${imagem}`, adminToken, { varianteId: null })).status).toBe(404);
+      expect((await chamar("POST", "/media/presigned-upload", adminToken, { ...corpoUpload(), produtoId })).status).toBe(404);
+      expect((await chamar("PATCH", `/produtos/${produtoId}/foto-principal`, adminToken, { varianteId: variante(produtoId) })).status).toBe(404);
     });
   });
 
   describe("POST /produtos/:id/midias/uploads", () => {
     it("200 { data: { uploadId, uploadUrl, method, headers, expiresIn } }, sem credenciais nem URL pública", async () => {
       const produtoId = await novoProduto();
-      const resposta = await chamar("POST", `/produtos/${produtoId}/midias/uploads`, adminToken, corpoUpload());
+      const resposta = await chamar("POST", `/produtos/${produtoId}/midias/uploads`, adminToken, corpoImagem(produtoId));
       expect(resposta.status).toBe(200);
       const d = dados<Record<string, unknown>>(resposta);
       expect(Object.keys(d).sort()).toEqual(["expiresIn", "headers", "method", "uploadId", "uploadUrl"]);
@@ -186,18 +217,33 @@ describe("HTTP — Galeria de mídia do produto (integração — servidor real,
       const produtoId = await novoProduto();
       const caminho = `/produtos/${produtoId}/midias/uploads`;
       for (const extra of [{ produtoId }, { key: "products/x/y.jpg" }, { url: "https://x" }, { size: "grande" }, { kind: "audio" }, { contentType: "image/svg+xml", fileName: "a.svg" }]) {
-        const resposta = await chamar("POST", caminho, adminToken, corpoUpload(extra));
+        const resposta = await chamar("POST", caminho, adminToken, corpoImagem(produtoId, extra));
         expect(resposta.status).toBe(400);
         expect(resposta.json["code"]).toBe("VALIDATION_ERROR");
       }
-      expect((await chamar("POST", `/produtos/${new Types.ObjectId().toHexString()}/midias/uploads`, adminToken, corpoUpload())).status).toBe(404);
-      expect((await chamar("POST", `/produtos/nao-e-um-id/midias/uploads`, adminToken, corpoUpload())).status).toBe(404);
+      expect((await chamar("POST", `/produtos/${new Types.ObjectId().toHexString()}/midias/uploads`, adminToken, corpoImagem(produtoId))).status).toBe(404);
+      expect((await chamar("POST", `/produtos/nao-e-um-id/midias/uploads`, adminToken, corpoImagem(produtoId))).status).toBe(404);
+    });
+
+    it("Fase 7 — imagem sem variante, com id inválido, de outra variante inexistente ou de outro produto: 400 (campo varianteId); vídeo com variante: 400", async () => {
+      const produtoId = await novoProduto();
+      const outro = await novoProduto();
+      const caminho = `/produtos/${produtoId}/midias/uploads`;
+      for (const corpo of [corpoUpload(), corpoUpload({ varianteId: "nao-e-id" }), corpoUpload({ varianteId: new Types.ObjectId().toHexString() }), corpoImagem(outro)]) {
+        const resposta = await chamar("POST", caminho, adminToken, corpo);
+        expect(resposta.status).toBe(400);
+        expect((resposta.json["errors"] as { field: string }[]).map((e) => e.field)).toContain("varianteId");
+      }
+      const video = await chamar("POST", caminho, adminToken, { ...corpoVideo(), varianteId: variante(produtoId) });
+      expect(video.status).toBe(400);
+      expect(storage.assinaturas).toHaveLength(0);
+      expect((await chamar("POST", caminho, adminToken, corpoVideo())).status).toBe(200);
     });
 
     it("storage indisponível: 503 com o envelope de erro padrão e code STORAGE_UNAVAILABLE", async () => {
       const produtoId = await novoProduto();
       storage.falhas.assinar = true;
-      const resposta = await chamar("POST", `/produtos/${produtoId}/midias/uploads`, adminToken, corpoUpload());
+      const resposta = await chamar("POST", `/produtos/${produtoId}/midias/uploads`, adminToken, corpoImagem(produtoId));
       expect(resposta.status).toBe(503);
       expect(resposta.json["code"]).toBe("STORAGE_UNAVAILABLE");
       expect(resposta.json["statusCode"]).toBe(503);
@@ -206,9 +252,9 @@ describe("HTTP — Galeria de mídia do produto (integração — servidor real,
   });
 
   describe("confirmação e gerenciamento (contrato HTTP)", () => {
-    it("confirmação 201 { data: { midia, midias, midiaPrincipalId } } com `id` (nunca `_id`); repetida também 201, sem duplicar", async () => {
+    it("confirmação 201 { data: { midia, midias, variantes } } com `id` (nunca `_id`); repetida também 201, sem duplicar", async () => {
       const produtoId = await novoProduto();
-      const solicitado = dados<{ uploadId: string }>(await chamar("POST", `/produtos/${produtoId}/midias/uploads`, adminToken, corpoUpload()));
+      const solicitado = dados<{ uploadId: string }>(await chamar("POST", `/produtos/${produtoId}/midias/uploads`, adminToken, corpoImagem(produtoId)));
       const chave = storage.ultimaChave();
       storage.enviar(chave, arquivoDoFormato("image/jpeg"), "image/jpeg");
       const caminho = `/produtos/${produtoId}/midias/uploads/${solicitado.uploadId}/confirmacao`;
@@ -218,76 +264,112 @@ describe("HTTP — Galeria de mídia do produto (integração — servidor real,
       const d = dados<GaleriaJson & { midia: MidiaJson }>(primeira);
       expect(d.midia.id).toBe(solicitado.uploadId);
       expect(d.midia).not.toHaveProperty("_id");
+      expect(d.midia).not.toHaveProperty("origem");
       expect(d.midia.url).toBe(`${BASE_PUBLICA}/${chave}`);
+      expect(d.midia.varianteId).toBe(variante(produtoId));
       expect(d.midias.map((midia) => midia.id)).toEqual([solicitado.uploadId]);
-      expect(d.midiaPrincipalId).toBe(solicitado.uploadId);
+      expect(d.variantes).toEqual([{ varianteId: variante(produtoId), midiaPrincipalId: solicitado.uploadId }]);
 
       const segunda = await chamar("POST", caminho, adminToken, {});
       expect(segunda.status).toBe(201);
       expect(dados<GaleriaJson>(segunda).midias).toHaveLength(1);
     });
 
-    it("confirmação: URL/chave no corpo são rejeitadas (400) — a associação é só por uploadId; objeto ausente 400; upload de outro produto 404", async () => {
+    it("confirmação: URL/chave/variante no corpo são rejeitadas (400) — a associação é só pela solicitação; objeto ausente 400; upload de outro produto 404", async () => {
       const produtoA = await novoProduto();
       const produtoB = await novoProduto();
-      const { uploadId } = dados<{ uploadId: string }>(await chamar("POST", `/produtos/${produtoA}/midias/uploads`, adminToken, corpoUpload()));
+      const { uploadId } = dados<{ uploadId: string }>(await chamar("POST", `/produtos/${produtoA}/midias/uploads`, adminToken, corpoImagem(produtoA)));
       const caminho = `/produtos/${produtoA}/midias/uploads/${uploadId}/confirmacao`;
       expect((await chamar("POST", caminho, adminToken, { url: "https://evil.exemplo.com/x.jpg" })).status).toBe(400);
       expect((await chamar("POST", caminho, adminToken, { chave: "products/outro/x.jpg" })).status).toBe(400);
-      expect((await chamar("POST", caminho, adminToken, { varianteId: "nao-e-id" })).status).toBe(400);
+      expect((await chamar("POST", caminho, adminToken, { varianteId: variante(produtoA) })).status).toBe(400);
       expect((await chamar("POST", caminho, adminToken, {})).status).toBe(400); // ainda não enviado
       expect((await chamar("POST", `/produtos/${produtoB}/midias/uploads/${uploadId}/confirmacao`, adminToken, {})).status).toBe(404);
     });
 
-    it("GET, PATCH (associar/desassociar), PUT principal, PUT ordem e DELETE respondem 200 { data: { midias, midiaPrincipalId } }", async () => {
+    it("GET, PUT principal, PUT ordem (por variante) e DELETE respondem 200 com { midias, variantes }; DELETE exclui o arquivo (arquivoPendente=false)", async () => {
       const produtoId = await novoProduto();
-      const variante = await produtosService.adicionarVariante(produtoId, { cor: "Azul" }, null);
-      const varianteId = String(variante._id);
+      const preta = String((await produtosService.adicionarVariante(produtoId, { cor: "Preto" }, null))._id);
       const a = await midiaConfirmada(produtoId);
       const b = await midiaConfirmada(produtoId);
+      const p = await midiaConfirmada(produtoId, {}, "image/jpeg", preta);
       const video = await midiaConfirmada(produtoId, {}, "video/mp4");
 
       const consulta = await chamar("GET", `/produtos/${produtoId}/midias`, adminToken);
       expect(consulta.status).toBe(200);
-      expect(dados<GaleriaJson>(consulta).midias.map((midia) => midia.id)).toEqual([a, b, video]);
-
-      const associada = await chamar("PATCH", `/produtos/${produtoId}/midias/${b}`, adminToken, { varianteId });
-      expect(associada.status).toBe(200);
-      expect(dados<GaleriaJson>(associada).midias.find((midia) => midia.id === b)!.varianteId).toBe(varianteId);
-      expect((await chamar("PATCH", `/produtos/${produtoId}/midias/${b}`, adminToken, { varianteId: null })).status).toBe(200);
-      expect((await chamar("PATCH", `/produtos/${produtoId}/midias/${b}`, adminToken, {})).status).toBe(400);
-      expect((await chamar("PATCH", `/produtos/${produtoId}/midias/${video}`, adminToken, { varianteId })).status).toBe(400);
+      expect(dados<GaleriaJson>(consulta).midias.map((midia) => midia.id)).toEqual([a, b, p, video]);
+      expect(dados<GaleriaJson>(consulta).variantes).toEqual([
+        { varianteId: variante(produtoId), midiaPrincipalId: a },
+        { varianteId: preta, midiaPrincipalId: p },
+      ]);
 
       const principal = await chamar("PUT", `/produtos/${produtoId}/midias/principal`, adminToken, { midiaId: b });
       expect(principal.status).toBe(200);
-      expect(dados<GaleriaJson>(principal).midiaPrincipalId).toBe(b);
+      expect(dados<GaleriaJson>(principal).variantes[0]).toEqual({ varianteId: variante(produtoId), midiaPrincipalId: b });
+      expect(dados<GaleriaJson>(principal).variantes[1]).toEqual({ varianteId: preta, midiaPrincipalId: p });
       expect((await chamar("PUT", `/produtos/${produtoId}/midias/principal`, adminToken, { midiaId: video })).status).toBe(400);
 
-      const ordem = await chamar("PUT", `/produtos/${produtoId}/midias/ordem`, adminToken, { midiaIds: [video, b, a] });
+      const ordem = await chamar("PUT", `/produtos/${produtoId}/midias/ordem`, adminToken, { varianteId: variante(produtoId), midiaIds: [b, a] });
       expect(ordem.status).toBe(200);
-      expect(dados<GaleriaJson>(ordem).midias.map((midia) => midia.id)).toEqual([video, b, a]);
-      expect((await chamar("PUT", `/produtos/${produtoId}/midias/ordem`, adminToken, { midiaIds: [video, b] })).status).toBe(400);
-      expect((await chamar("PUT", `/produtos/${produtoId}/midias/ordem`, adminToken, { midiaIds: "a,b" })).status).toBe(400);
+      expect(dados<GaleriaJson>(ordem).midias.map((midia) => midia.id)).toEqual([b, a, p, video]);
+      for (const corpo of [
+        { varianteId: variante(produtoId), midiaIds: [b] },
+        { varianteId: variante(produtoId), midiaIds: [b, a, p] },
+        { varianteId: variante(produtoId), midiaIds: "a,b" },
+        { midiaIds: [b, a] },
+      ]) {
+        expect((await chamar("PUT", `/produtos/${produtoId}/midias/ordem`, adminToken, corpo)).status).toBe(400);
+      }
 
+      const chaveB = `products/${produtoId}/${b}.jpg`;
       const removida = await chamar("DELETE", `/produtos/${produtoId}/midias/${b}`, adminToken);
       expect(removida.status).toBe(200);
-      expect(dados<GaleriaJson>(removida)).toEqual(expect.objectContaining({ midiaPrincipalId: a }));
-      expect((await chamar("DELETE", `/produtos/${produtoId}/midias/${b}`, adminToken)).status).toBe(404);
-      expect(storage.exclusoes).toHaveLength(0);
+      expect(dados<GaleriaJson>(removida).arquivoPendente).toBe(false);
+      expect(dados<GaleriaJson>(removida).variantes[0]).toEqual({ varianteId: variante(produtoId), midiaPrincipalId: a });
+      expect(storage.exclusoes).toEqual([chaveB]);
+      // Repetir o DELETE é idempotente (200) e não exclui de novo.
+      expect((await chamar("DELETE", `/produtos/${produtoId}/midias/${b}`, adminToken)).status).toBe(200);
+      expect(storage.exclusoes).toEqual([chaveB]);
+      expect((await chamar("DELETE", `/produtos/${produtoId}/midias/nao-existe`, adminToken)).status).toBe(404);
+    });
+
+    it("Fase 7 — falha do storage no DELETE: 200 com arquivoPendente=true (a mídia já saiu da galeria); repetir conclui", async () => {
+      const produtoId = await novoProduto();
+      const a = await midiaConfirmada(produtoId);
+      storage.falhas.excluir = true;
+      const falha = await chamar("DELETE", `/produtos/${produtoId}/midias/${a}`, adminToken);
+      expect(falha.status).toBe(200);
+      expect(dados<GaleriaJson>(falha).arquivoPendente).toBe(true);
+      expect(dados<GaleriaJson>(falha).midias).toEqual([]);
+      storage.falhas.excluir = false;
+      const retomada = await chamar("DELETE", `/produtos/${produtoId}/midias/${a}`, adminToken);
+      expect(retomada.status).toBe(200);
+      expect(dados<GaleriaJson>(retomada).arquivoPendente).toBe(false);
+      expect(storage.exclusoes).toEqual([`products/${produtoId}/${a}.jpg`]);
+    });
+
+    it("Fase 7 — remover variante com fotos pelo HTTP: 422 VALIDATION_ERROR; sem fotos, 200", async () => {
+      const produtoId = await novoProduto();
+      const a = await midiaConfirmada(produtoId);
+      const comFotos = await chamar("DELETE", `/produtos/${produtoId}/variantes/${variante(produtoId)}`, adminToken);
+      expect(comFotos.status).toBe(422);
+      expect(comFotos.json["code"]).toBe("VALIDATION_ERROR");
+      await chamar("DELETE", `/produtos/${produtoId}/midias/${a}`, adminToken);
+      expect((await chamar("DELETE", `/produtos/${produtoId}/variantes/${variante(produtoId)}`, adminToken)).status).toBeLessThan(300);
     });
   });
 
-  describe("substituição com a galeria cheia (Fase 60.1.1)", () => {
-    it("galeria cheia: upload novo 409; com substituiMidiaId do mesmo tipo 200; confirmação sem corpo 201 herdando a ordem, galeria segue cheia", async () => {
+  describe("substituição com a galeria cheia", () => {
+    it("galeria da variante cheia: upload novo 409; com substituiMidiaId do mesmo tipo 200; confirmação sem corpo 201 herdando a ordem; arquivo antigo excluído", async () => {
       const produtoId = await novoProduto();
       const ids: string[] = [];
-      for (let i = 0; i < LIMITE_MIDIAS_POR_PRODUTO.image; i += 1) ids.push(await inserirMidiaDiretamente(connection, produtoId, { ordem: i }));
+      for (let i = 0; i < LIMITE_MIDIAS_GALERIA.image; i += 1) ids.push(await inserirMidiaDiretamente(connection, produtoId, { ordem: i }));
       const caminho = `/produtos/${produtoId}/midias/uploads`;
-      const cheia = await chamar("POST", caminho, adminToken, corpoUpload());
+      const cheia = await chamar("POST", caminho, adminToken, corpoImagem(produtoId));
       expect(cheia.status).toBe(409);
       expect(cheia.json["code"]).toBe("CONFLICT");
 
-      const autorizado = await chamar("POST", caminho, adminToken, corpoUpload({ substituiMidiaId: ids[4] }));
+      const autorizado = await chamar("POST", caminho, adminToken, corpoImagem(produtoId, { substituiMidiaId: ids[4] }));
       expect(autorizado.status).toBe(200);
       const { uploadId } = dados<{ uploadId: string }>(autorizado);
       storage.enviar(storage.ultimaChave(), arquivoDoFormato("image/jpeg"), "image/jpeg");
@@ -295,9 +377,10 @@ describe("HTTP — Galeria de mídia do produto (integração — servidor real,
       const confirmado = await chamar("POST", `${caminho}/${uploadId}/confirmacao`, adminToken, {});
       expect(confirmado.status).toBe(201);
       const d = dados<GaleriaJson & { midia: MidiaJson }>(confirmado);
-      expect(d.midias).toHaveLength(LIMITE_MIDIAS_POR_PRODUTO.image);
+      expect(d.midias).toHaveLength(LIMITE_MIDIAS_GALERIA.image);
       expect(d.midia.ordem).toBe(4);
       expect(d.midias.map((midia) => midia.id)).not.toContain(ids[4]);
+      expect(storage.exclusoes).toEqual([`products/${produtoId}/${ids[4]}.jpg`]);
     });
 
     it("solicitação: alvo inexistente/de outro produto 404; tipo diferente 400; substituiMidiaId vazio 400", async () => {
@@ -306,12 +389,12 @@ describe("HTTP — Galeria de mídia do produto (integração — servidor real,
       const deOutro = await inserirMidiaDiretamente(connection, outro);
       const video = await inserirMidiaDiretamente(connection, produtoId, { tipo: "video" });
       const caminho = `/produtos/${produtoId}/midias/uploads`;
-      expect((await chamar("POST", caminho, adminToken, corpoUpload({ substituiMidiaId: "nao-existe" }))).status).toBe(404);
-      expect((await chamar("POST", caminho, adminToken, corpoUpload({ substituiMidiaId: deOutro }))).status).toBe(404);
-      const tipo = await chamar("POST", caminho, adminToken, corpoUpload({ substituiMidiaId: video }));
+      expect((await chamar("POST", caminho, adminToken, corpoImagem(produtoId, { substituiMidiaId: "nao-existe" }))).status).toBe(404);
+      expect((await chamar("POST", caminho, adminToken, corpoImagem(produtoId, { substituiMidiaId: deOutro }))).status).toBe(404);
+      const tipo = await chamar("POST", caminho, adminToken, corpoImagem(produtoId, { substituiMidiaId: video }));
       expect(tipo.status).toBe(400);
       expect(tipo.json["code"]).toBe("VALIDATION_ERROR");
-      expect((await chamar("POST", caminho, adminToken, corpoUpload({ substituiMidiaId: "" }))).status).toBe(400);
+      expect((await chamar("POST", caminho, adminToken, corpoImagem(produtoId, { substituiMidiaId: "" }))).status).toBe(400);
       expect(storage.assinaturas).toHaveLength(0);
     });
 
@@ -320,9 +403,9 @@ describe("HTTP — Galeria de mídia do produto (integração — servidor real,
       const a = await midiaConfirmada(produtoId);
       const b = await midiaConfirmada(produtoId);
       const caminho = `/produtos/${produtoId}/midias/uploads`;
-      const { uploadId: comAlvo } = dados<{ uploadId: string }>(await chamar("POST", caminho, adminToken, corpoUpload({ substituiMidiaId: a })));
+      const { uploadId: comAlvo } = dados<{ uploadId: string }>(await chamar("POST", caminho, adminToken, corpoImagem(produtoId, { substituiMidiaId: a })));
       storage.enviar(storage.ultimaChave(), arquivoDoFormato("image/jpeg"), "image/jpeg");
-      const { uploadId: semAlvo } = dados<{ uploadId: string }>(await chamar("POST", caminho, adminToken, corpoUpload()));
+      const { uploadId: semAlvo } = dados<{ uploadId: string }>(await chamar("POST", caminho, adminToken, corpoImagem(produtoId)));
       storage.enviar(storage.ultimaChave(), arquivoDoFormato("image/jpeg"), "image/jpeg");
 
       const trocado = await chamar("POST", `${caminho}/${comAlvo}/confirmacao`, adminToken, { substituiMidiaId: b });
@@ -336,27 +419,24 @@ describe("HTTP — Galeria de mídia do produto (integração — servidor real,
   });
 
   describe("regressão dos contratos existentes", () => {
-    it("GET /produtos/:id passa a trazer midias/midiaPrincipalId sem alterar os campos legados (variantes[].foto, fotoPrincipalVarianteId)", async () => {
+    it("Fase 7 — GET /produtos/:id traz midias e a principal na variante; sem campos legados (variantes[].foto/video, fotoPrincipalVarianteId, midiaPrincipalId do produto)", async () => {
       const produtoId = await novoProduto();
-      await produtosService.adicionarVariante(produtoId, { cor: "Azul", foto: "https://legado.exemplo.com/azul.jpg" }, null);
-      const imagem = await midiaConfirmada(produtoId);
+      const imagem = await midiaConfirmada(produtoId, { principal: true });
       const resposta = await chamar("GET", `/produtos/${produtoId}`, adminToken);
       expect(resposta.status).toBe(200);
-      const produto = dados<{ midias: MidiaJson[]; midiaPrincipalId: string | null; fotoPrincipalVarianteId: string | null; variantes: { foto: string | null }[] }>(resposta);
+      const produto = dados<Record<string, unknown> & { midias: MidiaJson[]; variantes: Record<string, unknown>[] }>(resposta);
       expect(produto.midias.map((midia) => midia.id)).toEqual([imagem]);
-      expect(produto.midiaPrincipalId).toBeNull();
-      expect(produto.variantes[0]!.foto).toBe("https://legado.exemplo.com/azul.jpg");
-      expect(produto.fotoPrincipalVarianteId).toBeNull();
+      expect(produto.variantes[0]!["midiaPrincipalId"]).toBe(imagem);
+      for (const campo of ["foto", "video"]) expect(produto.variantes[0]).not.toHaveProperty(campo);
+      for (const campo of ["fotoPrincipalVarianteId", "midiaPrincipalId"]) expect(produto).not.toHaveProperty(campo);
     });
 
-    it("POST /media/presigned-upload (Fase 40) mantém o contrato — mesmo storage (useExisting), sem Cache-Control", async () => {
+    it("Fase 7 — criar/editar variante com foto/video é recusado (400): imagem só entra pela galeria", async () => {
       const produtoId = await novoProduto();
-      const resposta = await chamar("POST", "/media/presigned-upload", adminToken, { ...corpoUpload(), produtoId });
-      expect(resposta.status).toBe(200);
-      const d = dados<{ headers: Record<string, string>; publicUrl: string; key: string }>(resposta);
-      expect(d.headers).toEqual({ "Content-Type": "image/jpeg" });
-      expect(d.publicUrl).toBe(`${BASE_PUBLICA}/${d.key}`);
-      expect(storage.assinaturas[0]!.cacheControl).toBeUndefined();
+      const criar = await chamar("POST", `/produtos/${produtoId}/variantes`, adminToken, { cor: "Preto", foto: "https://externo.exemplo.com/x.jpg" });
+      expect(criar.status).toBe(400);
+      const editar = await chamar("PUT", `/produtos/${produtoId}/variantes/${variante(produtoId)}`, adminToken, { cor: "Azul", video: "https://externo.exemplo.com/x.mp4" });
+      expect(editar.status).toBe(400);
     });
 
     it("DELETE /produtos/:id (soft delete, agora com retentativa) continua 204/200 e a galeria fica inacessível (404)", async () => {
@@ -370,7 +450,7 @@ describe("HTTP — Galeria de mídia do produto (integração — servidor real,
 
   describe("validação estrutural na confirmação (Fase 60.4.3.4.1) — contrato HTTP", () => {
     async function solicitarEEnviar(produtoId: string, conteudo: Uint8Array): Promise<string> {
-      const solicitado = await chamar("POST", `/produtos/${produtoId}/midias/uploads`, adminToken, corpoUpload({ size: conteudo.length }));
+      const solicitado = await chamar("POST", `/produtos/${produtoId}/midias/uploads`, adminToken, corpoImagem(produtoId, { size: conteudo.length }));
       expect(solicitado.status).toBe(200);
       storage.enviar(storage.ultimaChave(), conteudo, "image/jpeg");
       return dados<{ uploadId: string }>(solicitado).uploadId;

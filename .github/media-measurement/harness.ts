@@ -135,9 +135,12 @@ const email = `medicao.${Date.now()}@medicao.invalid`;
 await auth.criarAdminSeed({ nome: "Medicao Docker", email, senha: "senha-de-medicao-123" });
 const token = (await auth.login({ usuario: email, senha: "senha-de-medicao-123" }, { ip: null, userAgent: null })).accessToken;
 try { await app.get(ConfiguracoesService).adicionarItem("categorias", "Medicao", null); } catch { /* já existe */ }
+// Fase 7 — imagem pertence a uma variante: cada produto de medição nasce com a variante "Medicao".
+try { await app.get(ConfiguracoesService).adicionarItem("cores", "Medicao", null); } catch { /* já existe */ }
 const produtos = app.get(ProdutosService);
 let nProduto = 0;
-const novoProduto = async () => (await produtos.criar({ nome: `Medicao ${++nProduto}`, categoria: "Medicao", precoCusto: 1, precoVenda: 2, ehNovidade: false }, null)).id;
+const novoProduto = async () => (await produtos.criar({ nome: `Medicao ${++nProduto}`, categoria: "Medicao", precoCusto: 1, precoVenda: 2, ehNovidade: false }, null)).id as string;
+const novaVariante = async (produtoId: string) => String((await produtos.adicionarVariante(produtoId, { cor: "Medicao" }, null))._id);
 
 const http = async (metodo: string, caminho: string, corpo?: unknown) => {
   const r = await fetch(`${BASE}/${apiPrefix}${caminho}`, { method: metodo, headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: corpo === undefined ? undefined : JSON.stringify(corpo) });
@@ -151,7 +154,9 @@ const arquivo = (nome: string) => ({ mime: MIME[nome.split(".").pop()!]!, bytes:
 async function preparar(nome: string) {
   const { mime, bytes } = arquivo(nome);
   const produtoId = await novoProduto();
-  const s = await http("POST", `/produtos/${produtoId}/midias/uploads`, { fileName: `a.${EXT[mime]}`, contentType: mime, kind: mime.startsWith("video") ? "video" : "image", size: bytes.length });
+  const video = mime.startsWith("video");
+  const varianteId = video ? undefined : await novaVariante(produtoId);
+  const s = await http("POST", `/produtos/${produtoId}/midias/uploads`, { fileName: `a.${EXT[mime]}`, contentType: mime, kind: video ? "video" : "image", size: bytes.length, ...(varianteId ? { varianteId } : {}) });
   if (s.status !== 200 || !s.json.data?.uploadId) throw new Error(`solicitação ${s.status} ${JSON.stringify(s.json)}`);
   objetos.set(ultimaChave, { bytes, contentType: mime, etag: `"medicao-${++versao}"` });
   const uploadId = s.json.data.uploadId;

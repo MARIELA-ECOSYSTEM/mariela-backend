@@ -10,7 +10,6 @@ import { AtualizarProdutoDto } from "./dto/atualizar-produto.dto.js";
 import { AtualizarVarianteDto } from "./dto/atualizar-variante.dto.js";
 import { CriarProdutoDto } from "./dto/criar-produto.dto.js";
 import { CriarVarianteDto } from "./dto/criar-variante.dto.js";
-import { DefinirFotoPrincipalDto } from "./dto/definir-foto-principal.dto.js";
 import { DefinirNovidadeDto } from "./dto/definir-novidade.dto.js";
 import { DefinirPromocaoDto } from "./dto/definir-promocao.dto.js";
 import { ListarProdutosQueryDto } from "./dto/listar-produtos-query.dto.js";
@@ -103,16 +102,6 @@ export class ProdutosController {
     @CurrentUser("sub") usuarioId: string,
   ) {
     return { data: await this.produtosService.definirNovidade(id, dto, usuarioId) };
-  }
-
-  @Patch(":id/foto-principal")
-  @ApiOperation({ summary: "Define qual variante fornece a foto principal do produto." })
-  async definirFotoPrincipal(
-    @Param("id") id: string,
-    @Body() dto: DefinirFotoPrincipalDto,
-    @CurrentUser("sub") usuarioId: string,
-  ) {
-    return { data: await this.produtosService.definirFotoPrincipal(id, dto, usuarioId) };
   }
 
   @Get(":id/variantes")
