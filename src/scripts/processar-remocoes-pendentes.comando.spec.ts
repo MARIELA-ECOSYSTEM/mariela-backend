@@ -3,7 +3,7 @@ import { Logger } from "@nestjs/common";
 import { JwtModule } from "@nestjs/jwt";
 import { getConnectionToken, MongooseModule } from "@nestjs/mongoose";
 import { Test, type TestingModule } from "@nestjs/testing";
-import { createConnection, Types, type Connection, type Model } from "mongoose";
+import { createConnection, Types, type Connection } from "mongoose";
 import { garantirItemConfiguracao } from "../test-utils/configuracoes-teste.util.js";
 import { liberarTudo, novoPonto } from "../test-utils/barreira.util.js";
 import { MONGODB_URI_TESTE } from "../test-utils/mongo-teste.util.js";

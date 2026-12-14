@@ -553,12 +553,6 @@ describe("ClientesService.listarVendas — histórico real (Etapa 13.2, integra�
     return clientesService.criar({ nome: `Cliente Histórico ${s}`, telefone: `8392${String(contador).padStart(6, "0")}` }, null);
   }
 
-  async function abrirEFecharCaixa(valorFinal: number) {
-    const caixa = await caixasService.abrir({ valorInicial: 1000, observacao: "" }, null);
-    await caixasService.fechar(caixa.id, { valorInformado: valorFinal }, null);
-    return caixa;
-  }
-
   it("cliente sem vendas: lista vazia", async () => {
     const cliente = await criarCliente();
     const resultado = await clientesService.listarVendas(cliente.id);

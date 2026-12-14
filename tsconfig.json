@@ -19,6 +19,8 @@
     "incremental": true,
 
     "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true,
     "forceConsistentCasingInFileNames": true,
     "skipLibCheck": true,
@@ -29,6 +31,8 @@
     // projetos NestJS que rodam sob Bun mas ainda usam tipos do Node/Express.
     "types": ["node", "express", "bun"]
   },
+  // Etapa 5.9 — `bun run typecheck` usa ESTE arquivo (inclui os *.spec.ts e src/test-utils); o build continua em
+  // tsconfig.build.json, que os exclui só da emissão. Antes, os testes nunca passavam pelo tsc (o Bun não checa tipos).
   "include": ["src/**/*.ts"],
   "exclude": ["node_modules", "dist"]
 }

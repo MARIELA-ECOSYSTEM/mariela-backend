@@ -1,0 +1,17 @@
+# Etapa 5.9 — finais de linha. O repositório SEMPRE guardou LF; sem este arquivo, o `core.autocrlf=true` do Git para
+# Windows convertia a cópia de trabalho para CRLF, e o prettier (que exige LF) acusava cada linha. Com `eol=lf`, a cópia
+# de trabalho usa LF em qualquer sistema — igual ao repositório, ao CI (Linux) e à configuração do prettier.
+* text=auto eol=lf
+
+# Binários (já detectados pelo `text=auto`; listados para nunca sofrerem conversão).
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.icns binary
+*.mp4 binary
+*.woff binary
+*.woff2 binary
+*.pdf binary

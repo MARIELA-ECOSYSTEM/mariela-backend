@@ -39,7 +39,7 @@ bun run start:dev      # watch mode
 
 ```bash
 bun test                                        # suíte completa (integração com MongoDB real)
-bunx tsc --noEmit -p tsconfig.build.json        # typecheck
+bun run typecheck                               # typecheck de src/ inteiro, inclusive *.spec.ts e test-utils
 bunx nest build                                  # build de produção
 ```
 

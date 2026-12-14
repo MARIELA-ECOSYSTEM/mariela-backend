@@ -12,7 +12,6 @@ import type { CriarProdutoDto } from "../produtos/dto/criar-produto.dto.js";
 import { ProdutosRepository } from "../produtos/produtos.repository.js";
 import { ProdutosService } from "../produtos/produtos.service.js";
 import { normalizarCor, normalizarTamanho } from "../produtos/utils/normalizacao.util.js";
-import { VendedoresService } from "../vendedores/vendedores.service.js";
 import { ConfiguracoesModule } from "./configuracoes.module.js";
 import { ConfiguracoesRepository } from "./configuracoes.repository.js";
 import { ConfiguracoesService } from "./configuracoes.service.js";

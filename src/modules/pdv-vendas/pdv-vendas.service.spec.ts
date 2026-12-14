@@ -18,6 +18,7 @@ import { ProdutosService } from "../produtos/produtos.service.js";
 import type { CriarVendedorDto } from "../vendedores/dto/criar-vendedor.dto.js";
 import { VendedoresService } from "../vendedores/vendedores.service.js";
 import { VendasService } from "../vendas/vendas.service.js";
+import type { FormaPagamento } from "../vendas/formas-pagamento.js";
 import { PdvVendasModule } from "./pdv-vendas.module.js";
 import { PdvVendasService } from "./pdv-vendas.service.js";
 import type { CriarVendaPdvDto } from "./dto/criar-venda-pdv.dto.js";
@@ -589,7 +590,9 @@ describe("PdvVendasService (integração — MongoDB real)", () => {
       const produto = await criarProdutoComEstoque(100, 5);
       const vendedor = await criarVendedor();
       const caixa = await abrirCaixa();
-      const formaInexistente = "Dinheiro"; // grafia antiga: não é mais aceita em operação nova
+      // Grafia antiga: não é mais aceita em operação nova. O teste simula um cliente desatualizado que envia texto
+      // livre, por isso a asserção de tipo deliberada (Etapa 5.9: os specs passaram a ser checados pelo tsc).
+      const formaInexistente = "Dinheiro" as unknown as FormaPagamento;
 
       // Fase 55.2.1 — `.rejects.toThrow()` encadeado diretamente após várias
       // operações reais de MongoDB nesta mesma suíte já era conhecido como

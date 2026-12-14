@@ -13,7 +13,7 @@
     "start:dev": "nest start --watch --exec bun",
     "start:debug": "nest start --debug --watch --exec bun",
     "start:prod": "bun dist/main.js",
-    "typecheck": "tsc --noEmit -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "bun test",
     "test:watch": "bun test --watch",
     "seed:admin": "bun --no-env-file src/scripts/seed-admin.ts",

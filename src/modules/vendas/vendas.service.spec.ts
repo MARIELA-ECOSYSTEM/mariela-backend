@@ -28,7 +28,6 @@ import { VendasService } from "./vendas.service.js";
 import { VendedoresRepository } from "../vendedores/vendedores.repository.js";
 import { MAXIMO_TENTATIVAS_TRANSACAO } from "../../database/transacao.util.js";
 import type { Sequencia } from "../sequencias/schemas/sequencia.schema.js";
-import type { Configuracao } from "../configuracoes/schemas/configuracao.schema.js";
 
 const JWT_MODULO_DE_TESTE = JwtModule.register({
   global: true,
@@ -2380,7 +2379,7 @@ describe("VendasService (integração — MongoDB real)", () => {
     });
 
     it("L. concorrência real: duas chamadas concorrentes registrando o MESMO pagamento (mesma idempotencyKey) resultam em exatamente 1 movimento", async () => {
-      const produto = await criarProdutoComEstoque(100, 5);
+      await criarProdutoComEstoque(100, 5);
       const caixa = await abrirCaixa();
       const chaveMovimento = `venda-concorrencia-caixa-${Date.now()}:pagamento:0`;
 
@@ -5994,7 +5993,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       );
       const chave = `teste7-falha-restauracao-${Date.now()}`;
 
-      const cancelada = await service.cancelar(venda.id, { tipo: "integral", motivo: "Teste 7", idempotencyKey: chave }, null);
+      await service.cancelar(venda.id, { tipo: "integral", motivo: "Teste 7", idempotencyKey: chave }, null);
       const antesDaFalha = await produtosService.obterPorId(produto.produtoId);
       expect(antesDaFalha.variantes[0]!.tamanhos[0]!.quantidade).toBe(5); // já restaurado normalmente pelo fluxo síncrono
 
@@ -6146,7 +6145,7 @@ describe("VendasService (integração — MongoDB real)", () => {
         },
         null,
       );
-      const [parcela1, parcela2, parcela3] = venda.parcelas;
+      const [parcela1, , parcela3] = venda.parcelas;
       expect(parcela1!.valor).not.toBe(parcela3!.valor); // confirma o arredondamento desigual usado pelo teste
 
       const chave1 = `parcela-1-${Date.now()}`;
