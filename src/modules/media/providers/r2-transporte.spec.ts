@@ -283,7 +283,7 @@ describe("R2PresignerProvider — timeouts e novas tentativas (Fase 60.4.1, serv
     } finally {
       espiao.mockRestore();
     }
-    const url = await provider(TRANSPORTE_RAPIDO).assinarUpload({ key: "products/p/a.jpg", contentType: "image/jpeg", contentLength: 10, expiresInSeconds: 600, cacheControl: "public, max-age=31536000, immutable" });
+    const url = await provider(TRANSPORTE_RAPIDO).assinarUpload({ key: "products/p/a.jpg", contentType: "image/jpeg", contentLength: 10, expiresInSeconds: 600, cacheControl: "public, max-age=300" });
     expect(new URL(url).searchParams.get("X-Amz-Expires")).toBe("600");
     expect(recebidas).toEqual([]);
   });

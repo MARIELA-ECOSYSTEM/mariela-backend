@@ -25,6 +25,11 @@ export interface LerObjetoOpcoes {
   ifMatch?: string;
 }
 
+export interface GravarObjetoOpcoes {
+  contentType: string;
+  cacheControl: string;
+}
+
 /**
  * Fase 60.1 — abstração completa do storage de mídia. Toda falha do provedor (rede, credencial, erro do serviço)
  * é sinalizada como `ApiException.storageUnavailable` (`STORAGE_UNAVAILABLE`); objeto ausente nunca é erro.
@@ -37,6 +42,12 @@ export interface MediaStorage {
   lerPrimeirosBytes(key: string, quantidade: number): Promise<Uint8Array | null>;
   /** Fase 60.4.3.4.1 — objeto inteiro (limitado a `tamanhoMaximo`), condicionado ao ETag quando informado. */
   lerObjeto(key: string, opcoes: LerObjetoOpcoes): Promise<LeituraObjeto>;
+  /**
+   * Fase 7.1 — grava o objeto pelo PRÓPRIO backend (`PutObject`), sobrescrevendo uma versão anterior da mesma chave.
+   * Usado só pelas cópias reduzidas da venda (`sales-snapshots/`); os arquivos da galeria continuam entrando pelo `PUT`
+   * assinado do cliente.
+   */
+  gravarObjeto(key: string, bytes: Uint8Array, opcoes: GravarObjetoOpcoes): Promise<void>;
   /**
    * Exclui o objeto (idempotente: objeto já ausente não é erro no S3/R2). Fase 7 — usado pelo `DELETE` da mídia, pela
    * substituição e pela retomada de exclusões pendentes; antes era só da limpeza de uploads abandonados.

@@ -208,7 +208,7 @@ describe("HTTP — Galeria de mídia do produto (integração — servidor real,
       expect(resposta.status).toBe(200);
       const d = dados<Record<string, unknown>>(resposta);
       expect(Object.keys(d).sort()).toEqual(["expiresIn", "headers", "method", "uploadId", "uploadUrl"]);
-      expect(d["headers"]).toEqual({ "Content-Type": "image/jpeg", "Cache-Control": "public, max-age=31536000, immutable" });
+      expect(d["headers"]).toEqual({ "Content-Type": "image/jpeg", "Cache-Control": "public, max-age=300" });
       expect(d["expiresIn"]).toBe(600);
       expect(JSON.stringify(resposta.json)).not.toContain(SECRET_FICTICIO);
     });

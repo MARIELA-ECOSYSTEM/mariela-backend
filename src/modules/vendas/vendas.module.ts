@@ -7,6 +7,8 @@ import { ProdutosModule } from "../produtos/produtos.module.js";
 import { SequenciasModule } from "../sequencias/sequencias.module.js";
 import { MovimentacaoEstoque, MovimentacaoEstoqueSchema } from "../estoque/schemas/movimentacao-estoque.schema.js";
 import { VendedoresModule } from "../vendedores/vendedores.module.js";
+import { MediaStorageModule } from "../media/media-storage.module.js";
+import { FotosVendaService } from "./fotos/fotos-venda.service.js";
 import { reconciliacaoEstoqueConfigProvider } from "./reconciliacao-estoque.config.js";
 import { ReconciliacaoEstoqueWorker } from "./reconciliacao-estoque.worker.js";
 import { VendasController } from "./vendas.controller.js";
@@ -46,12 +48,15 @@ import { Venda, VendaSchema } from "./schemas/venda.schema.js";
     // Adquirentes a partir de Vendas (mesmo padrão de reuso cross-módulo já
     // usado para Produtos/Clientes/Vendedores/Caixa acima).
     AdquirentesModule,
+    // Fase 7.1 — storage de mídia para as cópias reduzidas das fotos vendidas (`FotosVendaService`).
+    MediaStorageModule,
     // Fase 5.1 — `ConfiguracoesModule` saiu: a forma de pagamento é um código fechado (`formas-pagamento.ts`), não mais
     // conferido contra a lista editável das Configurações.
   ],
   controllers: [VendasController],
   // Fase 60.4.3.4.18 — configuração e worker da reconciliação persistente de estoque em cancelamentos.
-  providers: [VendasService, VendasRepository, reconciliacaoEstoqueConfigProvider, ReconciliacaoEstoqueWorker],
+  // Fase 7.1 — `FotosVendaService`: cópia reduzida da foto vendida, gerada depois da venda confirmada.
+  providers: [VendasService, VendasRepository, reconciliacaoEstoqueConfigProvider, ReconciliacaoEstoqueWorker, FotosVendaService],
   exports: [VendasService, VendasRepository],
 })
 export class VendasModule {}

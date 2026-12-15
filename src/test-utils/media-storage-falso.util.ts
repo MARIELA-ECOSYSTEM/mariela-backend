@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { Types, type Connection } from "mongoose";
 import { ApiException } from "../common/exceptions/api.exception.js";
-import type { AssinarUploadParams, InspecaoObjeto, LeituraObjeto, LerObjetoOpcoes, MediaStorage } from "../modules/media/media.types.js";
+import type { AssinarUploadParams, GravarObjetoOpcoes, InspecaoObjeto, LeituraObjeto, LerObjetoOpcoes, MediaStorage } from "../modules/media/media.types.js";
 
 /**
  * Fase 60.1 — storage de mídia FALSO e determinístico para os testes (nenhum teste fala com o R2 real). Simula o
@@ -11,10 +11,12 @@ import type { AssinarUploadParams, InspecaoObjeto, LeituraObjeto, LerObjetoOpcoe
  * substituição excluem o arquivo; a limpeza exclui abandonados e pendentes).
  */
 export class MediaStorageFalso implements MediaStorage {
-  readonly objetos = new Map<string, { bytes: Uint8Array; contentType: string | null; tamanho: number | null; etag: string }>();
+  readonly objetos = new Map<string, { bytes: Uint8Array; contentType: string | null; tamanho: number | null; etag: string; cacheControl?: string }>();
   readonly assinaturas: AssinarUploadParams[] = [];
   readonly exclusoes: string[] = [];
-  readonly falhas = { assinar: false, inspecionar: false, ler: false, excluir: false };
+  /** Fase 7.1 — cada `gravarObjeto` (PUT do próprio backend), na ordem. */
+  readonly gravacoes: { key: string; contentType: string; cacheControl: string; tamanho: number }[] = [];
+  readonly falhas = { assinar: false, inspecionar: false, ler: false, excluir: false, gravar: false };
   /** Fase 60.4.3.4.1 — cada `enviar` gera um ETag novo (simula uma nova versão do objeto). */
   private versao = 0;
 
@@ -46,6 +48,13 @@ export class MediaStorageFalso implements MediaStorage {
     return objeto ? objeto.bytes.slice(0, quantidade) : null;
   }
 
+  async gravarObjeto(key: string, bytes: Uint8Array, opcoes: GravarObjetoOpcoes): Promise<void> {
+    if (this.falhas.gravar) throw ApiException.storageUnavailable();
+    this.gravacoes.push({ key, contentType: opcoes.contentType, cacheControl: opcoes.cacheControl, tamanho: bytes.length });
+    this.versao += 1;
+    this.objetos.set(key, { bytes: bytes.slice(), contentType: opcoes.contentType, tamanho: bytes.length, etag: `"etag-falso-${this.versao}"`, cacheControl: opcoes.cacheControl });
+  }
+
   async excluirObjeto(key: string): Promise<void> {
     if (this.falhas.excluir) throw ApiException.storageUnavailable();
     this.exclusoes.push(key);
@@ -69,7 +78,8 @@ export class MediaStorageFalso implements MediaStorage {
     this.objetos.clear();
     this.assinaturas.length = 0;
     this.exclusoes.length = 0;
-    this.falhas.assinar = this.falhas.inspecionar = this.falhas.ler = this.falhas.excluir = false;
+    this.gravacoes.length = 0;
+    this.falhas.assinar = this.falhas.inspecionar = this.falhas.ler = this.falhas.excluir = this.falhas.gravar = false;
   }
 }
 

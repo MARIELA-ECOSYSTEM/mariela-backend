@@ -67,7 +67,7 @@ export const LIMITES_TRANSPORTE_R2 = {
 /** Prefixo controlado pelo backend: o cliente nunca informa bucket nem chave. */
 export const PREFIXO_CHAVE_PRODUTOS = "products";
 
-/** Token da abstração de storage (`MediaStorage`: assinar, inspecionar, ler, excluir) — trocado por um falso nos testes. */
+/** Token da abstração de storage (`MediaStorage`: assinar, inspecionar, ler, gravar, excluir) — trocado por um falso nos testes. */
 export const MEDIA_STORAGE = Symbol("MEDIA_STORAGE");
 
 /**
@@ -99,8 +99,30 @@ export const LIMITE_REQUISICOES_UPLOAD: Record<OperacaoUploadLimitada, { limite:
   confirmacao: { limite: 30, janelaMs: 60_000 },
 };
 
-/** Cache dos objetos da galeria: seguro porque a chave nunca é reaproveitada (UUID novo a cada upload). Entra na assinatura do `PUT`. */
-export const CACHE_CONTROL_MIDIA = "public, max-age=31536000, immutable";
+/**
+ * Cache dos objetos da GALERIA. Entra na assinatura do `PUT`, então o objeto nasce com ele (o R2 devolve o mesmo
+ * `Cache-Control` gravado no objeto em toda leitura pública).
+ *
+ * Fase 7.1 — 5 minutos (antes: 1 ano + `immutable`). A chave nunca é reaproveitada, mas a foto EXCLUÍDA continuava
+ * sendo servida pela borda da CDN pelo prazo do cache (medido na Fase 7: 200 na URL já consultada, 404 com query
+ * nova). Com `max-age=300`, uma foto excluída deixa de ser servida em no máximo ~5 minutos sem depender de purge.
+ * Objetos enviados ANTES desta fase mantêm o cabeçalho antigo gravado neles (o R2 não reescreve metadados).
+ */
+export const CACHE_CONTROL_MIDIA = "public, max-age=300";
+
+/**
+ * Fase 7.1 — prefixo das CÓPIAS REDUZIDAS gravadas no momento da venda (`sales-snapshots/{vendaId}/{itemId}.webp`).
+ * Fica FORA de `products/`: nenhum fluxo da galeria (exclusão, substituição) nem a limpeza de uploads abandonados
+ * exclui objetos fora de `products/{produtoId}/`.
+ */
+export const PREFIXO_CHAVE_SNAPSHOTS_VENDA = "sales-snapshots";
+
+/**
+ * Fase 7.1 — cache das cópias da venda: longo e `immutable`, de propósito diferente da galeria. Cada chave é de UM item
+ * de venda, é gravada uma única vez (só enquanto o item está `pendente`) e nunca é excluída nem trocada por outra
+ * foto — uma eventual regravação (retentativa depois de falha no registro) produz a mesma imagem na mesma chave.
+ */
+export const CACHE_CONTROL_SNAPSHOT_VENDA = "public, max-age=31536000, immutable";
 
 /**
  * Prazo do REGISTRO pendente em `uploads_midia` (24 h), distinto da validade da URL assinada

@@ -5,11 +5,11 @@ import { ConfigService } from "@nestjs/config";
 import { ApiException } from "../../../common/exceptions/api.exception.js";
 import type { Configuration } from "../../../config/configuration.js";
 import { ESPERA_ENTRE_TENTATIVAS_R2_MS, TRANSPORTE_R2_PADRAO } from "../media.constants.js";
-import type { AssinarUploadParams, InspecaoObjeto, LeituraObjeto, LerObjetoOpcoes, MediaStorage } from "../media.types.js";
+import type { AssinarUploadParams, GravarObjetoOpcoes, InspecaoObjeto, LeituraObjeto, LerObjetoOpcoes, MediaStorage } from "../media.types.js";
 
 /**
- * Storage do Cloudflare R2 (API S3). A assinatura é calculada localmente; `HeadObject`, `GetObject` (Range) e
- * `DeleteObject` (Fase 60.1) falam com o R2. As credenciais vêm exclusivamente de `storage.r2` (variáveis de
+ * Storage do Cloudflare R2 (API S3). A assinatura é calculada localmente; `HeadObject`, `GetObject` (Range),
+ * `DeleteObject` (Fase 60.1) e `PutObject` (Fase 7.1, cópias da venda) falam com o R2. As credenciais vêm exclusivamente de `storage.r2` (variáveis de
  * ambiente) e nunca são logadas nem devolvidas. Qualquer falha do provedor vira `STORAGE_UNAVAILABLE`; objeto
  * ausente (404) é um resultado normal, nunca erro.
  *
@@ -96,6 +96,24 @@ export class R2PresignerProvider implements MediaStorage {
       if (status === 404) return { estado: "ausente" };
       if (status === 412) return { estado: "alterado" };
       throw this.indisponivel("ler objeto", erro);
+    }
+  }
+
+  /**
+   * Fase 7.1 — `PutObject` feito pelo backend (cópias reduzidas da venda). O corpo é pequeno (dezenas de KB) e
+   * enviado inteiro; mesmo prazo/novas tentativas de toda chamada de rede (`enviar`). Regravar a mesma chave é seguro:
+   * o S3/R2 substitui o objeto, nunca cria um segundo.
+   */
+  async gravarObjeto(key: string, bytes: Uint8Array, { contentType, cacheControl }: GravarObjetoOpcoes): Promise<void> {
+    try {
+      await this.enviar((abortSignal) =>
+        this.obterCliente().send(
+          new PutObjectCommand({ Bucket: this.bucket(), Key: key, Body: bytes, ContentType: contentType, ContentLength: bytes.length, CacheControl: cacheControl }),
+          { abortSignal },
+        ),
+      );
+    } catch (erro) {
+      throw this.indisponivel("gravar objeto", erro);
     }
   }
 

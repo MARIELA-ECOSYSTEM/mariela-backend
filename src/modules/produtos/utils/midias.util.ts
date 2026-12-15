@@ -40,10 +40,15 @@ export function idPrincipalDaVariante(midias: readonly MidiaParaLeitura[], varia
   return (marcada ?? imagens[0])?._id ?? null;
 }
 
+/** Mídia principal efetiva da variante (o item inteiro da galeria), ou `null` (variante sem imagens). */
+export function midiaPrincipalDaVariante<T extends MidiaParaLeitura>(produto: { midias: readonly T[] }, variante: VarianteParaLeitura): T | null {
+  const id = idPrincipalDaVariante(produto.midias, variante);
+  return produto.midias.find((midia) => midia._id === id) ?? null;
+}
+
 /** URL da principal efetiva da variante, ou `null` (variante sem imagens). */
 export function fotoDaVariante(produto: Pick<GaleriaParaLeitura, "midias">, variante: VarianteParaLeitura): string | null {
-  const id = idPrincipalDaVariante(produto.midias, variante);
-  return produto.midias.find((midia) => midia._id === id)?.url ?? null;
+  return midiaPrincipalDaVariante(produto, variante)?.url ?? null;
 }
 
 /** Capa do produto: principal da primeira variante com imagens; `null` sem nenhuma imagem. */

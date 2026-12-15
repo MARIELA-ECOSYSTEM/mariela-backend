@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
-import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, S3Client, S3ServiceException } from "@aws-sdk/client-s3";
+import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client, S3ServiceException } from "@aws-sdk/client-s3";
 import type { ConfigService } from "@nestjs/config";
 import { ApiException } from "../../../common/exceptions/api.exception.js";
 import type { Configuration } from "../../../config/configuration.js";
@@ -160,13 +160,31 @@ describe("R2PresignerProvider — inspeção, leitura por Range e exclusão (sen
     expect((recebidos[0] as DeleteObjectCommand).input).toEqual({ Bucket: "mariela-midia", Key: KEY });
   });
 
+  it("Fase 7.1 — PutObject do próprio backend: corpo, Content-Type, Content-Length e Cache-Control gravados no objeto", async () => {
+    const bytes = new Uint8Array([0x52, 0x49, 0x46, 0x46]);
+    await provider().gravarObjeto("sales-snapshots/v/i.webp", bytes, { contentType: "image/webp", cacheControl: "public, max-age=31536000, immutable" });
+    expect((recebidos[0] as PutObjectCommand).input).toEqual({
+      Bucket: "mariela-midia",
+      Key: "sales-snapshots/v/i.webp",
+      Body: bytes,
+      ContentType: "image/webp",
+      ContentLength: 4,
+      CacheControl: "public, max-age=31536000, immutable",
+    });
+  });
+
   it("qualquer outra falha (403, 500, rede) vira 503 STORAGE_UNAVAILABLE, sem vazar o segredo", async () => {
     const falhas: (() => unknown)[] = [() => erroSdk("AccessDenied", 403), () => erroSdk("InternalError", 500), () => new Error("getaddrinfo ENOTFOUND")];
     for (const falha of falhas) {
       resposta = async () => {
         throw falha();
       };
-      for (const operacao of [() => provider().inspecionarObjeto(KEY), () => provider().lerPrimeirosBytes(KEY, 16), () => provider().excluirObjeto(KEY)]) {
+      for (const operacao of [
+        () => provider().inspecionarObjeto(KEY),
+        () => provider().lerPrimeirosBytes(KEY, 16),
+        () => provider().excluirObjeto(KEY),
+        () => provider().gravarObjeto(KEY, new Uint8Array(1), { contentType: "image/webp", cacheControl: "public, max-age=300" }),
+      ]) {
         try {
           await operacao();
           throw new Error("deveria ter falhado");

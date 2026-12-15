@@ -13,7 +13,8 @@ import { CaixasService } from "../caixas/caixas.service.js";
 import { ClientesRepository } from "../clientes/clientes.repository.js";
 import { ProdutosRepository } from "../produtos/produtos.repository.js";
 import { ProdutosService } from "../produtos/produtos.service.js";
-import { fotoDaVariante } from "../produtos/utils/midias.util.js";
+import { midiaPrincipalDaVariante } from "../produtos/utils/midias.util.js";
+import { FotosVendaService } from "./fotos/fotos-venda.service.js";
 import { normalizarTamanho } from "../produtos/utils/normalizacao.util.js";
 import { precoEfetivo } from "../produtos/utils/precos.util.js";
 import { SequenciasService } from "../sequencias/sequencias.service.js";
@@ -256,6 +257,8 @@ export class VendasService {
     @InjectConnection() private readonly conexao: Connection,
     // Fase 60.4.3.4.18 — limites/backoff da reconciliação de estoque (ver `reconciliacao-estoque.config.ts`).
     @Inject(RECONCILIACAO_ESTOQUE_CONFIG) private readonly configReconciliacao: ReconciliacaoEstoqueConfig,
+    // Fase 7.1 — cópia reduzida da foto vendida (gerada DEPOIS da transação, sem afetar a venda).
+    private readonly fotosVenda: FotosVendaService,
   ) {}
 
   /**
@@ -333,6 +336,7 @@ export class VendasService {
     // Pré-checagem de saldo de TODOS os itens antes de baixar qualquer
     // estoque — reduz (não elimina, sem transações multi-documento) a chance
     // de baixar parte dos itens e falhar no meio da venda por outro item.
+    const dataVendaItens = new Date();
     const produtosCache = new Map<string, Awaited<ReturnType<typeof this.produtosRepository.encontrarPorIdOuFalhar>>>();
     const itensMontados: ItemVenda[] = [];
     for (const solicitado of dados.itens) {
@@ -363,6 +367,9 @@ export class VendasService {
       const valorBrutoItem = arredondar(precoPraticado * solicitado.quantidade);
       const descontoItem = this.resolverDesconto(solicitado.desconto, valorBrutoItem, "itens");
       const subtotalItem = arredondar(valorBrutoItem - descontoItem);
+      // Fase 7: foto da principal da variante VENDIDA (nunca de outra variante). Fase 7.1: a mesma mídia vira a origem
+      // da cópia reduzida preservada com a venda (`pendente` até o arquivo existir; sem foto, nenhuma cópia).
+      const principal = midiaPrincipalDaVariante(produto, variante);
 
       itensMontados.push({
         produtoId: produto.id,
@@ -374,7 +381,24 @@ export class VendasService {
         cor: variante.cor,
         tamanho: tamanho.tamanho,
         // Foto histórica copiada no item: principal da galeria da variante vendida (Fase 7), ou `null`.
-        foto: fotoDaVariante(produto, variante),
+        foto: principal?.url ?? null,
+        fotoSnapshot: principal
+          ? {
+              estado: "pendente",
+              origemMidiaId: principal._id,
+              origemChave: principal.chave,
+              chave: null,
+              url: null,
+              largura: null,
+              altura: null,
+              tamanho: null,
+              contentType: null,
+              tentativas: 0,
+              ultimoErro: null,
+              geradaEm: null,
+              atualizadoEm: dataVendaItens,
+            }
+          : null,
         quantidade: solicitado.quantidade,
         precoOriginal,
         precoPraticado,
@@ -567,6 +591,9 @@ export class VendasService {
       }
       throw erro;
     }
+    // Fase 7.1 — só depois da transação CONFIRMADA: a cópia reduzida da foto é gerada em segundo plano. A resposta
+    // não espera o R2 e nenhuma falha da geração chega aqui (`agendar` nunca lança).
+    this.fotosVenda.agendar(venda);
     return venda;
   }
 

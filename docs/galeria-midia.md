@@ -77,7 +77,7 @@ não tinha dados reais a preservar.
    as reservas de envios ainda não confirmados. Depois cria o registro `pendente` com a variante e devolve a URL
    assinada. A galeria não muda.
 2. **`PUT uploadUrl`** direto ao R2, com **exatamente** os `headers` devolvidos (`Content-Type` e
-   `Cache-Control: public, max-age=31536000, immutable`). O `Content-Length` precisa ser igual ao `size`. Os três estão
+   `Cache-Control: public, max-age=300` — Fase 7.1). O `Content-Length` precisa ser igual ao `size`. Os três estão
    na assinatura: qualquer diferença faz o R2 responder 403. A URL vale **10 minutos**.
 3. **Confirmação.** O backend:
    - lê no R2 o `HeadObject` (existência, tamanho, tipo), os primeiros bytes (assinatura real do formato) e o objeto
@@ -112,18 +112,34 @@ Proteções:
 - só são excluídas chaves sob `products/{produtoId}/` do próprio produto; outra chave é recusada e fica pendente,
   para análise;
 - a limpeza preserva o arquivo se algum produto ainda referenciar a mídia;
-- foto copiada numa venda **não** impede a exclusão de uma mídia que o usuário removeu: a tela da venda mostra o
-  fallback visual.
+- foto copiada numa venda **não** impede a exclusão de uma mídia que o usuário removeu. Desde a Fase 7.1 a venda
+  guarda a própria cópia reduzida (seção 9), fora da galeria: a exclusão do original não a afeta.
 
-**Cache da CDN.** Os objetos são servidos com `Cache-Control: public, max-age=31536000, immutable`, porque cada chave é
-um UUID nunca reaproveitado. Medido na homologação da Fase 7:
+**Cache da CDN (Fase 7.1).** Os objetos da galeria são gravados com `Cache-Control: public, max-age=300` (5 minutos),
+assinado no `PUT` — o R2 devolve esse mesmo cabeçalho em toda leitura pública. Antes da Fase 7.1 era
+`public, max-age=31536000, immutable`: medido na Fase 7, uma URL **já acessada** continuava respondendo 200 pela borda
+da Cloudflare depois do `DELETE` (o objeto já tinha saído do bucket) e a mesma URL com outra query string respondia 404.
 
-- depois do `DELETE`, o objeto sai do bucket (`HeadObject` dá 404);
-- uma URL pública **já acessada** continua respondendo 200 pela borda da Cloudflare até o cache expirar ou ser purgado;
-- a mesma URL com outra query string responde 404.
+Com 5 minutos, uma foto excluída deixa de ser servida pela borda em no máximo ~5 minutos, **sem purge** (nenhum token
+de zona da Cloudflare é usado). Medição da Fase 7.1 com o R2 real (objeto sintético em `homologacao-fase71/`):
 
-Até haver purge automático (API da Cloudflare, com token de zona) ou TTL menor, a remoção de uma foto não é imediata
-para quem já tinha a URL.
+| Momento | `HeadObject` no R2 | GET da URL pública já acessada |
+|---|---|---|
+| antes de excluir | existe (`Cache-Control: public, max-age=300` gravado no objeto) | 200, `cf-cache-status` MISS → HIT |
+| logo após o `DeleteObject` | 404 (excluído de fato) | 200 HIT (conteúdo servido pela borda) |
+| mesma URL com query nova | — | 404 |
+| ~60 s a ~240 s | 404 | 200 HIT (`age` 67 → 247) |
+| ~300 s | 404 | **404** (`cf-cache-status: EXPIRED`) |
+
+A borda respeitou os 300 s. **Mas** a resposta pública chega ao navegador com `cache-control: public, max-age=14400`
+(4 h), não 300: é a configuração **Browser Cache TTL** da zona da Cloudflare, que reescreve o cabeçalho enviado ao
+navegador quando o do objeto é menor. Um navegador (ou o WebView do app) que já tinha carregado a foto pode reusar a
+cópia LOCAL por até 4 h. Correção (configuração de produção, fora do código, exige autorização): em Caching →
+Configuration da zona de `media.mariela.app`, Browser Cache TTL = **Respect Existing Headers**.
+
+- Objetos enviados **antes** da Fase 7.1 mantêm o cabeçalho antigo gravado neles (o R2 não reescreve metadados de
+  objetos existentes); só uploads novos e substituições usam 5 minutos.
+- As cópias da venda (seção 9) usam outra política, de propósito.
 
 Órfãos:
 
@@ -168,6 +184,14 @@ Configuração externa, feita no Cloudflare:
 Os valores nunca são logados nem devolvidos: os logs do storage registram só a operação e o nome do erro, nunca a URL
 assinada.
 
+**CORS verificado na Fase 7.1** (o token do backend não lê a configuração do bucket — `GetBucketCors` → 403 —, então a
+verificação foi pelo comportamento): preflight `OPTIONS` à URL assinada (estilo virtual-host) com `PUT` e
+`content-type, cache-control` → 204 para `http://tauri.localhost`, `http://localhost:8081` e `http://localhost:8080`
+(`Allow-Methods: GET, HEAD, PUT`, `Allow-Headers: content-type, cache-control`, `Max-Age: 3600`, origem ecoada, sem
+`*`); 403 para `https://tauri.localhost`, `tauri://localhost` e uma origem não autorizada. No Chrome real (motor do
+WebView2), uma página servida em `http://tauri.localhost` fez o `PUT` (200, ETag legível); outra origem foi bloqueada
+pelo CORS. O app empacotado em si não foi executado nessa verificação. Nenhuma origem precisou ser adicionada.
+
 `bun run midias:verificar-r2` confere sem rede se as variáveis existem e têm formato válido.
 
 ## 7. Homologação com o R2 real
@@ -200,3 +224,61 @@ objetos ficam sob `products/{produtoId de um produto sintético}/`. O ciclo é:
 | `DELETE` com `arquivoPendente: true` | o R2 falhou ao excluir; repita o `DELETE` ou rode a limpeza |
 | `422` ao remover variante | a variante ainda tem fotos na galeria |
 | Foto excluída ainda abre pela URL pública | cache de borda da Cloudflare (ver seção 4); o objeto já não está no bucket |
+
+## 9. Foto preservada na venda (Fase 7.1)
+
+Excluir ou substituir uma foto da galeria **não** apaga a representação visual de um produto já vendido. Cada item
+vendido com foto guarda uma **cópia reduzida** da principal da variante vendida, gravada no R2 fora da galeria.
+
+**Quando e como.** Na criação da venda (dentro da transação F04), o item recebe `fotoSnapshot` com `estado: "pendente"`
+e a ORIGEM fixada: a chave da principal da variante **naquele momento** (nunca a de outra variante, nunca uma foto
+posterior). Sem foto na variante, `fotoSnapshot` é `null`. Depois da transação **confirmada**, o backend gera a cópia
+em segundo plano — a resposta do PDV não espera o R2, e nenhuma falha da geração afeta a venda:
+
+1. lê o original no R2 (`GetObject`, até 5 MiB);
+2. reduz com o `Bun.Image` do runtime (sem dependência nova): orientação EXIF aplicada, maior lado 640 px, proporção
+   preservada, sem ampliar, **WebP qualidade 60**;
+3. remove do WebP todo chunk de metadados (`ICCP`, `EXIF`, `XMP `) — medido: o `Bun.Image` copia o perfil ICC do
+   original. Consequência aceita: foto em espaço de cor amplo (ex.: Display P3) aparece como sRGB na miniatura;
+4. grava com `PutObject` em **`sales-snapshots/{vendaId}/{itemId}.webp`** (`Content-Type: image/webp`);
+5. só então marca o item `gerada`, com `url`, `largura`, `altura`, `tamanho` e `geradaEm` — escrita condicional ao item
+   ainda `pendente` com a mesma origem, sem alterar `__v` nem `atualizadoEm` da venda.
+
+O original nunca é alterado. Tamanho: o alvo de ~50–80 KB é uma expectativa, não garantia; medido com fotos reais do
+projeto (1024×1024 a 1920×1080), as cópias ficaram entre 11 e 19 KB.
+
+**Estados de `fotoSnapshot`.**
+
+| Estado | Significado | URL |
+|---|---|---|
+| `null` | item sem foto, ou venda anterior à Fase 7.1 (sem migração; nenhuma cópia é inventada) | — |
+| `pendente` | origem fixada; cópia em geração ou aguardando retentativa (`tentativas`, `ultimoErro`) | `null` |
+| `gerada` | o arquivo existe no R2 | preenchida |
+| `falhou` | definitivo: origem ausente (`origem_ausente`), ilegível (`origem_invalida`), transformação impossível (`transformacao:*`) ou 5 tentativas esgotadas | `null` |
+
+`origemChave` e `chave` são internos (não saem no JSON da API). `ultimoErro` é só um código curto.
+
+**Falhas e retentativa.** R2 indisponível (leitura ou gravação) ou storage não configurado são falhas passageiras: o
+item continua `pendente` e o log registra `fotos_venda.adiada vendaId=… itemId=… motivo=… tentativas=…`. Um ciclo em
+segundo plano (`FotosVendaService`, a cada 10 minutos, `setInterval` com `unref`, só com o storage configurado; o
+primeiro ciclo nunca roda no boot) retenta os pendentes parados há mais de 2 minutos, um por vez. Com 5 tentativas o
+item vira `falhou`. Falhas definitivas não são retentadas. Índice parcial novo em `vendas`
+(`itens.fotoSnapshot.atualizadoEm`, só itens `pendente`), criado no boot pelo `autoIndex`; começa vazio.
+
+**Idempotência.** A chave é uma por item: regravar substitui o mesmo objeto, nunca cria outro. Uma geração para um
+item que já não está `pendente` não lê nem grava nada. Duas chamadas simultâneas no mesmo processo compartilham a
+mesma execução; entre instâncias, a escrita condicional garante uma única referência.
+
+**O que nunca toca nas cópias.** O `DELETE` e a substituição da galeria só excluem chaves sob
+`products/{produtoId}/`; `midias:limpar-abandonadas` trabalha a partir de `uploads_midia` e também só exclui chaves sob
+`products/`. Nenhum código exclui objetos de `sales-snapshots/`. A cópia não entra em `uploads_midia` nem na galeria.
+
+**Cache das cópias.** `Cache-Control: public, max-age=31536000, immutable` — diferente da galeria, de propósito: cada
+chave é de um único item, gravada uma vez e nunca excluída nem trocada por outra foto.
+
+**Telas.** Backoffice, detalhe da venda: miniatura 64×64 da cópia; o clique abre a ampliação da **mesma cópia** (até
+640×640), nunca o original. `pendente`/`falhou`/sem foto/erro de carga → fallback. Vendas anteriores à Fase 7.1
+continuam mostrando a URL da galeria gravada no item (`foto`), como antes, com fallback se o arquivo não existir mais,
+e sem ampliação. A listagem de vendas não tem itens (contrato de resumo) e não mostra fotos. O PDV não exibe fotos de
+vendas registradas (o comprovante e o pós-venda não têm imagem) e não foi alterado.
+

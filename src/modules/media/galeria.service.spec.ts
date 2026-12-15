@@ -235,7 +235,7 @@ describe("GaleriaService (integração — MongoDB real, storage falso)", () => 
         contentType: "image/jpeg",
         contentLength: 1024,
         expiresInSeconds: 600,
-        cacheControl: "public, max-age=31536000, immutable",
+        cacheControl: "public, max-age=300",
       });
 
       const doc = await registro(resposta.uploadId);
