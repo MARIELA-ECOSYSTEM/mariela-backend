@@ -282,3 +282,29 @@ continuam mostrando a URL da galeria gravada no item (`foto`), como antes, com f
 e sem ampliação. A listagem de vendas não tem itens (contrato de resumo) e não mostra fotos. O PDV não exibe fotos de
 vendas registradas (o comprovante e o pós-venda não têm imagem) e não foi alterado.
 
+
+### 9.1 Fechamento operacional (Fase 7.2)
+
+**CI — execuções reais no GitHub Actions** (corrige o relatório da Fase 7.1, que tratava o CI como pendente de push;
+as execuções já estavam verdes):
+
+| Repositório | Commit | Execução | Resultado |
+|---|---|---|---|
+| Backend | `e0e62d7` (Fase 7) | [49411273273](https://github.com/MARIELA-ECOSYSTEM/mariela-backend/actions/runs/49411273273) | success (job único: typecheck, testes, build, audit) |
+| Backend | `9f462fd` (Fase 7.1) | [49425438050](https://github.com/MARIELA-ECOSYSTEM/mariela-backend/actions/runs/49425438050) | success |
+| Backoffice | `239e85a` (Fase 7) | [49411399199](https://github.com/MARIELA-ECOSYSTEM/mariela-backoffice/actions/runs/49411399199) | success (2 jobs) |
+| Backoffice | `4d16324` (Fase 7.1) | [49425518329](https://github.com/MARIELA-ECOSYSTEM/mariela-backoffice/actions/runs/49425518329) | success (2 jobs; o passo novo "foto preservada na venda" rodou e passou) |
+| PDV | `982c1bb` (Fase 7; a 7.1 não alterou o PDV) | [49411441969](https://github.com/MARIELA-ECOSYSTEM/mariela-pdv/actions/runs/49411441969) | success |
+
+Os totais de testes do CI estão nos logs dos jobs, que a API só entrega autenticada; a verificação sem credencial
+confirma o resultado de cada job e passo, não as contagens. Os dois testes pulados no CI do Backoffice são os
+`describe.if(naWindows)` de `tests/unit/ler-credencial-isolada.test.ts` (só rodam no Windows; intencionais).
+
+**Pendências operacionais** (estado em 16/12/2026):
+
+- Browser Cache TTL da zona `media.mariela.app`: o cliente ainda recebe `cache-control: public, max-age=14400` num
+  objeto sintético gravado com `public, max-age=300` (medição de 16/12/2026 13:16 GMT). Falta mudar para
+  **Respect Existing Headers** no painel (Caching → Configuration) e medir de novo — esperado `public, max-age=300`.
+- Permissão de exclusão do token R2 do Render: não verificada (exige os painéis do Render e da Cloudflare).
+- Upload pelo Backoffice desktop instalado: não homologado — a versão instalada (0.1.6, tag `v0.1.6`, de 26/11/2026)
+  é anterior à Fase 7 e não corresponde ao código homologado (0.1.8 no repositório).
