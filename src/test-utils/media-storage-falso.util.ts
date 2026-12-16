@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { Types, type Connection } from "mongoose";
 import { ApiException } from "../common/exceptions/api.exception.js";
+import { ChavesR2 } from "../modules/media/chaves-r2.js";
 import type { AssinarUploadParams, GravarObjetoOpcoes, InspecaoObjeto, LeituraObjeto, LerObjetoOpcoes, MediaStorage } from "../modules/media/media.types.js";
 
 /**
@@ -19,14 +20,29 @@ export class MediaStorageFalso implements MediaStorage {
   readonly falhas = { assinar: false, inspecionar: false, ler: false, excluir: false, gravar: false };
   /** Fase 60.4.3.4.1 — cada `enviar` gera um ETag novo (simula uma nova versão do objeto). */
   private versao = 0;
+  /** Fase 7.6.2 — falha de exclusão só destas chaves (falha parcial); `falhas.listar` derruba a listagem. */
+  readonly falhasDeExclusaoEm = new Set<string>();
+  readonly falhasDeListagem = { ativa: false };
+  /** Fase 7.6.2 — com `prefixoChaves`, recusa (como o provider R2) toda chave fora do prefixo, antes de "tocar o bucket". */
+  private readonly chaves: ChavesR2 | null;
+
+  constructor(opcoes: { prefixoChaves?: string } = {}) {
+    this.chaves = opcoes.prefixoChaves === undefined ? null : new ChavesR2(opcoes.prefixoChaves);
+  }
+
+  private escopo(key: string): void {
+    this.chaves?.exigirNoEscopo(key);
+  }
 
   async assinarUpload(params: AssinarUploadParams): Promise<string> {
+    this.escopo(params.key);
     if (this.falhas.assinar) throw ApiException.storageUnavailable();
     this.assinaturas.push(params);
     return `https://storage-falso.teste/${params.key}?X-Amz-Signature=falsa`;
   }
 
   async inspecionarObjeto(key: string): Promise<InspecaoObjeto> {
+    this.escopo(key);
     if (this.falhas.inspecionar) throw ApiException.storageUnavailable();
     const objeto = this.objetos.get(key);
     return objeto ? { existe: true, tamanho: objeto.tamanho, contentType: objeto.contentType, etag: objeto.etag } : { existe: false };
@@ -34,6 +50,7 @@ export class MediaStorageFalso implements MediaStorage {
 
   /** Fase 60.4.3.4.1 — como o R2: `If-Match` diferente → `alterado`; acima de `tamanhoMaximo` → `alterado`. */
   async lerObjeto(key: string, opcoes: LerObjetoOpcoes): Promise<LeituraObjeto> {
+    this.escopo(key);
     if (this.falhas.ler) throw ApiException.storageUnavailable();
     const objeto = this.objetos.get(key);
     if (!objeto) return { estado: "ausente" };
@@ -43,12 +60,14 @@ export class MediaStorageFalso implements MediaStorage {
   }
 
   async lerPrimeirosBytes(key: string, quantidade: number): Promise<Uint8Array | null> {
+    this.escopo(key);
     if (this.falhas.ler) throw ApiException.storageUnavailable();
     const objeto = this.objetos.get(key);
     return objeto ? objeto.bytes.slice(0, quantidade) : null;
   }
 
   async gravarObjeto(key: string, bytes: Uint8Array, opcoes: GravarObjetoOpcoes): Promise<void> {
+    this.escopo(key);
     if (this.falhas.gravar) throw ApiException.storageUnavailable();
     this.gravacoes.push({ key, contentType: opcoes.contentType, cacheControl: opcoes.cacheControl, tamanho: bytes.length });
     this.versao += 1;
@@ -56,9 +75,19 @@ export class MediaStorageFalso implements MediaStorage {
   }
 
   async excluirObjeto(key: string): Promise<void> {
-    if (this.falhas.excluir) throw ApiException.storageUnavailable();
+    this.escopo(key);
+    if (this.falhas.excluir || this.falhasDeExclusaoEm.has(key)) throw ApiException.storageUnavailable();
     this.exclusoes.push(key);
     this.objetos.delete(key);
+  }
+
+  /** Fase 7.6.2 — como o provider: exige prefixo de ambiente configurado e um prefixo de listagem dentro dele. */
+  async listarObjetos(prefixo: string): Promise<string[]> {
+    if (!this.chaves || !this.chaves.prefixoDeListagemPermitido(prefixo)) {
+      throw new Error("Listagem recusada pelo storage falso: prefixo fora do escopo.");
+    }
+    if (this.falhasDeListagem.ativa) throw ApiException.storageUnavailable();
+    return [...this.objetos.keys()].filter((chave) => chave.startsWith(prefixo)).sort();
   }
 
   /** Simula o `PUT` do cliente. `tamanho`/`contentType` permitem divergir do conteúdo (cenários de fraude). */
@@ -79,6 +108,8 @@ export class MediaStorageFalso implements MediaStorage {
     this.assinaturas.length = 0;
     this.exclusoes.length = 0;
     this.gravacoes.length = 0;
+    this.falhasDeExclusaoEm.clear();
+    this.falhasDeListagem.ativa = false;
     this.falhas.assinar = this.falhas.inspecionar = this.falhas.ler = this.falhas.excluir = this.falhas.gravar = false;
   }
 }

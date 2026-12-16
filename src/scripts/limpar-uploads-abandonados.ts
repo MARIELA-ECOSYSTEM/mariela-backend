@@ -19,6 +19,8 @@ async function bootstrap(): Promise<void> {
     argv: process.argv.slice(2),
     uri: process.env["MONGODB_URI"],
     r2: lerConfigR2(process.env),
+    // Fase 7.6.2 — prefixo de ambiente das chaves (ausente = produção).
+    prefixoChaves: process.env["R2_KEY_PREFIX"],
     escrever: (linha) => console.log(linha),
     abrirContexto: abrirContextoDoComando,
     execucao: { arquivoDeEntrada: fileURLToPath(import.meta.url), variaveis: process.env, existeArquivo: existsSync },

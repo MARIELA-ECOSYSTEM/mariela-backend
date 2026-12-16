@@ -1,3 +1,4 @@
+import { normalizarPrefixoChaves } from "../modules/media/chaves-r2.js";
 import { TRANSPORTE_R2_PADRAO } from "../modules/media/media.constants.js";
 import { RECONCILIACAO_ESTOQUE_PADRAO } from "../modules/vendas/vendas.constants.js";
 import { lerOrigensCors } from "./cors.config.js";
@@ -56,6 +57,11 @@ export interface StorageConfig {
     /** Base pública do bucket (domínio próprio ou `pub-….r2.dev`), sem barra final. */
     publicBaseUrl: string;
   };
+  /**
+   * Fase 7.6.2 — prefixo de ambiente das chaves (`R2_KEY_PREFIX`, normalizado; `""` = produção, chaves como antes).
+   * Opcional no tipo: contextos que montam só `r2` (testes, comando de limpeza sem prefixo) valem como produção.
+   */
+  prefixoChaves?: string;
   /**
    * Fase 60.4.1 — timeouts e tentativas das chamadas de rede ao R2. Opcional de propósito: contextos que montam
    * só `r2` (ex.: o comando local de limpeza) usam os padrões de `TRANSPORTE_R2_PADRAO`.
@@ -166,6 +172,7 @@ export default (): Configuration => {
         bucketName: (process.env["R2_BUCKET_NAME"] ?? "").trim(),
         publicBaseUrl: (process.env["R2_PUBLIC_BASE_URL"] ?? "").trim().replace(/\/+$/, ""),
       },
+      prefixoChaves: normalizarPrefixoChaves(process.env["R2_KEY_PREFIX"]),
       transporte: {
         timeoutConexaoMs: Number(process.env["R2_CONNECTION_TIMEOUT_MS"] || TRANSPORTE_R2_PADRAO.timeoutConexaoMs),
         timeoutRequisicaoMs: Number(process.env["R2_REQUEST_TIMEOUT_MS"] || TRANSPORTE_R2_PADRAO.timeoutRequisicaoMs),

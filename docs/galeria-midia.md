@@ -171,6 +171,7 @@ Variáveis (opcionais para o boot; sem elas a mídia responde `503 STORAGE_NOT_C
 | `R2_BUCKET_NAME` | bucket |
 | `R2_PUBLIC_BASE_URL` | base pública de leitura (ex.: `https://media.mariela.app`), apontando para a raiz do bucket |
 | `R2_CONNECTION_TIMEOUT_MS` / `R2_REQUEST_TIMEOUT_MS` / `R2_MAX_ATTEMPTS` | transporte: padrões 3000 / 10000 / 2 |
+| `R2_KEY_PREFIX` | Fase 7.6.2 — prefixo de AMBIENTE das chaves (seção 10). **Vazio em produção** |
 
 Configuração externa, feita no Cloudflare:
 
@@ -196,8 +197,9 @@ pelo CORS. O app empacotado em si não foi executado nessa verificação. Nenhum
 
 ## 7. Homologação com o R2 real
 
-Use sempre um MongoDB descartável (nunca o 27017), um backend local apontado para ele e o bucket configurado. Os
-objetos ficam sob `products/{produtoId de um produto sintético}/`. O ciclo é:
+Use sempre um MongoDB descartável (nunca o 27017), um backend local apontado para ele e o bucket configurado, com
+`R2_KEY_PREFIX` definido (Fase 7.6.2, seção 10): os objetos ficam sob
+`<prefixo>/products/{produtoId de um produto sintético}/` e `<prefixo>/sales-snapshots/…`. O ciclo é:
 
 1. criar um produto e variantes sintéticos;
 2. enviar imagens pelo Backoffice;
@@ -207,7 +209,8 @@ objetos ficam sob `products/{produtoId de um produto sintético}/`. O ciclo é:
 6. abrir a URL pública e conferir o hash;
 7. excluir uma imagem e conferir o R2 (404) e o banco (`removido` com `objetoExcluidoEm`);
 8. conferir que as imagens das outras variantes continuam intactas;
-9. remover só os objetos sintéticos e listar o prefixo do produto para provar a limpeza.
+9. remover só os objetos sintéticos com `midias:limpar-prefixo` (seção 10), que lista o prefixo outra vez para provar
+   a limpeza.
 
 ## 8. Diagnóstico
 
@@ -271,7 +274,9 @@ mesma execução; entre instâncias, a escrita condicional garante uma única re
 
 **O que nunca toca nas cópias.** O `DELETE` e a substituição da galeria só excluem chaves sob
 `products/{produtoId}/`; `midias:limpar-abandonadas` trabalha a partir de `uploads_midia` e também só exclui chaves sob
-`products/`. Nenhum código exclui objetos de `sales-snapshots/`. A cópia não entra em `uploads_midia` nem na galeria.
+`products/`. Nenhum fluxo da aplicação exclui objetos de `sales-snapshots/`; a única exceção é a limpeza de um
+prefixo de AMBIENTE (`midias:limpar-prefixo`, seção 10), que nunca roda sem prefixo, ou seja, nunca em produção. A
+cópia não entra em `uploads_midia` nem na galeria.
 
 **Cache das cópias.** `Cache-Control: public, max-age=31536000, immutable` — diferente da galeria, de propósito: cada
 chave é de um único item, gravada uma vez e nunca excluída nem trocada por outra foto.
@@ -308,3 +313,55 @@ confirma o resultado de cada job e passo, não as contagens. Os dois testes pula
 - Permissão de exclusão do token R2 do Render: não verificada (exige os painéis do Render e da Cloudflare).
 - Upload pelo Backoffice desktop instalado: não homologado — a versão instalada (0.1.6, tag `v0.1.6`, de 26/11/2026)
   é anterior à Fase 7 e não corresponde ao código homologado (0.1.8 no repositório).
+
+## 10. Prefixo de ambiente das chaves (Fase 7.6.2)
+
+Para homologar com o bucket real sem misturar objetos sintéticos com os de produção, todas as chaves podem ficar sob
+um prefixo de ambiente, `R2_KEY_PREFIX`. A resolução é única (`src/modules/media/chaves-r2.ts`, classe `ChavesR2`):
+a galeria, a cópia da venda, as travas de exclusão e a limpeza montam e conferem as chaves por ela.
+
+| | Produção (`R2_KEY_PREFIX` vazio) | Homologação (`R2_KEY_PREFIX=homologacao-fase76`) |
+|---|---|---|
+| Galeria (imagem da variante, vídeo) | `products/{produtoId}/{uploadId}.{ext}` | `homologacao-fase76/products/{produtoId}/{uploadId}.{ext}` |
+| Foto preservada da venda | `sales-snapshots/{vendaId}/{itemId}.webp` | `homologacao-fase76/sales-snapshots/{vendaId}/{itemId}.webp` |
+| URL pública | `R2_PUBLIC_BASE_URL/<chave>` | a mesma regra, com a chave prefixada |
+
+Sem a variável, as chaves de produção são **exatamente** as de antes; nenhum contrato HTTP muda.
+
+**Validação.** De 1 a 3 segmentos separados por uma barra, com minúsculas, dígitos e hífen (ex.:
+`homologacao-fase76`). Uma barra final é removida. São recusados: barra inicial, barras duplicadas, `.`/`..`,
+maiúsculas, espaços, outros caracteres e os nomes reservados `products` e `sales-snapshots`. Um valor inválido
+impede o boot.
+
+**Travas.**
+
+- Os identificadores que entram na chave (produto, upload, venda, item) precisam ser um único segmento
+  (`[A-Za-z0-9_-]`). Nenhum ID consegue sair do prefixo nem trocá-lo.
+- O provider R2 confere toda chave **antes** de assinar ou chamar a rede (assinatura do PUT, `HeadObject`,
+  `GetObject`, `PutObject`, `DeleteObject`, listagem). Chave fora do prefixo, ou malformada, resulta em
+  `ChaveR2ForaDoEscopoError` e nada sai da máquina.
+- O `DELETE` da galeria e `midias:limpar-abandonadas` só excluem chaves do próprio produto, dentro do prefixo.
+  Uma chave fora do prefixo fica pendente, para análise.
+- A cópia da venda cuja origem está fora do prefixo não é lida: o item vai a `falhou` com
+  `ultimoErro: "origem_fora_do_escopo"`, sem retentativa.
+- A listagem exige prefixo configurado. Sem ele (produção), nada lista o bucket.
+
+**Limpeza dos objetos sintéticos** (`bun run midias:limpar-prefixo --prefixo <R2_KEY_PREFIX> [--apply]`, com
+`--no-env-file`):
+
+- Recusa antes de conectar:
+  - execução fora da máquina do operador;
+  - `R2_KEY_PREFIX` vazio ou inválido;
+  - `--prefixo` diferente do configurado;
+  - storage não configurado.
+- Lista `<prefixo>/` paginado e relata cada objeto. No dry-run, nada é excluído.
+- Com `--apply`:
+  - exclui um a um, conferindo de novo cada chave;
+  - lista outra vez para confirmar que o prefixo ficou vazio.
+- Qualquer falha de listagem, exclusão ou confirmação dá código 3, nunca sucesso.
+- É idempotente: sem objetos, termina com sucesso sem excluir nada.
+
+**CSP do Backoffice de homologação.** O PUT assinado vai para a origem *virtual-host* do bucket,
+`https://<bucket>.<id da conta>.r2.cloudflarestorage.com`. A configuração versionada da homologação não libera
+nenhum R2. A origem exata entra só no build (`bun run tauri:homologacao -- --r2-origem=<origem>`), e as travas do
+`build.rs` recusam curinga, mais de uma origem ou qualquer outro formato. A CSP de produção não mudou.

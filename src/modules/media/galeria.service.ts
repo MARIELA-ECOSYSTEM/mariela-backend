@@ -8,7 +8,7 @@ import { ProdutosRepository } from "../produtos/produtos.repository.js";
 import type { ProdutoDocument } from "../produtos/schemas/produto.schema.js";
 import { idPrincipalDaVariante, imagensDaVariante, midiasOrdenadas } from "../produtos/utils/midias.util.js";
 import type { ConfirmarUploadDto, SolicitarUploadGaleriaDto } from "./dto/galeria.dto.js";
-import { exigirBaseUrlPublica } from "./media-config.util.js";
+import { chavesDaConfiguracao, exigirBaseUrlPublica } from "./media-config.util.js";
 import { assinaturaDoFormatoConfere, validarArquivoDeclarado } from "./media-validacao.util.js";
 import {
   BYTES_ASSINATURA_FORMATO,
@@ -17,7 +17,6 @@ import {
   LIMITE_MIDIAS_GALERIA,
   MEDIA_STORAGE,
   PRAZO_LIMPEZA_UPLOAD_MS,
-  PREFIXO_CHAVE_PRODUTOS,
   type EstadoUploadMidia,
   type TipoMidia,
 } from "./media.constants.js";
@@ -151,8 +150,9 @@ export class GaleriaService {
     }
 
     const uploadId = randomUUID();
-    // Chave 100% controlada pelo backend: produto + UUID novo + extensão canônica (nunca o nome original).
-    const chave = `${PREFIXO_CHAVE_PRODUTOS}/${produto.id}/${uploadId}.${extensao}`;
+    // Chave 100% controlada pelo backend: produto + UUID novo + extensão canônica (nunca o nome original). Fase 7.6.2:
+    // sob o prefixo de ambiente (`R2_KEY_PREFIX`), se houver — sem ele, exatamente a chave de antes.
+    const chave = chavesDaConfiguracao(this.configService).chaveDaGaleria(produto.id, uploadId, extensao);
     const varianteObjectId = varianteId ? new Types.ObjectId(varianteId) : null;
     // "Conferir vagas" e "registrar o pendente" acontecem juntos, em fila por escopo: duas solicitações simultâneas
     // nunca contam a mesma vaga livre. A fila é deste processo; a garantia final é a revalidação na confirmação.
@@ -384,10 +384,11 @@ export class GaleriaService {
   /**
    * Fase 7 — exclui o objeto de uma mídia que JÁ saiu da galeria e registra a exclusão. Devolve `true` quando a
    * exclusão ficou PENDENTE (falha do storage). Proteção: só exclui chaves do próprio produto
-   * (`products/{produtoId}/…`), nunca uma chave arbitrária; a exclusão no S3/R2 é idempotente.
+   * (`[prefixo/]products/{produtoId}/…`, Fase 7.6.2), nunca uma chave arbitrária nem fora do prefixo de ambiente; a
+   * exclusão no S3/R2 é idempotente.
    */
   private async excluirArquivo(produtoId: string, uploadId: string, chave: string): Promise<boolean> {
-    if (!chave.startsWith(`${PREFIXO_CHAVE_PRODUTOS}/${produtoId}/`)) {
+    if (!chavesDaConfiguracao(this.configService).pertenceAoProduto(chave, produtoId)) {
       this.logger.error(`Exclusão recusada: a chave do upload ${uploadId} não pertence ao produto ${produtoId}.`);
       return true;
     }

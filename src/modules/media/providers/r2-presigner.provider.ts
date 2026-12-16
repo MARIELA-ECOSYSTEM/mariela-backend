@@ -1,9 +1,11 @@
-import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { Injectable, Logger } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { ApiException } from "../../../common/exceptions/api.exception.js";
 import type { Configuration } from "../../../config/configuration.js";
+import { ChaveR2ForaDoEscopoError, type ChavesR2 } from "../chaves-r2.js";
+import { chavesDaConfiguracao } from "../media-config.util.js";
 import { ESPERA_ENTRE_TENTATIVAS_R2_MS, TRANSPORTE_R2_PADRAO } from "../media.constants.js";
 import type { AssinarUploadParams, GravarObjetoOpcoes, InspecaoObjeto, LeituraObjeto, LerObjetoOpcoes, MediaStorage } from "../media.types.js";
 
@@ -15,6 +17,10 @@ import type { AssinarUploadParams, GravarObjetoOpcoes, InspecaoObjeto, LeituraOb
  *
  * Fase 60.4.1 — toda chamada de rede passa por `enviar`: prazo por tentativa (conexão + resposta) aplicado com
  * `AbortSignal` e novas tentativas SÓ para falhas transitórias (ver `ehFalhaTransitoria`), até `maxTentativas`.
+ *
+ * Fase 7.6.2 — TODA operação confere a chave contra o prefixo de ambiente (`R2_KEY_PREFIX`) ANTES de qualquer
+ * assinatura ou chamada de rede: fora do escopo (ou malformada) → `ChaveR2ForaDoEscopoError`. Sem prefixo
+ * (produção), só a forma da chave é conferida — as chaves de produção não mudam.
  */
 @Injectable()
 export class R2PresignerProvider implements MediaStorage {
@@ -24,6 +30,7 @@ export class R2PresignerProvider implements MediaStorage {
   constructor(private readonly configService: ConfigService<Configuration>) {}
 
   async assinarUpload({ key, contentType, contentLength, expiresInSeconds, cacheControl }: AssinarUploadParams): Promise<string> {
+    this.exigirNoEscopo(key);
     const comando = new PutObjectCommand({
       Bucket: this.bucket(),
       Key: key,
@@ -45,6 +52,7 @@ export class R2PresignerProvider implements MediaStorage {
   }
 
   async inspecionarObjeto(key: string): Promise<InspecaoObjeto> {
+    this.exigirNoEscopo(key);
     try {
       const resposta = await this.enviar((abortSignal) => this.obterCliente().send(new HeadObjectCommand({ Bucket: this.bucket(), Key: key }), { abortSignal }));
       return { existe: true, tamanho: resposta.ContentLength ?? null, contentType: resposta.ContentType ?? null, ...(resposta.ETag ? { etag: resposta.ETag } : {}) };
@@ -55,6 +63,7 @@ export class R2PresignerProvider implements MediaStorage {
   }
 
   async lerPrimeirosBytes(key: string, quantidade: number): Promise<Uint8Array | null> {
+    this.exigirNoEscopo(key);
     try {
       return await this.enviar(async (abortSignal) => {
         const resposta = await this.obterCliente().send(new GetObjectCommand({ Bucket: this.bucket(), Key: key, Range: `bytes=0-${quantidade - 1}` }), { abortSignal });
@@ -76,6 +85,7 @@ export class R2PresignerProvider implements MediaStorage {
    * `tamanhoMaximo` é recusado ANTES de ler o corpo; o corpo é lido dentro da tentativa (mesmo prazo).
    */
   async lerObjeto(key: string, { tamanhoMaximo, ifMatch }: LerObjetoOpcoes): Promise<LeituraObjeto> {
+    this.exigirNoEscopo(key);
     try {
       return await this.enviar(async (abortSignal): Promise<LeituraObjeto> => {
         const resposta = await this.obterCliente().send(new GetObjectCommand({ Bucket: this.bucket(), Key: key, ...(ifMatch ? { IfMatch: ifMatch } : {}) }), { abortSignal });
@@ -105,6 +115,7 @@ export class R2PresignerProvider implements MediaStorage {
    * o S3/R2 substitui o objeto, nunca cria um segundo.
    */
   async gravarObjeto(key: string, bytes: Uint8Array, { contentType, cacheControl }: GravarObjetoOpcoes): Promise<void> {
+    this.exigirNoEscopo(key);
     try {
       await this.enviar((abortSignal) =>
         this.obterCliente().send(
@@ -118,11 +129,46 @@ export class R2PresignerProvider implements MediaStorage {
   }
 
   async excluirObjeto(key: string): Promise<void> {
+    this.exigirNoEscopo(key);
     try {
       await this.enviar((abortSignal) => this.obterCliente().send(new DeleteObjectCommand({ Bucket: this.bucket(), Key: key }), { abortSignal }));
     } catch (erro) {
       throw this.indisponivel("excluir objeto", erro);
     }
+  }
+
+  /**
+   * Fase 7.6.2 — `ListObjectsV2` paginado sob `prefixo`. Exige um prefixo de ambiente CONFIGURADO e um `prefixo` dentro
+   * dele terminado em `/` (nunca a raiz do bucket nem a produção). Cada chave devolvida é conferida de novo.
+   */
+  async listarObjetos(prefixo: string): Promise<string[]> {
+    const chaves = this.chaves();
+    if (!chaves.prefixoDeListagemPermitido(prefixo)) {
+      throw new ChaveR2ForaDoEscopoError("Listagem recusada: exige R2_KEY_PREFIX configurado e um prefixo dentro dele terminado em \"/\".");
+    }
+    const encontradas: string[] = [];
+    let continuacao: string | undefined;
+    try {
+      do {
+        const pagina = await this.enviar((abortSignal) =>
+          this.obterCliente().send(new ListObjectsV2Command({ Bucket: this.bucket(), Prefix: prefixo, ContinuationToken: continuacao }), { abortSignal }),
+        );
+        for (const objeto of pagina.Contents ?? []) if (objeto.Key) encontradas.push(objeto.Key);
+        continuacao = pagina.IsTruncated ? pagina.NextContinuationToken : undefined;
+      } while (continuacao);
+    } catch (erro) {
+      throw this.indisponivel("listar objetos", erro);
+    }
+    return encontradas.filter((chave) => chave.startsWith(prefixo) && chaves.noEscopo(chave));
+  }
+
+  /** Fase 7.6.2 — resolvedor de chaves do ambiente (prefixo de `storage.prefixoChaves`). */
+  chaves(): ChavesR2 {
+    return chavesDaConfiguracao(this.configService);
+  }
+
+  private exigirNoEscopo(key: string): void {
+    this.chaves().exigirNoEscopo(key);
   }
 
   /** Fase 60.4.1 — timeouts e tentativas efetivos (configurados ou os padrões do projeto). */

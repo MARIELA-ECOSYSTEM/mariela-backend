@@ -1,5 +1,6 @@
 import { Transform, Type, plainToInstance, type TransformFnParams } from "class-transformer";
 import { IsIn, IsInt, IsIP, IsOptional, IsString, Matches, Max, Min, ValidateIf, validateSync } from "class-validator";
+import { normalizarPrefixoChaves } from "../modules/media/chaves-r2.js";
 import { LIMITES_TRANSPORTE_R2 } from "../modules/media/media.constants.js";
 import { lerOrigensCors, motivoOrigemCorsInvalida } from "./cors.config.js";
 
@@ -171,6 +172,15 @@ class EnvironmentVariables {
     message: "R2_PUBLIC_BASE_URL deve ser uma URL http(s) sem query string (ex.: https://midia.exemplo.com).",
   })
   R2_PUBLIC_BASE_URL = "";
+
+  /**
+   * Fase 7.6.2 — prefixo de AMBIENTE das chaves no R2 (ex.: `homologacao-fase76`). Opcional: ausente/vazio mantém as
+   * chaves de produção exatamente como antes. O formato é validado em `validarPrefixoChavesR2` (mesma regra de
+   * `normalizarPrefixoChaves`): um valor inválido impede o boot.
+   */
+  @IsOptional()
+  @IsString()
+  R2_KEY_PREFIX = "";
 
   /**
    * Fase 60.4.1 — transporte das chamadas de rede ao R2 (padrões em `TRANSPORTE_R2_PADRAO`). Opcionais; quando
@@ -351,6 +361,15 @@ function validarSegredoRecuperacao(env: EnvironmentVariables): void {
   }
 }
 
+/** Fase 7.6.2 — `R2_KEY_PREFIX` precisa estar normalizado e ser seguro (sem `..`, barras duplicadas etc.). */
+function validarPrefixoChavesR2(env: EnvironmentVariables): void {
+  try {
+    normalizarPrefixoChaves(env.R2_KEY_PREFIX);
+  } catch (erro) {
+    throw new Error(`Configuração de ambiente inválida: ${erro instanceof Error ? erro.message : String(erro)}`);
+  }
+}
+
 /**
  * Fase 58 — cada origem de `CORS_ORIGINS` precisa ser exata (ver
  * `motivoOrigemCorsInvalida`): um curinga, um caminho ou uma barra final nunca
@@ -386,6 +405,7 @@ export function validateEnv(config: Record<string, unknown>): EnvironmentVariabl
 
   validarOrigensCors(validado);
   validarSegredoRecuperacao(validado);
+  validarPrefixoChavesR2(validado);
 
   if (validado.NODE_ENV === Ambiente.Production) {
     validarBancoDeProducao(validado);

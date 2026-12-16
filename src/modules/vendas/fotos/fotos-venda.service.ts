@@ -3,8 +3,8 @@ import { ConfigService } from "@nestjs/config";
 import { InjectModel } from "@nestjs/mongoose";
 import { Types, type Model } from "mongoose";
 import type { Configuration } from "../../../config/configuration.js";
-import { exigirBaseUrlPublica } from "../../media/media-config.util.js";
-import { CACHE_CONTROL_SNAPSHOT_VENDA, MEDIA_STORAGE, PREFIXO_CHAVE_SNAPSHOTS_VENDA, TAMANHO_MAXIMO_BYTES } from "../../media/media.constants.js";
+import { chavesDaConfiguracao, exigirBaseUrlPublica } from "../../media/media-config.util.js";
+import { CACHE_CONTROL_SNAPSHOT_VENDA, MEDIA_STORAGE, TAMANHO_MAXIMO_BYTES } from "../../media/media.constants.js";
 import type { LeituraObjeto, MediaStorage } from "../../media/media.types.js";
 import { Venda, type FotoSnapshotItem, type VendaDocument } from "../schemas/venda.schema.js";
 import { FOTO_VENDA, reduzirFotoParaVenda, type FotoReduzida } from "./reduzir-foto-venda.js";
@@ -181,12 +181,16 @@ export class FotosVendaService implements OnApplicationBootstrap, OnModuleDestro
   }
 
   private async gerarItemInterno(vendaId: string, itemId: string, origemChave: string): Promise<DesfechoFotoVenda> {
-    const chave = `${PREFIXO_CHAVE_SNAPSHOTS_VENDA}/${vendaId}/${itemId}.${FOTO_VENDA.extensao}`;
+    // Fase 7.6.2 — mesma resolução de chaves da galeria: sob o prefixo de ambiente (`R2_KEY_PREFIX`), se houver.
+    const chaves = chavesDaConfiguracao(this.configService);
+    const chave = chaves.chaveDaFotoDaVenda(vendaId, itemId, FOTO_VENDA.extensao);
     // Item já gerado (ou falho de vez, ou com outra origem): nada a fazer — nem leitura nem regravação no R2.
     const atual = await this.lerSnapshot(vendaId, itemId);
     if (atual?.estado !== "pendente" || atual.origemChave !== origemChave) return "ignorada";
     try {
       const { storage, baseUrl } = this.storageConfigurado();
+      // A origem precisa estar no escopo do ambiente: fora dele, nada é lido (falha definitiva, nunca retentada).
+      if (!chaves.noEscopo(origemChave)) throw new FalhaFotoVenda("origem_fora_do_escopo", true);
       const original = await this.lerOriginal(storage, origemChave);
       let reduzida: FotoReduzida;
       try {

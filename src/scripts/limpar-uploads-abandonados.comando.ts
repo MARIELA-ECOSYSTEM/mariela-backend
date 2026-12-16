@@ -5,6 +5,7 @@ import { getConnectionToken } from "@nestjs/mongoose";
 import type { Connection } from "mongoose";
 import type { Configuration, StorageConfig } from "../config/configuration.js";
 import type { MediaStorage } from "../modules/media/media.types.js";
+import { ChavesR2, normalizarPrefixoChaves } from "../modules/media/chaves-r2.js";
 import { R2PresignerProvider } from "../modules/media/providers/r2-presigner.provider.js";
 import {
   analisarUri,
@@ -178,23 +179,29 @@ export interface ContextoLimpeza {
   >;
   /** `null` = storage não configurado (só possível no dry-run): objetos ficam "não verificados". */
   storage: Pick<MediaStorage, "inspecionarObjeto" | "excluirObjeto"> | null;
+  /** Fase 7.6.2 — resolvedor de chaves do ambiente (`R2_KEY_PREFIX`); ausente = produção (chaves como antes). */
+  chaves?: ChavesR2;
   conexao: Connection;
   fechar(): Promise<void>;
 }
 
-export type AbrirContexto = (uri: string, r2: ConfigR2 | null) => Promise<ContextoLimpeza>;
+export type AbrirContexto = (uri: string, r2: ConfigR2 | null, prefixoChaves?: string) => Promise<ContextoLimpeza>;
 
-/** Storage R2 real a partir da configuração validada (as credenciais nunca passam pelo relatório). */
-export function criarStorageR2(r2: ConfigR2): MediaStorage {
-  return new R2PresignerProvider(new ConfigService<Configuration>({ storage: { r2 } }));
+/**
+ * Storage R2 real a partir da configuração validada (as credenciais nunca passam pelo relatório). Fase 7.6.2: com o
+ * prefixo de ambiente, o provider recusa qualquer chave fora dele.
+ */
+export function criarStorageR2(r2: ConfigR2, prefixoChaves = ""): MediaStorage {
+  return new R2PresignerProvider(new ConfigService<Configuration>({ storage: { r2, prefixoChaves: normalizarPrefixoChaves(prefixoChaves) } }));
 }
 
 export function criarAbridorDeContexto(opcoes: { aoConectar?: (conexao: Connection) => void } = {}): AbrirContexto {
-  return async (uri, r2) => {
+  return async (uri, r2, prefixoChaves = "") => {
     const app = await NestFactory.createApplicationContext(ComandoLimpezaUploadsModule.paraUri(uri, opcoes.aoConectar), { logger: false });
     return {
       leitor: app.get(LeitorLimpezaUploads),
-      storage: r2 ? criarStorageR2(r2) : null,
+      storage: r2 ? criarStorageR2(r2, prefixoChaves) : null,
+      chaves: new ChavesR2(prefixoChaves),
       conexao: app.get<Connection>(getConnectionToken()),
       fechar: () => app.close(),
     };
@@ -207,6 +214,8 @@ export interface DependenciasComando {
   argv: readonly string[];
   uri: string | undefined;
   r2: ConfigR2 | null;
+  /** Fase 7.6.2 — `R2_KEY_PREFIX` (bruto); ausente/vazio = produção. Inválido → o comando recusa antes de conectar. */
+  prefixoChaves?: string;
   escrever: (linha: string) => void;
   abrirContexto: AbrirContexto;
   execucao: AmbienteDeExecucao;
@@ -278,6 +287,10 @@ async function processarRegistro(contexto: ContextoLimpeza, registro: RegistroUp
   });
   const { leitor } = contexto;
   const uploadId = registro._id;
+  // Fase 7.6.2 — só chaves da galeria do próprio produto, dentro do prefixo de ambiente: nada fora disso é tocado.
+  if (!(contexto.chaves ?? new ChavesR2()).pertenceAoProduto(registro.chave, String(registro.produtoId))) {
+    return resultado("chave_fora_do_produto", "a chave não pertence ao produto do registro (ou ao prefixo do ambiente): nada excluído (análise manual)");
+  }
 
   /** Produto e referências (lidos depois da reserva no apply, e de novo imediatamente antes da exclusão). */
   async function verificarReferencias(): Promise<{ impedimento: ResultadoRegistro | null; nota: string }> {
@@ -380,7 +393,7 @@ async function processarRegistro(contexto: ContextoLimpeza, registro: RegistroUp
 
 /**
  * Fase 7 — conclui (ou prevê) a exclusão do arquivo de um registro `removido`. Nunca lança. Recusa chave que não
- * esteja sob `products/{produtoId}/` e preserva o arquivo se algum produto ainda referenciar a mídia.
+ * esteja sob `[prefixo/]products/{produtoId}/` (Fase 7.6.2) e preserva o arquivo se algum produto ainda referenciar a mídia.
  */
 async function processarExclusaoPendente(contexto: ContextoLimpeza, registro: RegistroUpload, execucao: ExecucaoAutorizada, agora: Date): Promise<ResultadoRegistro> {
   const resultado = (desfecho: Desfecho, detalhe: string, objetoExistia: boolean | null = null, excluido = false): ResultadoRegistro => ({
@@ -391,8 +404,8 @@ async function processarExclusaoPendente(contexto: ContextoLimpeza, registro: Re
     recuperado: false,
     detalhe: `[exclusão pendente] ${detalhe}`,
   });
-  if (!registro.chave.startsWith(`products/${String(registro.produtoId)}/`)) {
-    return resultado("chave_fora_do_produto", "a chave não pertence ao produto do registro: nada excluído (análise manual)");
+  if (!(contexto.chaves ?? new ChavesR2()).pertenceAoProduto(registro.chave, String(registro.produtoId))) {
+    return resultado("chave_fora_do_produto", "a chave não pertence ao produto do registro (ou ao prefixo do ambiente): nada excluído (análise manual)");
   }
   try {
     const referencia = await contexto.leitor.buscarReferencia(registro._id, registro.chave, false);
@@ -482,6 +495,13 @@ export async function executarComando(dependencias: DependenciasComando): Promis
     escrever(USO);
     return CODIGOS_DE_SAIDA.recusado;
   }
+  let prefixoChaves: string;
+  try {
+    prefixoChaves = normalizarPrefixoChaves(dependencias.prefixoChaves);
+  } catch (erro) {
+    dependencias.escrever(`ERRO: ${erro instanceof Error ? erro.message : String(erro)}`);
+    return CODIGOS_DE_SAIDA.recusado;
+  }
   const autorizacao = validarAmbiente(argumentos.valor, dependencias.uri, dependencias.r2);
   if (!autorizacao.ok) {
     escrever(`ERRO: ${autorizacao.erro}`);
@@ -497,7 +517,7 @@ export async function executarComando(dependencias: DependenciasComando): Promis
 
   let contexto: ContextoLimpeza | null = null;
   try {
-    contexto = await dependencias.abrirContexto(execucao.uri, dependencias.r2);
+    contexto = await dependencias.abrirContexto(execucao.uri, dependencias.r2, prefixoChaves);
     if (contexto.conexao.name !== execucao.banco) {
       escrever(`ERRO: a conexão aberta não aponta para "${execucao.banco}" — operação abortada antes de qualquer consulta.`);
       return CODIGOS_DE_SAIDA.falha;

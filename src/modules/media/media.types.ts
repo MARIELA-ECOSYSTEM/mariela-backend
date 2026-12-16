@@ -53,6 +53,11 @@ export interface MediaStorage {
    * substituição e pela retomada de exclusões pendentes; antes era só da limpeza de uploads abandonados.
    */
   excluirObjeto(key: string): Promise<void>;
+  /**
+   * Fase 7.6.2 — chaves de TODOS os objetos sob `prefixo` (paginado até o fim). Usado só pela limpeza de objetos
+   * sintéticos de um ambiente (`midias:limpar-prefixo`); o prefixo precisa estar no escopo do ambiente e nunca vazio.
+   */
+  listarObjetos?(prefixo: string): Promise<string[]>;
 }
 
 /** Contrato de resposta de `POST /produtos/:id/midias/uploads` (Fase 60.1). Sem URL pública: a mídia só existe depois da confirmação. */

@@ -1,6 +1,7 @@
 import type { ConfigService } from "@nestjs/config";
 import { ApiException } from "../../common/exceptions/api.exception.js";
 import type { Configuration } from "../../config/configuration.js";
+import { ChavesR2 } from "./chaves-r2.js";
 
 const VARIAVEIS_R2: Record<"accountId" | "accessKeyId" | "secretAccessKey" | "bucketName" | "publicBaseUrl", string> = {
   accountId: "R2_ACCOUNT_ID",
@@ -23,4 +24,12 @@ export function exigirBaseUrlPublica(configService: ConfigService<Configuration>
     );
   }
   return r2.publicBaseUrl;
+}
+
+/**
+ * Fase 7.6.2 — resolvedor de chaves do ambiente (prefixo `R2_KEY_PREFIX` já validado no boot). Sem `ConfigService` ou
+ * sem prefixo: produção (chaves como antes).
+ */
+export function chavesDaConfiguracao(configService?: ConfigService<Configuration> | null): ChavesR2 {
+  return new ChavesR2(configService?.get("storage", { infer: true })?.prefixoChaves ?? "");
 }
