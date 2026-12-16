@@ -4,6 +4,7 @@ import { NestFactory } from "@nestjs/core";
 import { getConnectionToken } from "@nestjs/mongoose";
 import type { NestExpressApplication } from "@nestjs/platform-express";
 import { DocumentBuilder, SwaggerModule } from "@nestjs/swagger";
+import { readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import type { Connection } from "mongoose";
 import { AppModule } from "../../app.module.js";
@@ -71,6 +72,49 @@ describe("HTTP — autenticação e proteção de rotas (integração — servid
   it("GET /health responde 200 sem token", async () => {
     const resposta = await fetch(`${baseUrl}/health`);
     expect(resposta.status).toBe(200);
+  });
+
+  describe("Fase 8.1 (DT-06) — GET /health com versão e commit", () => {
+    const versaoDoPackage = (JSON.parse(readFileSync(new URL("../../../package.json", import.meta.url), "utf8")) as { version: string }).version;
+    type CorpoSaude = { data: Record<string, unknown> };
+
+    async function saude(): Promise<CorpoSaude["data"]> {
+      const resposta = await fetch(`${baseUrl}/health`);
+      expect(resposta.status).toBe(200);
+      return ((await resposta.json()) as CorpoSaude).data;
+    }
+
+    it("sem RENDER_GIT_COMMIT: versao do package.json e commit null; nenhuma outra chave nova", async () => {
+      const anterior = process.env["RENDER_GIT_COMMIT"];
+      delete process.env["RENDER_GIT_COMMIT"];
+      try {
+        const corpo = await saude();
+        expect(corpo["versao"]).toBe(versaoDoPackage);
+        expect(corpo["commit"]).toBeNull();
+        expect(Object.keys(corpo).sort()).toEqual(["commit", "database", "status", "timestamp", "uptime", "versao"]);
+      } finally {
+        if (anterior !== undefined) process.env["RENDER_GIT_COMMIT"] = anterior;
+      }
+    });
+
+    it("com RENDER_GIT_COMMIT (SHA): commit em minúsculas; valor fora do formato vira null; nada mais do ambiente aparece", async () => {
+      const anterior = process.env["RENDER_GIT_COMMIT"];
+      try {
+        process.env["RENDER_GIT_COMMIT"] = "CA6FFC93D9A24C8B6C6E3BB5658F79067F09078E";
+        const comCommit = await saude();
+        expect(comCommit["commit"]).toBe("ca6ffc93d9a24c8b6c6e3bb5658f79067f09078e");
+        expect(comCommit["versao"]).toBe(versaoDoPackage);
+
+        process.env["RENDER_GIT_COMMIT"] = "mongodb://usuario:senha@host/db";
+        const invalido = await saude();
+        expect(invalido["commit"]).toBeNull();
+        const texto = JSON.stringify(invalido);
+        for (const proibido of ["mongodb://", "senha", "JWT", process.env["JWT_ACCESS_SECRET"] ?? "<sem-segredo>"]) expect(texto).not.toContain(proibido);
+      } finally {
+        if (anterior === undefined) delete process.env["RENDER_GIT_COMMIT"];
+        else process.env["RENDER_GIT_COMMIT"] = anterior;
+      }
+    });
   });
 
   it("GET /api/v1/produtos SEM token retorna 401 no envelope de erro", async () => {

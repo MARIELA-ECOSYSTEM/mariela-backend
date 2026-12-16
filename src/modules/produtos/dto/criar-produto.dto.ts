@@ -7,6 +7,7 @@ import {
   IsOptional,
   IsPositive,
   IsString,
+  IsUUID,
   MaxLength,
 } from "class-validator";
 
@@ -65,4 +66,13 @@ export class CriarProdutoDto {
   @Type(() => Boolean)
   @IsBoolean()
   ehNovidade?: boolean;
+
+  @ApiPropertyOptional({
+    example: "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+    description:
+      "Fase 8.1 — chave de idempotência OPCIONAL (UUID gerado pelo cliente). Repetir a MESMA chave com o MESMO conteúdo devolve o produto já criado, sem duplicar; com conteúdo diferente responde 409 IDEMPOTENCY_KEY_CONFLICT.",
+  })
+  @IsOptional()
+  @IsUUID("all", { message: "idempotencyKey deve ser um UUID." })
+  idempotencyKey?: string;
 }

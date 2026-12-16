@@ -326,6 +326,87 @@ describe("HTTP — Produtos (integração — servidor real)", () => {
       const bruto = await connection.collection("produtos").findOne({ codProduto: produto.codProduto });
       expect(bruto?.["excluidoEm"]).not.toBeNull();
     });
+
+    it("Fase 8.1 (DT-01) — com saldo: 409 PRODUCT_HAS_STOCK no envelope padrão (campo produtoId); o produto continua ativo", async () => {
+      const produto = await criarProdutoViaHttp();
+      const variante = await adicionarVarianteViaHttp(produto.id);
+      const tamanho = await fetch(`${baseUrl}/api/v1/produtos/${produto.id}/variantes/${variante.id}/tamanhos`, {
+        method: "POST",
+        headers: jsonHeaders(adminAccessToken),
+        body: JSON.stringify({ tamanho: "M", quantidade: 4 }),
+      });
+      expect(tamanho.status).toBe(201);
+
+      const resposta = await fetch(`${baseUrl}/api/v1/produtos/${produto.id}`, { method: "DELETE", headers: jsonHeaders(adminAccessToken) });
+      expect(resposta.status).toBe(409);
+      const corpo = (await resposta.json()) as { statusCode: number; code: string; message: string; errors: { field: string; message: string }[] };
+      expect(corpo).toMatchObject({ statusCode: 409, code: "PRODUCT_HAS_STOCK" });
+      expect(corpo.message).toContain("4 peça(s)");
+      expect(corpo.errors).toEqual([{ field: "produtoId", message: corpo.message }]);
+
+      const detalhe = await fetch(`${baseUrl}/api/v1/produtos/${produto.id}`, { headers: jsonHeaders(adminAccessToken) });
+      expect(detalhe.status).toBe(200);
+      const bruto = await connection.collection("produtos").findOne({ codProduto: produto.codProduto });
+      expect(bruto?.["excluidoEm"]).toBeNull();
+    });
+  });
+
+  describe("Fase 8.1 (DT-02) — POST /produtos com idempotencyKey", () => {
+    async function postar(corpo: Record<string, unknown>) {
+      const resposta = await fetch(`${baseUrl}/api/v1/produtos`, { method: "POST", headers: jsonHeaders(adminAccessToken), body: JSON.stringify(corpo) });
+      return { status: resposta.status, corpo: (await resposta.json()) as Record<string, unknown> & { data?: Record<string, unknown>; code?: string } };
+    }
+
+    it("repetição com a mesma chave e o mesmo corpo: 201 com o MESMO produto, um só documento; chave fora da resposta", async () => {
+      const chave = crypto.randomUUID();
+      const corpo = payloadProduto({ idempotencyKey: chave });
+      const primeira = await postar(corpo);
+      const segunda = await postar(corpo);
+      expect(primeira.status).toBe(201);
+      expect(segunda.status).toBe(201);
+      expect(segunda.corpo.data?.["id"]).toBe(primeira.corpo.data?.["id"]);
+      expect(segunda.corpo.data?.["codProduto"]).toBe(primeira.corpo.data?.["codProduto"]);
+      expect(primeira.corpo.data).not.toHaveProperty("idempotencyKey");
+      expect(primeira.corpo.data).not.toHaveProperty("idempotencyAssinatura");
+      expect(await connection.collection("produtos").countDocuments({ idempotencyKey: chave })).toBe(1);
+    });
+
+    it("mesma chave com corpo diferente: 409 IDEMPOTENCY_KEY_CONFLICT", async () => {
+      const chave = crypto.randomUUID();
+      const corpo = payloadProduto({ idempotencyKey: chave });
+      expect((await postar(corpo)).status).toBe(201);
+      const conflito = await postar({ ...corpo, precoVenda: 150 });
+      expect(conflito.status).toBe(409);
+      expect(conflito.corpo["code"]).toBe("IDEMPOTENCY_KEY_CONFLICT");
+    });
+
+    it("requisições HTTP simultâneas com a mesma chave: todas 201, um só produto", async () => {
+      const chave = crypto.randomUUID();
+      const corpo = payloadProduto({ idempotencyKey: chave });
+      const respostas = await Promise.all(Array.from({ length: 4 }, () => postar(corpo)));
+      expect(respostas.map((r) => r.status)).toEqual([201, 201, 201, 201]);
+      expect(new Set(respostas.map((r) => r.corpo.data?.["id"])).size).toBe(1);
+      expect(await connection.collection("produtos").countDocuments({ idempotencyKey: chave })).toBe(1);
+    });
+
+    it("chave que não é UUID: 400 VALIDATION_ERROR no campo idempotencyKey; nada criado", async () => {
+      const nome = `Chave inválida ${Date.now()}`;
+      const resposta = await postar(payloadProduto({ nome, idempotencyKey: "nao-e-uuid" }));
+      expect(resposta.status).toBe(400);
+      expect(resposta.corpo["code"]).toBe("VALIDATION_ERROR");
+      expect(JSON.stringify(resposta.corpo["errors"])).toContain("idempotencyKey");
+      expect(await connection.collection("produtos").countDocuments({ nome })).toBe(0);
+    });
+
+    it("PUT /produtos/:id não aceita idempotencyKey (400 pelo whitelist) — a chave só existe na criação", async () => {
+      const produto = await criarProdutoViaHttp();
+      const resposta = await fetch(`${baseUrl}/api/v1/produtos/${produto.id}`, {
+        method: "PUT",
+        headers: jsonHeaders(adminAccessToken),
+        body: JSON.stringify(payloadProduto({ idempotencyKey: crypto.randomUUID() })),
+      });
+      expect(resposta.status).toBe(400);
+    });
   });
 
   describe("PATCH /produtos/:id/novidade", () => {

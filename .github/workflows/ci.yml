@@ -27,8 +27,13 @@ jobs:
     # em replica set. Um contêiner de serviço do GitHub Actions não aceita
     # argumentos de comando (`--replSet`), por isso o MongoDB é iniciado por
     # um passo explícito (ver "MongoDB 7 — replica set de 1 nó"). O membro é
-    # anunciado como `127.0.0.1:27017`: alcançável pelo processo de testes no
+    # anunciado como `127.0.0.1:27018`: alcançável pelo processo de testes no
     # runner (porta publicada) e pelo próprio mongod dentro do contêiner.
+    #
+    # Fase 8.1 (DT-05) — porta 27018, não 27017: a guarda dos testes
+    # (`src/test-utils/destino-mongo-teste.ts`) recusa a 27017 em QUALQUER
+    # ambiente (é a porta da instância local com dados reais). O mongod do
+    # contêiner escuta e se anuncia na 27018, publicada só em 127.0.0.1.
 
     # Etapa 25 — TODOS os valores abaixo são fictícios, existem só para
     # satisfazer `validateEnv` (src/config/env.validation.ts) dentro do
@@ -42,17 +47,17 @@ jobs:
       # Fase 60.4.3.4.14 — `replicaSet=rs0`: o driver descobre a topologia de
       # replica set (sessões, transações, retryable writes) em vez de tratar o
       # nó como standalone. Sem `directConnection=true` de propósito.
-      MONGODB_URI: mongodb://127.0.0.1:27017/mariela_test?replicaSet=rs0
-      MONGODB_URI_TESTE: mongodb://127.0.0.1:27017/mariela_test?replicaSet=rs0
+      MONGODB_URI: mongodb://127.0.0.1:27018/mariela_test?replicaSet=rs0
+      MONGODB_URI_TESTE: mongodb://127.0.0.1:27018/mariela_test?replicaSet=rs0
       # Banco DESCARTÁVEL exclusivo da prova de transação (passo "Prova de
       # transação"); apagado pelo próprio verificador ao final.
-      MONGODB_URI_PROVA_TRANSACAO: mongodb://127.0.0.1:27017/mariela_ci_prova_transacao?replicaSet=rs0
+      MONGODB_URI_PROVA_TRANSACAO: mongodb://127.0.0.1:27018/mariela_ci_prova_transacao?replicaSet=rs0
       # Fase 60.4.3.4.15 (F04) — liga a suíte de integridade venda × estoque
       # (`vendas-integridade-estoque.caracterizacao.spec.ts`, T1/T3/T5/T7/
       # T10a/T10b), que sem esta variável fica "skip". Banco EXCLUSIVO e
       # descartável no replica set local do runner (o próprio teste limpa as
       # coleções dele); nunca um banco do Atlas.
-      MONGODB_URI_E2E_F04: mongodb://127.0.0.1:27017/mariela_e2e_f04?replicaSet=rs0
+      MONGODB_URI_E2E_F04: mongodb://127.0.0.1:27018/mariela_e2e_f04?replicaSet=rs0
       JWT_ACCESS_SECRET: ci-fake-jwt-access-secret-nunca-usar-fora-do-runner
       JWT_REFRESH_SECRET: ci-fake-jwt-refresh-secret-nunca-usar-fora-do-runner
       PDV_JWT_ACCESS_SECRET: ci-fake-pdv-access-secret-nunca-usar-fora-do-runner
@@ -73,11 +78,11 @@ jobs:
       - name: MongoDB 7 — replica set de 1 nó
         run: |
           set -euo pipefail
-          docker run -d --name mongodb -p 127.0.0.1:27017:27017 mongo:7 --replSet rs0 --bind_ip_all
+          docker run -d --name mongodb -p 127.0.0.1:27018:27018 mongo:7 --replSet rs0 --bind_ip_all --port 27018
 
           esperar() { # $1 descrição, $2 comando mongosh que imprime "true" quando pronto
             for tentativa in $(seq 1 60); do
-              if [ "$(docker exec mongodb mongosh --quiet --eval "$2" 2>/dev/null || true)" = "true" ]; then
+              if [ "$(docker exec mongodb mongosh --quiet --port 27018 --eval "$2" 2>/dev/null || true)" = "true" ]; then
                 echo "$1: pronto (tentativa $tentativa)"; return 0
               fi
               sleep 2
@@ -86,15 +91,15 @@ jobs:
           }
 
           esperar "ping" 'db.adminCommand({ ping: 1 }).ok === 1'
-          docker exec mongodb mongosh --quiet --eval 'printjson(rs.initiate({ _id: "rs0", members: [{ _id: 0, host: "127.0.0.1:27017" }] }))'
+          docker exec mongodb mongosh --quiet --port 27018 --eval 'printjson(rs.initiate({ _id: "rs0", members: [{ _id: 0, host: "127.0.0.1:27018" }] }))'
           esperar "primário gravável" 'db.hello().isWritablePrimary === true'
 
           # Validação explícita do replica set (falha o passo se algo divergir).
-          docker exec mongodb mongosh --quiet --eval '
+          docker exec mongodb mongosh --quiet --port 27018 --eval '
             const s = rs.status();
             const h = db.hello();
             print(`setName=${h.setName} isWritablePrimary=${h.isWritablePrimary} membros=${s.members.length} estado=${s.members[0].stateStr} host=${s.members[0].name}`);
-            if (s.ok !== 1 || h.setName !== "rs0" || h.isWritablePrimary !== true || s.members.length !== 1 || s.members[0].stateStr !== "PRIMARY" || s.members[0].name !== "127.0.0.1:27017") {
+            if (s.ok !== 1 || h.setName !== "rs0" || h.isWritablePrimary !== true || s.members.length !== 1 || s.members[0].stateStr !== "PRIMARY" || s.members[0].name !== "127.0.0.1:27018") {
               throw new Error("replica set fora do estado esperado");
             }'
 

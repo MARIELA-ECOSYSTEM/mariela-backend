@@ -1,7 +1,9 @@
 import { Injectable, type OnModuleInit } from "@nestjs/common";
 import { InjectConnection, InjectModel } from "@nestjs/mongoose";
-import type { ClientSession, Connection, Model } from "mongoose";
+import { Types, type ClientSession, type Connection, type Model } from "mongoose";
 import { ApiException } from "../../common/exceptions/api.exception.js";
+import type { ApiMeta } from "../../common/types/api-response.interface.js";
+import { inicioDoDiaNoFuso, somarDias, type DataCivil } from "../../common/utils/data-brasilia.util.js";
 import { executarEmTransacao } from "../../database/transacao.util.js";
 import { ProdutosRepository } from "../produtos/produtos.repository.js";
 import { ProdutosService } from "../produtos/produtos.service.js";
@@ -10,6 +12,7 @@ import { urlCapaDoProduto, urlsImagensDoProduto } from "../produtos/utils/midias
 import { normalizarTamanho } from "../produtos/utils/normalizacao.util.js";
 import type { EntradaEstoqueDto } from "./dto/entrada-estoque.dto.js";
 import type { ListarEstoqueQueryDto } from "./dto/listar-estoque-query.dto.js";
+import type { ListarMovimentacoesQueryDto } from "./dto/listar-movimentacoes-query.dto.js";
 import type { SaidaEstoqueDto } from "./dto/saida-estoque.dto.js";
 import { registrarMovimentacaoEstoque } from "./registrar-movimentacao-estoque.js";
 import {
@@ -51,6 +54,31 @@ export interface MovimentacaoAplicada {
 const MENSAGEM_CHAVE_REUSADA =
   "Esta idempotencyKey já foi usada para uma movimentação de estoque diferente. Gere uma nova chave para esta operação.";
 
+/**
+ * Fase 8.1 (F-05) — uma linha do histórico de estoque, como a API devolve. Só campos que o ledger grava; a chave e a
+ * assinatura de idempotência (internas) nunca saem. `motivo`/`usuarioId`/`vendaId` podem ser `null`.
+ */
+export interface MovimentacaoEstoqueResumo {
+  id: string;
+  produtoId: string;
+  varianteId: string;
+  tamanhoId: string;
+  tipo: TipoMovimentacaoEstoque;
+  quantidade: number;
+  saldoResultante: number;
+  motivo: string | null;
+  usuarioId: string | null;
+  origem: OrigemMovimentacaoEstoque;
+  vendaId: string | null;
+  /** ISO 8601 (UTC). */
+  criadoEm: string;
+}
+
+export interface PaginaMovimentacoes {
+  data: MovimentacaoEstoqueResumo[];
+  meta: ApiMeta;
+}
+
 /** Espelha `ResumoEstoqueProduto` (`src/types/estoque.ts`) — a tela de Estoque não vê o produto inteiro. */
 export interface ResumoEstoqueProduto {
   produtoId: string;
@@ -88,6 +116,47 @@ export class EstoqueService implements OnModuleInit {
    */
   async onModuleInit(): Promise<void> {
     await this.movimentacaoModel.init();
+  }
+
+  /**
+   * Fase 8.1 (F-05) — histórico do ledger `movimentacoes_estoque`, SOMENTE LEITURA (nenhuma escrita, nenhuma
+   * reconstrução: só devolve o que foi gravado). Filtros combinados com E; ordem decrescente por `criadoEm` e, no
+   * empate, por `_id` (ordem estável entre páginas). `de`/`ate` são dias civis de Brasília, inclusivos.
+   */
+  async listarMovimentacoes(query: ListarMovimentacoesQueryDto): Promise<PaginaMovimentacoes> {
+    const filtro: Record<string, unknown> = {};
+    if (query.produtoId) filtro["produtoId"] = new Types.ObjectId(query.produtoId);
+    if (query.varianteId) filtro["varianteId"] = query.varianteId;
+    if (query.tamanhoId) filtro["tamanhoId"] = query.tamanhoId;
+    if (query.tipo) filtro["tipo"] = query.tipo;
+
+    const inicio = query.de ? dataDoFiltro(query.de, "de") : null;
+    const fimInclusivo = query.ate ? dataDoFiltro(query.ate, "ate") : null;
+    if (inicio && fimInclusivo && compararDatas(inicio, fimInclusivo) > 0) {
+      throw ApiException.validation("Dados inválidos.", [{ field: "ate", message: "A data final deve ser igual ou posterior à data inicial." }]);
+    }
+    if (inicio || fimInclusivo) {
+      const periodo: Record<string, Date> = {};
+      if (inicio) periodo["$gte"] = inicioDoDiaNoFuso(inicio);
+      if (fimInclusivo) periodo["$lt"] = inicioDoDiaNoFuso(somarDias(fimInclusivo, 1));
+      filtro["criadoEm"] = periodo;
+    }
+
+    const [linhas, total] = await Promise.all([
+      this.movimentacaoModel
+        .find(filtro)
+        .sort({ criadoEm: -1, _id: -1 })
+        .skip((query.page - 1) * query.limit)
+        .limit(query.limit)
+        .lean<LinhaDoLedger[]>()
+        .exec(),
+      this.movimentacaoModel.countDocuments(filtro).exec(),
+    ]);
+
+    return {
+      data: linhas.map(mapearMovimentacao),
+      meta: { total, page: query.page, limit: query.limit, totalPages: Math.max(1, Math.ceil(total / query.limit)) },
+    };
   }
 
   async listar(query: ListarEstoqueQueryDto): Promise<ResumoEstoqueProduto[]> {
@@ -260,6 +329,54 @@ function ehChaveDeIdempotenciaDuplicada(erro: unknown): boolean {
   const keyPattern = (erro as { keyPattern?: Record<string, unknown> }).keyPattern;
   if (keyPattern) return "idempotencyKey" in keyPattern;
   return String((erro as { message?: unknown }).message ?? "").includes("idempotencyKey");
+}
+
+/** Documento cru do ledger (`lean`). `origem` pode faltar nos registros anteriores à F04 (lidos como `manual`). */
+interface LinhaDoLedger {
+  _id: Types.ObjectId;
+  produtoId: Types.ObjectId;
+  varianteId: string;
+  tamanhoId: string;
+  tipo: TipoMovimentacaoEstoque;
+  quantidade: number;
+  saldoResultante: number;
+  motivo?: string | null;
+  usuarioId?: string | null;
+  origem?: OrigemMovimentacaoEstoque;
+  vendaId?: string | null;
+  criadoEm: Date;
+}
+
+function mapearMovimentacao(linha: LinhaDoLedger): MovimentacaoEstoqueResumo {
+  return {
+    id: String(linha._id),
+    produtoId: String(linha.produtoId),
+    varianteId: linha.varianteId,
+    tamanhoId: linha.tamanhoId,
+    tipo: linha.tipo,
+    quantidade: linha.quantidade,
+    saldoResultante: linha.saldoResultante,
+    motivo: linha.motivo ?? null,
+    usuarioId: linha.usuarioId ?? null,
+    origem: linha.origem ?? "manual",
+    vendaId: linha.vendaId ?? null,
+    criadoEm: linha.criadoEm.toISOString(),
+  };
+}
+
+/** AAAA-MM-DD (formato já validado no DTO) → data civil, recusando datas inexistentes (ex.: 2026-02-30). */
+function dataDoFiltro(valor: string, campo: "de" | "ate"): DataCivil {
+  const [ano, mes, dia] = valor.split("-").map(Number) as [number, number, number];
+  const data = { ano, mes, dia };
+  const conferida = somarDias(data, 0);
+  if (mes < 1 || mes > 12 || conferida.ano !== ano || conferida.mes !== mes || conferida.dia !== dia) {
+    throw ApiException.validation("Dados inválidos.", [{ field: campo, message: "Data inexistente." }]);
+  }
+  return data;
+}
+
+function compararDatas(a: DataCivil, b: DataCivil): number {
+  return a.ano - b.ano || a.mes - b.mes || a.dia - b.dia;
 }
 
 function mapearResumo(produto: ProdutoDocument): ResumoEstoqueProduto {

@@ -1,4 +1,5 @@
 import type { LoggerService } from "@nestjs/common";
+import { commitDaPlataforma } from "../../common/plataforma/versao-aplicacao.js";
 import { descreverFalhaDeRestauracao } from "./restauracao-estoque.util.js";
 import type { ResultadoCicloReconciliacao } from "./vendas.service.js";
 
@@ -129,10 +130,10 @@ export function identificarErro(erro: unknown): { erroClasse: string; erroCodigo
  * ESTAS duas variáveis são lidas; valores fora do formato esperado (ou ausentes, fora do Render) viram `null`.
  */
 export function metadadosDaPlataforma(env: Record<string, string | undefined> = process.env): { commit: string | null; instancia: string | null } {
-  const commit = env["RENDER_GIT_COMMIT"]?.trim() ?? "";
   const instancia = env["RENDER_INSTANCE_ID"]?.trim() ?? "";
   return {
-    commit: /^[0-9a-f]{7,40}$/i.test(commit) ? commit.toLowerCase() : null,
+    // Fase 8.1 — mesma regra do `GET /health` (uma só validação do SHA).
+    commit: commitDaPlataforma(env),
     instancia: /^[A-Za-z0-9._-]{1,100}$/.test(instancia) ? instancia : null,
   };
 }

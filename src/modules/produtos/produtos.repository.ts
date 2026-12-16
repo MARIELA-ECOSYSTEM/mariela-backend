@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { Injectable, type OnModuleInit } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
 import { Error as MongooseErrors, isValidObjectId, type ClientSession, type Model, type PipelineStage } from "mongoose";
 import { ApiException } from "../../common/exceptions/api.exception.js";
@@ -31,11 +31,31 @@ const ROTULOS_PROMOCAO = [EM_PROMOCAO, SEM_PROMOCAO];
 const ROTULOS_NOVIDADE = [EH_NOVIDADE, SEM_NOVIDADE];
 
 @Injectable()
-export class ProdutosRepository {
+export class ProdutosRepository implements OnModuleInit {
   constructor(@InjectModel(Produto.name) private readonly produtoModel: Model<ProdutoDocument>) {}
 
-  async criar(dados: DadosCriarProduto): Promise<ProdutoDocument> {
-    return this.produtoModel.create(dados);
+  /**
+   * Fase 8.1 (DT-02) — a idempotência da criação depende do índice único parcial de `idempotencyKey`. Aguarda a
+   * criação dos índices do model no boot (o mesmo `init()` que o Mongoose já dispara sozinho — aqui só é ESPERADO),
+   * para que nenhuma criação com chave rode antes de o índice existir. Mesmo padrão de `EstoqueService.onModuleInit`.
+   */
+  async onModuleInit(): Promise<void> {
+    await this.produtoModel.init();
+  }
+
+  /** Fase 8.1 — `sessao` opcional: a criação com `idempotencyKey` grava dentro da transação de quem chama. */
+  async criar(dados: DadosCriarProduto, sessao?: ClientSession): Promise<ProdutoDocument> {
+    if (!sessao) return this.produtoModel.create(dados);
+    const [produto] = await this.produtoModel.create([dados], { session: sessao });
+    return produto!;
+  }
+
+  /**
+   * Fase 8.1 (DT-02) — produto criado com a `idempotencyKey`, INCLUSIVE se já foi excluído (soft delete): a chave
+   * continua pertencendo a ele. `null` se a chave nunca foi usada.
+   */
+  async encontrarPorChaveDeIdempotencia(idempotencyKey: string): Promise<ProdutoDocument | null> {
+    return this.produtoModel.findOne({ idempotencyKey }).exec();
   }
 
   /** Fase 60.4.3.4.15 — `sessao` opcional: dentro de uma transação a leitura usa o snapshot dela. */

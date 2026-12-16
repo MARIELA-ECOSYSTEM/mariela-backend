@@ -6,6 +6,7 @@ import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard.js";
 import { RolesGuard } from "../../common/guards/roles.guard.js";
 import { EntradaEstoqueDto } from "./dto/entrada-estoque.dto.js";
 import { ListarEstoqueQueryDto } from "./dto/listar-estoque-query.dto.js";
+import { ListarMovimentacoesQueryDto } from "./dto/listar-movimentacoes-query.dto.js";
 import { SaidaEstoqueDto } from "./dto/saida-estoque.dto.js";
 import { EstoqueService } from "./estoque.service.js";
 
@@ -27,6 +28,16 @@ export class EstoqueController {
   @ApiOperation({ summary: "Lista o resumo de estoque por produto (cores e tamanhos)." })
   async listar(@Query() query: ListarEstoqueQueryDto) {
     return { data: await this.estoqueService.listar(query) };
+  }
+
+  /**
+   * Fase 8.1 (F-05) — histórico de movimentações (somente leitura, ADMIN pelo guard da classe). Paginado, do mais
+   * recente para o mais antigo; filtros opcionais por produto, variante, tamanho, tipo e período (`de`/`ate`).
+   */
+  @Get("movimentacoes")
+  @ApiOperation({ summary: "Lista o histórico de movimentações de estoque (paginado, mais recentes primeiro)." })
+  async listarMovimentacoes(@Query() query: ListarMovimentacoesQueryDto) {
+    return this.estoqueService.listarMovimentacoes(query);
   }
 
   @Post("entrada")

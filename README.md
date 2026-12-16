@@ -43,7 +43,35 @@ bun run typecheck                               # typecheck de src/ inteiro, inc
 bunx nest build                                  # build de produção
 ```
 
-A suíte é majoritariamente de integração (MongoDB real via `mongodb://127.0.0.1:27017` — banco `mariela_test`, nunca `mariela_dev`/produção). É necessário um MongoDB acessível localmente para rodar os testes.
+A suíte é majoritariamente de integração e precisa de um MongoDB **descartável**, em replica set (transações), numa porta **diferente de 27017**. A porta 27017 é a da instância local com dados reais e é recusada sempre.
+
+Não há destino padrão. `MONGODB_URI_TESTE` é **obrigatória**; sem ela, todo arquivo de teste que usa o banco falha na hora, com a causa. Exemplo com um `mongod` descartável na 27417:
+
+```powershell
+# terminal 1: mongod descartável (dbpath novo e vazio, só 127.0.0.1)
+mongod --dbpath <pasta-vazia> --port 27417 --bind_ip 127.0.0.1 --replSet rs0tmp
+# uma vez: rs.initiate({ _id: "rs0tmp", members: [{ _id: 0, host: "127.0.0.1:27417" }] })
+
+# terminal 2
+$env:NODE_ENV = "test"
+$env:MONGODB_URI_TESTE = "mongodb://127.0.0.1:27417/mariela_test?replicaSet=rs0tmp"
+bun --no-env-file test --preload ./src/test-utils/preload-nestjs.ts
+```
+
+Proteções (Fase 8.1; regras em `src/test-utils/destino-mongo-teste.ts`). O `bunfig.toml` carrega uma guarda global em todo `bun test`, que intercepta **toda** conexão do driver e **todo** `dropDatabase` antes de abrir qualquer socket. Ela recusa:
+- `NODE_ENV` diferente de `test`;
+- `mongodb+srv://`, hosts `*.mongodb.net` (Atlas) e URIs com usuário ou senha;
+- hosts que não sejam locais (`127.0.0.1`, `localhost`, `::1`). Um serviço de CI só é aceito com `CI=true` e o nome exato em `MONGODB_TESTE_HOSTS_AUTORIZADOS`;
+- a porta 27017, inclusive implícita (URI sem porta);
+- bancos fora de `mariela_test*`, `mariela_ci_*` e `mariela_e2e_*`. Num `dropDatabase`, vale o nome do banco que seria apagado.
+
+O CI do GitHub Actions sobe o MongoDB do runner na porta 27018 (`.github/workflows/ci.yml`).
+
+Os contratos da Fase 8.1 estão em [`docs/contratos-fase-8-1.md`](docs/contratos-fase-8-1.md):
+- exclusão de produto com estoque (409 `PRODUCT_HAS_STOCK`);
+- `idempotencyKey` em `POST /produtos`;
+- versão e commit no `/health`;
+- `GET /estoque/movimentacoes`.
 
 ## Criar um administrador (interativo)
 

@@ -58,46 +58,87 @@ export class ProdutosService {
     @InjectConnection() private readonly conexao: Connection,
   ) {}
 
+  /**
+   * Fase 8.1 (DT-02) — `idempotencyKey` OPCIONAL:
+   *   - sem chave: comportamento de sempre (cada chamada cria um produto; o código é reservado fora de transação);
+   *   - chave já usada com a MESMA assinatura: replay — nada é criado de novo; devolve o produto original (estado atual);
+   *   - chave já usada com assinatura DIFERENTE, ou cujo produto já foi excluído: 409 `IDEMPOTENCY_KEY_CONFLICT`;
+   *   - chamadas simultâneas com a mesma chave: código e produto são gravados numa transação; o índice único parcial
+   *     deixa só uma confirmar, a outra é abortada INTEIRA (inclusive o incremento da sequência — nenhum código fica
+   *     queimado) e cai no replay acima.
+   * O replay vem antes das validações de referência: repetir um pedido já atendido não pode falhar porque uma coleção,
+   * campanha ou categoria mudou depois.
+   */
   async criar(dto: CriarProdutoDto, usuarioId: string | null): Promise<ProdutoDocument> {
-    const colecaoId = dto.colecaoId?.trim() || null;
-    const campanhaId = dto.campanhaId?.trim() || null;
-    const fornecedorId = dto.fornecedorId?.trim() || null;
-    await this.validarReferencias({ fornecedorId, colecaoId, campanhaId });
+    const dados = dadosNormalizadosDeCriacao(dto);
+    const idempotencyKey = dto.idempotencyKey;
+    const assinatura = idempotencyKey ? assinaturaDaCriacao(dados) : undefined;
+
+    if (idempotencyKey && assinatura) {
+      const anterior = await this.replayDaCriacao(idempotencyKey, assinatura);
+      if (anterior) return anterior;
+    }
+
+    await this.validarReferencias({ fornecedorId: dados.fornecedorId, colecaoId: dados.colecaoId, campanhaId: dados.campanhaId });
     // Fase 55.1 — toda criação de produto introduz um vínculo novo com a categoria, igual a cor/tamanho na Fase 54.2.
     await this.validarCategoriaCadastrada(dto.categoria);
 
-    const codProduto = await this.sequenciasService.proximoCodigo(
-      CHAVE_SEQUENCIA_PRODUTO,
-      PREFIXO_CODIGO_PRODUTO,
-      DIGITOS_CODIGO_PRODUTO,
-    );
-
-    const precoCusto = arredondarMoeda(dto.precoCusto);
-    const precoVenda = arredondarMoeda(dto.precoVenda);
-
-    const produto = await this.produtosRepository.criar({
+    const montar = (codProduto: string) => ({
       codProduto,
-      nome: dto.nome.trim(),
-      descricao: dto.descricao?.trim() ?? "",
-      categoria: dto.categoria.trim(),
-      colecaoId,
-      campanhaId,
-      fornecedorId,
-      precoCusto,
-      precoVenda,
-      margemLucro: calcularMargem(precoCusto, precoEfetivo({ precoVenda, ehPromocao: false, precoPromocional: null })),
-      ehNovidade: dto.ehNovidade ?? false,
-      ehPromocao: false,
+      ...dados,
+      margemLucro: calcularMargem(dados.precoCusto, precoEfetivo({ precoVenda: dados.precoVenda, ehPromocao: false, precoPromocional: null })),
+      ehPromocao: false as const,
       precoPromocional: null,
-      quantidadeTotal: 0,
+      quantidadeTotal: 0 as const,
       estoqueZeradoEm: null,
       excluidoEm: null,
-      variantes: [],
-      midias: [],
+      variantes: [] as [],
+      midias: [] as [],
     });
 
-    await this.registrarEvento(produto.id, null, "produto.criado", usuarioId, { codProduto });
+    let produto: ProdutoDocument;
+    if (!idempotencyKey || !assinatura) {
+      const codProduto = await this.sequenciasService.proximoCodigo(CHAVE_SEQUENCIA_PRODUTO, PREFIXO_CODIGO_PRODUTO, DIGITOS_CODIGO_PRODUTO);
+      produto = await this.produtosRepository.criar(montar(codProduto));
+    } else {
+      try {
+        produto = await executarEmTransacao(this.conexao, async (sessao) => {
+          const codProduto = await this.sequenciasService.proximoCodigo(
+            CHAVE_SEQUENCIA_PRODUTO,
+            PREFIXO_CODIGO_PRODUTO,
+            DIGITOS_CODIGO_PRODUTO,
+            sessao,
+          );
+          return this.produtosRepository.criar({ ...montar(codProduto), idempotencyKey, idempotencyAssinatura: assinatura }, sessao);
+        });
+      } catch (erro) {
+        if (ehChaveDeIdempotenciaDuplicada(erro)) {
+          const vencedor = await this.replayDaCriacao(idempotencyKey, assinatura);
+          if (vencedor) return vencedor;
+        }
+        throw erro;
+      }
+    }
+
+    await this.registrarEvento(produto.id, null, "produto.criado", usuarioId, { codProduto: produto.codProduto });
     return produto;
+  }
+
+  /** `null` se a chave nunca foi usada; 409 se foi usada para outro pedido ou se o produto já foi excluído; senão o produto. */
+  private async replayDaCriacao(idempotencyKey: string, assinatura: string): Promise<ProdutoDocument | null> {
+    const existente = await this.produtosRepository.encontrarPorChaveDeIdempotencia(idempotencyKey);
+    if (!existente) return null;
+    if (existente.idempotencyAssinatura !== assinatura) {
+      throw ApiException.idempotencyConflict(
+        "Esta idempotencyKey já foi usada para criar um produto com dados diferentes. Gere uma nova chave para este cadastro.",
+      );
+    }
+    if (existente.excluidoEm) {
+      throw ApiException.idempotencyConflict(
+        "O produto criado com esta idempotencyKey já foi excluído. Gere uma nova chave para cadastrar outro produto.",
+      );
+    }
+    return existente;
   }
 
   /**
@@ -208,9 +249,18 @@ export class ProdutosService {
    * Fase 60.1 — soft delete pelo mesmo `salvarComRetentativa` das demais mutações: uma escrita concorrente (ex.: na
    * galeria) não vira mais `VersionError` cru (500); a exclusão é refeita sobre o estado novo e, se esgotar, 409.
    * Comportamento preservado: só marca `excluidoEm` — galeria, variantes e campos legados ficam intactos.
+   *
+   * Fase 8.1 (DT-01) — com saldo diferente de zero em QUALQUER tamanho de qualquer variante, a exclusão é recusada
+   * (409 `PRODUCT_HAS_STOCK`) ANTES de qualquer mudança. A checagem roda sobre o documento lido em cada tentativa
+   * (concorrência otimista: uma entrada de estoque concorrente muda a versão, o `save` falha e a checagem é refeita
+   * sobre o saldo novo; uma entrada que leu o produto antes da exclusão falha ao gravar e, refeita, não o encontra
+   * mais). O saldo negativo não é gravável pelo sistema (`Tamanho.quantidade` tem `min: 0`), mas, se existir por dado
+   * inconsistente, também bloqueia — excluir esconderia a inconsistência em vez de corrigi-la.
    */
   async excluir(id: string, usuarioId: string | null): Promise<void> {
     const produto = await this.produtosRepository.salvarComRetentativa(id, (documento) => {
+      const tamanhosComSaldo = documento.variantes.flatMap((variante) => variante.tamanhos.filter((tamanho) => tamanho.quantidade !== 0));
+      if (tamanhosComSaldo.length > 0) throw recusaPorEstoqueDoProduto(tamanhosComSaldo.map((tamanho) => tamanho.quantidade));
       documento.excluidoEm = new Date();
     });
     await this.registrarEvento(produto.id, null, "produto.excluido", usuarioId, {});
@@ -728,5 +778,79 @@ function recusaPorSaldo(mensagem: string, campo: string): ApiException {
     code: ERROR_CODES.VALIDATION_ERROR,
     message: mensagem,
     errors: [{ field: campo, message: mensagem }],
+  });
+}
+
+/** Campos do pedido de criação exatamente como são gravados (normalizados). Base do documento e da assinatura. */
+interface DadosNormalizadosDeCriacao {
+  nome: string;
+  descricao: string;
+  categoria: string;
+  colecaoId: string | null;
+  campanhaId: string | null;
+  fornecedorId: string | null;
+  precoCusto: number;
+  precoVenda: number;
+  ehNovidade: boolean;
+}
+
+function dadosNormalizadosDeCriacao(dto: CriarProdutoDto): DadosNormalizadosDeCriacao {
+  return {
+    nome: dto.nome.trim(),
+    descricao: dto.descricao?.trim() ?? "",
+    categoria: dto.categoria.trim(),
+    colecaoId: dto.colecaoId?.trim() || null,
+    campanhaId: dto.campanhaId?.trim() || null,
+    fornecedorId: dto.fornecedorId?.trim() || null,
+    precoCusto: arredondarMoeda(dto.precoCusto),
+    precoVenda: arredondarMoeda(dto.precoVenda),
+    ehNovidade: dto.ehNovidade ?? false,
+  };
+}
+
+/**
+ * Fase 8.1 (DT-02) — JSON canônico (ordem fixa) do pedido de criação, sobre os valores NORMALIZADOS: espaços nas
+ * pontas, referência vazia × ausente e `ehNovidade` omitido × `false` são o mesmo pedido. `usuarioId` fica de fora: um
+ * retry do mesmo pedido é a mesma operação. Nunca contém dado sensível.
+ */
+function assinaturaDaCriacao(dados: DadosNormalizadosDeCriacao): string {
+  return JSON.stringify({
+    operacao: "produto.criar",
+    nome: dados.nome,
+    descricao: dados.descricao,
+    categoria: dados.categoria,
+    colecaoId: dados.colecaoId,
+    campanhaId: dados.campanhaId,
+    fornecedorId: dados.fornecedorId,
+    precoCusto: dados.precoCusto,
+    precoVenda: dados.precoVenda,
+    ehNovidade: dados.ehNovidade,
+  });
+}
+
+/** E11000 especificamente no índice de `idempotencyKey` (nunca mascara outra violação de unicidade, ex.: `codProduto`). */
+function ehChaveDeIdempotenciaDuplicada(erro: unknown): boolean {
+  if (typeof erro !== "object" || erro === null || (erro as { code?: unknown }).code !== 11000) return false;
+  const keyPattern = (erro as { keyPattern?: Record<string, unknown> }).keyPattern;
+  if (keyPattern) return "idempotencyKey" in keyPattern;
+  return String((erro as { message?: unknown }).message ?? "").includes("idempotencyKey");
+}
+
+/**
+ * Fase 8.1 (DT-01) — exclusão de PRODUTO recusada por saldo: HTTP 409 com o código estável `PRODUCT_HAS_STOCK` e o
+ * campo `produtoId` (exigência histórica do backlog). Diferente de variante/tamanho (422 `VALIDATION_ERROR`, Fase 22.3,
+ * mantidos sem mudança). A mensagem traz só a quantidade de peças — nenhum id, código interno ou dado de outra entidade.
+ */
+function recusaPorEstoqueDoProduto(saldos: number[]): ApiException {
+  const pecas = saldos.filter((saldo) => saldo > 0).reduce((total, saldo) => total + saldo, 0);
+  const mensagem =
+    pecas > 0
+      ? `Este produto ainda tem ${pecas} peça(s) em estoque. Zere o estoque de todos os tamanhos com uma saída de estoque (com motivo) antes de excluir o produto.`
+      : "O estoque deste produto está inconsistente (saldo negativo). Regularize o estoque antes de excluir o produto.";
+  return new ApiException({
+    statusCode: HttpStatus.CONFLICT,
+    code: ERROR_CODES.PRODUCT_HAS_STOCK,
+    message: mensagem,
+    errors: [{ field: "produtoId", message: mensagem }],
   });
 }

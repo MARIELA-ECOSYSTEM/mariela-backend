@@ -99,6 +99,21 @@ export class Produto {
   @Prop({ type: [MidiaProdutoSchema], default: [] })
   midias!: Types.DocumentArray<MidiaProduto>;
 
+  /**
+   * Fase 8.1 (DT-02) — chave de idempotência OPCIONAL da criação (`POST /produtos`). Sem `default`: produtos criados
+   * sem chave (todos os anteriores a esta fase) continuam sem o campo e ficam fora do índice único parcial abaixo.
+   * Interna — nunca serializada na resposta.
+   */
+  @Prop({ type: String, required: false })
+  idempotencyKey?: string;
+
+  /**
+   * Fase 8.1 (DT-02) — JSON canônico do pedido de criação que usou `idempotencyKey` (campos normalizados como são
+   * gravados). Repetir a chave só é replay com a MESMA assinatura; diferente → 409 `IDEMPOTENCY_KEY_CONFLICT`. Interna.
+   */
+  @Prop({ type: String, required: false })
+  idempotencyAssinatura?: string;
+
   criadoEm!: Date;
   atualizadoEm!: Date;
 }
@@ -106,7 +121,7 @@ export class Produto {
 export type ProdutoDocument = HydratedDocument<Produto>;
 export const ProdutoSchema = SchemaFactory.createForClass(Produto);
 
-aplicarSerializacaoPadrao(ProdutoSchema, ["excluidoEm"]);
+aplicarSerializacaoPadrao(ProdutoSchema, ["excluidoEm", "idempotencyKey", "idempotencyAssinatura"]);
 
 // Unicidade do código do produto já é criada pelo `unique: true` do `@Prop` acima.
 // Unicidade do código de variante — inclusive entre produtos diferentes.
@@ -121,3 +136,9 @@ ProdutoSchema.index({ campanhaId: 1 });
 ProdutoSchema.index({ fornecedorId: 1 });
 ProdutoSchema.index({ quantidadeTotal: 1 });
 ProdutoSchema.index({ criadoEm: 1 });
+// Fase 8.1 (DT-02) — mesmo padrão de `movimentacoes_estoque`/`movimentos_caixa`: único só entre os produtos que TÊM
+// chave (string). Nenhum produto existente tem o campo, então a criação do índice é segura e não exige migração.
+ProdutoSchema.index(
+  { idempotencyKey: 1 },
+  { unique: true, partialFilterExpression: { idempotencyKey: { $type: "string" } }, name: "idempotencyKey_unico_parcial" },
+);

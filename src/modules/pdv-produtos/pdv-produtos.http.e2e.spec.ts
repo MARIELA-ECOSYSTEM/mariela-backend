@@ -189,7 +189,11 @@ describe("HTTP — PDV Produtos (integração — servidor real)", () => {
   it("produto excluído não aparece na listagem nem no detalhe (404)", async () => {
     const vendedor = await criarELogarVendedor();
     const produtosService = app.get(ProdutosService);
-    const produto = await criarProdutoComEstoque(`Excluído HTTP ${Date.now()}`);
+    // Fase 8.1 (DT-01) — produto com saldo não pode mais ser excluído. Sem saldo ele continua no catálogo do PDV
+    // (`disponivel: false`), então o teste segue provando que é a EXCLUSÃO que o esconde (conferido antes dela).
+    const produto = await criarProdutoComEstoque(`Excluído HTTP ${Date.now()}`, 150, 0);
+    const antes = await fetch(`${baseUrl}/api/v1/pdv/produtos?busca=${encodeURIComponent(produto.nome)}`, { headers: jsonHeaders(vendedor.accessToken) });
+    expect(((await antes.json()) as { data: unknown[] }).data).toHaveLength(1);
     await produtosService.excluir(produto.id, null);
 
     const respostaLista = await fetch(`${baseUrl}/api/v1/pdv/produtos?busca=${encodeURIComponent(produto.nome)}`, { headers: jsonHeaders(vendedor.accessToken) });

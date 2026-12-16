@@ -25,6 +25,8 @@ describe("SaudeController", () => {
       status: "ok",
       timestamp: new Date().toISOString(),
       uptime: 12.3,
+      versao: "0.1.0",
+      commit: null,
       database: { status: "up", readyState: 1 },
     };
     const controller = await criarController(statusFalso);
@@ -37,6 +39,8 @@ describe("SaudeController", () => {
       status: "ok",
       timestamp: new Date().toISOString(),
       uptime: 1,
+      versao: "0.1.0",
+      commit: null,
       database: { status: "up", readyState: 1 },
     };
     const controller = await criarController(statusFalso);
@@ -50,6 +54,8 @@ describe("SaudeController", () => {
       status: "degradado",
       timestamp: new Date().toISOString(),
       uptime: 1,
+      versao: "0.1.0",
+      commit: null,
       database: { status: "down", readyState: 0 },
     };
     const controller = await criarController(statusFalso);

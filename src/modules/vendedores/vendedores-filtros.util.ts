@@ -1,4 +1,5 @@
 import type { QueryFilter } from "mongoose";
+import { dataCivilNoFuso } from "../../common/utils/data-brasilia.util.js";
 import { FACETAS_VENDEDOR, type ChaveFacetaVendedor } from "./vendedores.constants.js";
 import type { Vendedor } from "./schemas/vendedor.schema.js";
 
@@ -72,7 +73,8 @@ function condicaoNascimentoValor(valor: string, agora: Date): QueryFilter<Vended
     case "mes":
       return {
         dataNascimento: { $ne: null },
-        $expr: { $eq: [{ $month: "$dataNascimento" }, agora.getMonth() + 1] },
+        // Fase 8.1 (DT-03) — o mês corrente é o de Brasília, não o do fuso do processo.
+        $expr: { $eq: [{ $month: "$dataNascimento" }, dataCivilNoFuso(agora).mes] },
       } as QueryFilter<Vendedor>;
     default:
       return null;

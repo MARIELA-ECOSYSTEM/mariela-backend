@@ -190,6 +190,67 @@ describe("HTTP — Estoque (integração — servidor real)", () => {
     expect(produto.quantidadeTotal).toBe(3);
   });
 
+  describe("Fase 8.1 (F-05) — GET /estoque/movimentacoes", () => {
+    const url = (parametros = "") => `${baseUrl}/api/v1/estoque/movimentacoes${parametros}`;
+
+    it("SEM token: 401", async () => {
+      expect((await fetch(url(), { headers: jsonHeaders() })).status).toBe(401);
+    });
+
+    it("ADMIN: 200 no envelope { data, meta }, filtrado por produto, mais recente primeiro", async () => {
+      const { produtoId, varianteId, tamanhoId } = await criarProdutoComTamanho(2); // saldo inicial: 1 linha (cadastro)
+      await fetch(`${baseUrl}/api/v1/estoque/saida`, {
+        method: "POST",
+        headers: jsonHeaders(adminAccessToken),
+        body: JSON.stringify({ produtoId, varianteId, tamanhoId, quantidade: 1, motivo: "Avaria HTTP" }),
+      });
+      const resposta = await fetch(url(`?produtoId=${produtoId}&limit=10`), { headers: jsonHeaders(adminAccessToken) });
+      expect(resposta.status).toBe(200);
+      const corpo = (await resposta.json()) as { data: { tipo: string; origem: string; motivo: string | null }[]; meta: Record<string, number> };
+      expect(corpo.meta).toEqual({ total: 2, page: 1, limit: 10, totalPages: 1 });
+      expect(corpo.data.map((m) => [m.tipo, m.origem, m.motivo])).toEqual([
+        ["saida", "manual", "Avaria HTTP"],
+        ["entrada", "cadastro", "Saldo inicial do tamanho M"],
+      ]);
+      expect(JSON.stringify(corpo)).not.toContain("idempotency");
+    });
+
+    it("filtros tipo e período pela fronteira HTTP (query string convertida e validada)", async () => {
+      const { produtoId } = await criarProdutoComTamanho(3);
+      const hoje = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date()); // AAAA-MM-DD
+      const entradasHoje = await fetch(url(`?produtoId=${produtoId}&tipo=entrada&de=${hoje}&ate=${hoje}`), { headers: jsonHeaders(adminAccessToken) });
+      expect(((await entradasHoje.json()) as { meta: { total: number } }).meta.total).toBe(1);
+      const saidas = await fetch(url(`?produtoId=${produtoId}&tipo=saida`), { headers: jsonHeaders(adminAccessToken) });
+      expect(((await saidas.json()) as { meta: { total: number } }).meta.total).toBe(0);
+      const passado = await fetch(url(`?produtoId=${produtoId}&ate=2001-01-01`), { headers: jsonHeaders(adminAccessToken) });
+      expect(((await passado.json()) as { meta: { total: number } }).meta.total).toBe(0);
+    });
+
+    it("parâmetros inválidos: 400 VALIDATION_ERROR no campo certo, sem consultar", async () => {
+      const casos: [string, string][] = [
+        ["?produtoId=abc", "produtoId"],
+        ["?varianteId=123", "varianteId"],
+        ["?tamanhoId=xyz", "tamanhoId"],
+        ["?tipo=ajuste", "tipo"],
+        ["?de=01/12/2026", "de"],
+        ["?ate=2026-12-1", "ate"],
+        ["?de=2026-02-30", "de"],
+        ["?de=2026-12-10&ate=2026-12-01", "ate"],
+        ["?page=0", "page"],
+        ["?limit=101", "limit"],
+        ["?limit=abc", "limit"],
+        ["?ordem=asc", "ordem"], // parâmetro desconhecido: whitelist global
+      ];
+      for (const [parametros, campo] of casos) {
+        const resposta = await fetch(url(parametros), { headers: jsonHeaders(adminAccessToken) });
+        expect(resposta.status).toBe(400);
+        const corpo = (await resposta.json()) as { code: string; errors: { field: string }[] };
+        expect(corpo.code).toBe("VALIDATION_ERROR");
+        expect(corpo.errors.map((e) => e.field)).toContain(campo);
+      }
+    });
+  });
+
   it("resposta de erro nunca vaza stack trace/detalhe interno", async () => {
     const resposta = await fetch(`${baseUrl}/api/v1/estoque/entrada`, {
       method: "POST",

@@ -1,5 +1,9 @@
 import type { QueryFilter } from "mongoose";
+import { dataCivilNoFuso, ehAnoBissexto, somarDias } from "../../common/utils/data-brasilia.util.js";
 import { FACETAS_CLIENTE, type ChaveFacetaCliente } from "./clientes.constants.js";
+
+/** "semana" = hoje + os 7 dias seguintes (8 datas), como sempre foi (`aniversarioNoPeriodo` do Backoffice). */
+const DIAS_DA_JANELA_SEMANA = 7;
 import type { Cliente } from "./schemas/cliente.schema.js";
 
 export type SelecaoFacetas = Partial<Record<ChaveFacetaCliente, string[]>>;
@@ -51,15 +55,24 @@ function condicaoObservacaoValor(valor: string): QueryFilter<Cliente> | null {
   return null;
 }
 
-/** Pares {mes, dia} de hoje até `dias` dias à frente — atravessa virada de mês/ano corretamente. */
-function proximosDiasMesAno(base: Date, dias: number): { mes: number; dia: number }[] {
-  const inicio = new Date(base);
-  inicio.setHours(0, 0, 0, 0);
+/**
+ * Pares {mes, dia} de hoje até `dias` dias à frente — atravessa virada de mês/ano corretamente.
+ *
+ * Fase 8.1 (DT-03):
+ *   - "hoje" é a data civil em Brasília (`FUSO_DA_LOJA`), não a do fuso do processo: às 22h de 28/02 em Brasília já é
+ *     01/03 em UTC, e o resultado não pode depender de onde o servidor (ou o CI) roda;
+ *   - aniversário em 29/02: em ano NÃO bissexto é comemorado em 28/02 — quando a janela contém o 28/02 de um ano não
+ *     bissexto, o par 29/02 entra junto. Em ano bissexto, 29/02 é um dia normal da janela.
+ * `dataNascimento` é gravada à meia-noite UTC da data informada (`new Date("AAAA-MM-DD")`), então `$month` e
+ * `$dayOfMonth` (UTC no MongoDB) devolvem exatamente o dia e o mês de nascimento.
+ */
+export function paresDeAniversarioNaJanela(agora: Date, dias: number): { mes: number; dia: number }[] {
+  const hoje = dataCivilNoFuso(agora);
   const pares: { mes: number; dia: number }[] = [];
   for (let offset = 0; offset <= dias; offset += 1) {
-    const alvo = new Date(inicio);
-    alvo.setDate(inicio.getDate() + offset);
-    pares.push({ mes: alvo.getMonth() + 1, dia: alvo.getDate() });
+    const alvo = somarDias(hoje, offset);
+    pares.push({ mes: alvo.mes, dia: alvo.dia });
+    if (alvo.mes === 2 && alvo.dia === 28 && !ehAnoBissexto(alvo.ano)) pares.push({ mes: 2, dia: 29 });
   }
   return pares;
 }
@@ -69,6 +82,9 @@ function proximosDiasMesAno(base: Date, dias: number): { mes: number; dia: numbe
  * enumera os próprios pares mês/dia dos próximos 7 dias em vez de aritmética
  * de data dentro da query — mesma lógica de `aniversarioNoPeriodo` do
  * frontend, só que expressa como igualdade em vez de laço.
+ *
+ * Fase 8.1 (DT-03) — mês e janela calculados em Brasília; regra do 29/02 em `paresDeAniversarioNaJanela`. O Backend
+ * só oferece "mes" e "semana" (`VALORES_ANIVERSARIO`); "hoje" e "amanhã" existem apenas no Backoffice (Fase 8.3).
  */
 function condicaoAniversarioValor(valor: string, agora: Date): QueryFilter<Cliente> | null {
   switch (valor) {
@@ -79,10 +95,10 @@ function condicaoAniversarioValor(valor: string, agora: Date): QueryFilter<Clien
     case "mes":
       return {
         dataNascimento: { $ne: null },
-        $expr: { $eq: [{ $month: "$dataNascimento" }, agora.getMonth() + 1] },
+        $expr: { $eq: [{ $month: "$dataNascimento" }, dataCivilNoFuso(agora).mes] },
       } as QueryFilter<Cliente>;
     case "semana": {
-      const pares = proximosDiasMesAno(agora, 7);
+      const pares = paresDeAniversarioNaJanela(agora, DIAS_DA_JANELA_SEMANA);
       return {
         dataNascimento: { $ne: null },
         $or: pares.map(({ mes, dia }) => ({

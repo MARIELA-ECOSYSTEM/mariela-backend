@@ -1,0 +1,5 @@
+# Fase 8.1 (DT-05) — guarda global do MongoDB em TODO `bun test` (local e CI): nenhuma conexão nem `dropDatabase`
+# sai do processo de testes sem passar pelas regras de `src/test-utils/destino-mongo-teste.ts` (porta 27017, Atlas,
+# hosts externos e bancos fora de mariela_test*/mariela_ci_*/mariela_e2e_* são recusados). Só afeta `bun test`.
+[test]
+preload = ["./src/test-utils/guarda-mongo-teste.preload.ts"]

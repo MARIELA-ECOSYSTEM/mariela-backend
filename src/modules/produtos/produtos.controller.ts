@@ -78,7 +78,9 @@ export class ProdutosController {
 
   @Delete(":id")
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: "Remove o produto (soft delete — o histórico é preservado)." })
+  @ApiOperation({
+    summary: "Remove o produto (soft delete — o histórico é preservado). Com saldo em qualquer tamanho: 409 PRODUCT_HAS_STOCK.",
+  })
   async excluir(@Param("id") id: string, @CurrentUser("sub") usuarioId: string) {
     await this.produtosService.excluir(id, usuarioId);
     return { data: { id } };

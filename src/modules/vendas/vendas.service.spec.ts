@@ -104,6 +104,24 @@ describe("VendasService (integração — MongoDB real)", () => {
     return { produtoId: produto.id, varianteId, tamanhoId, precoVenda };
   }
 
+  /**
+   * Fase 8.1 (DT-01) — produto com saldo não pode mais ser excluído (409 `PRODUCT_HAS_STOCK`). Para os cenários de
+   * "produto excluído depois da venda", o saldo que sobrou é zerado antes (pela mesma porta usada pela fixture acima)
+   * e só então o produto é excluído — exatamente o que a operação real precisa fazer.
+   */
+  async function zerarEstoqueEExcluir(produto: { produtoId: string; varianteId: string; tamanhoId: string }) {
+    const atual = await produtosService.obterPorId(produto.produtoId);
+    const saldo = atual.variantes.id(produto.varianteId)?.tamanhos.id(produto.tamanhoId)?.quantidade ?? 0;
+    if (saldo > 0) {
+      await produtosService.ajustarQuantidadeTamanho(produto.produtoId, produto.varianteId, {
+        tamanhoId: produto.tamanhoId,
+        delta: -saldo,
+        exigirExistente: true,
+      });
+    }
+    await produtosService.excluir(produto.produtoId, null);
+  }
+
   async function criarVendedor(ativo = true) {
     const s = sufixo();
     const dto: CriarVendedorDto = { nome: `Vendedor Venda ${s}`, telefone: `1197${String(contador).padStart(6, "0")}`, ativo, senha: "senha123" };
@@ -7538,7 +7556,7 @@ describe("VendasService (integração — MongoDB real)", () => {
         const caixa = await abrirCaixa();
         try {
           const { produto, vendedor, cliente, venda } = await cenario(caixa.id);
-          await produtosService.excluir(produto.produtoId, null);
+          await zerarEstoqueEExcluir(produto);
           const corpo = { tipo: "integral" as const, motivo: "produto excluído", idempotencyKey: chave("estoque") };
           const resposta = await service.cancelar(venda.id, corpo, null);
           const resumo = (resposta.toJSON() as { restauracaoEstoque?: { requerIntervencao?: number; concluidos?: number } }).restauracaoEstoque;
@@ -7854,7 +7872,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       const caixa = await abrirCaixa();
       try {
         const { venda, produto } = await cenario(caixa.id);
-        await produtosService.excluir(produto.produtoId, null);
+        await zerarEstoqueEExcluir(produto);
         const k = chave("estoque");
         const resposta = json(await service.cancelar(venda.id, { tipo: "integral", motivo: "produto excluído", idempotencyKey: k }, null));
         const evento = eventoDe(resposta, k)!;

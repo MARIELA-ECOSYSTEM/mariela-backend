@@ -11,9 +11,12 @@ export class SequenciasService {
    * identifica o contador (uma entidade = um contador, independente de quantos
    * registros existam ou tenham sido excluídos) e `prefixo` é o texto exibido.
    * Reutilizável por qualquer módulo futuro que precise de código sequencial.
+   *
+   * Fase 8.1 — `sessao` opcional: com ela, o incremento faz parte da transação de quem chama (abortada, o número não é
+   * consumido). Sem ela, comportamento de sempre.
    */
-  async proximoCodigo(chave: string, prefixo: string, digitos = 4): Promise<string> {
-    const valor = await this.sequenciasRepository.proximoValor(chave);
+  async proximoCodigo(chave: string, prefixo: string, digitos = 4, sessao?: ClientSession): Promise<string> {
+    const valor = await this.sequenciasRepository.proximoValor(chave, sessao);
     return `${prefixo}-${String(valor).padStart(digitos, "0")}`;
   }
 

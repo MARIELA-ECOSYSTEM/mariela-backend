@@ -174,6 +174,13 @@ describe("Fase 7.6.2 — R2_KEY_PREFIX=homologacao-fase76 (integração — Mong
     expect(storage.objetos.has(chaveCopia)).toBe(true);
 
     // Exclui o PRODUTO (soft delete): o histórico da venda continua com a cópia preservada.
+    // Fase 8.1 (DT-01) — produto com saldo não pode ser excluído: o saldo das duas cores é zerado antes (mesma porta da
+    // fixture), como a operação real exige.
+    const atual = await produtosService.obterPorId(produto.produtoId);
+    for (const { varianteId, tamanhoId } of [produto.azul, produto.preto]) {
+      const saldo = atual.variantes.id(varianteId)?.tamanhos.id(tamanhoId)?.quantidade ?? 0;
+      if (saldo > 0) await produtosService.ajustarQuantidadeTamanho(produto.produtoId, varianteId, { tamanhoId, delta: -saldo, exigirExistente: true });
+    }
     await produtosService.excluir(produto.produtoId, null);
     const json = (await vendas.obterPorId(venda.id)).toJSON() as unknown as { itens: { fotoSnapshot: Record<string, unknown> }[] };
     expect(json.itens[0]!.fotoSnapshot).toMatchObject({ estado: "gerada", url: `${BASE_PUBLICA}/${chaveCopia}` });

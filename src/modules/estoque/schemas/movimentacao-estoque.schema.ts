@@ -80,3 +80,10 @@ MovimentacaoEstoqueSchema.index(
   { idempotencyKey: 1 },
   { unique: true, partialFilterExpression: { idempotencyKey: { $type: "string" } }, name: "idempotencyKey_unico_parcial" },
 );
+// Fase 8.1 (F-05) — leitura do histórico (`GET /estoque/movimentacoes`), sempre ordenada por `criadoEm` desc + `_id`:
+//   - sem filtro de produto: percorre `criadoEm_id_desc` já na ordem pedida (sem sort em memória);
+//   - com `produtoId` (o filtro mais comum na tela de um produto): igualdade + ordem no mesmo índice. Variante, tamanho
+//     e tipo são filtrados sobre as linhas desse produto.
+// Só ADICIONA índices (o `produtoId` simples existente fica): nenhum documento muda, nenhuma migração.
+MovimentacaoEstoqueSchema.index({ criadoEm: -1, _id: -1 }, { name: "criadoEm_id_desc" });
+MovimentacaoEstoqueSchema.index({ produtoId: 1, criadoEm: -1, _id: -1 }, { name: "produtoId_criadoEm_id_desc" });

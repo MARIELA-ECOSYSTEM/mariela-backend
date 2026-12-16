@@ -28,6 +28,9 @@ export interface DadosCriarProduto {
   variantes: [];
   /** A galeria sempre nasce vazia: mídia só entra por upload confirmado, depois do produto (e da variante) existir. */
   midias: [];
+  /** Fase 8.1 (DT-02) — só presentes quando a criação veio com `idempotencyKey` (ver `Produto.idempotencyKey`). */
+  idempotencyKey?: string;
+  idempotencyAssinatura?: string;
 }
 
 export interface DadosNovaVariante {
