@@ -16,7 +16,6 @@ import { EventoCliente, type EventoClienteDocument } from "./schemas/evento-clie
 import type { ClienteDocument } from "./schemas/cliente.schema.js";
 import { normalizarEndereco, normalizarTelefone } from "./utils/normalizacao.util.js";
 import type { VendaResumoDoCliente } from "./clientes.types.js";
-import { formaPagamentoParaResposta } from "../vendas/formas-pagamento.js";
 
 export interface ResultadoListaClientes {
   data: ClienteDocument[];
@@ -182,9 +181,7 @@ export class ClientesService {
       valorDevolvido: venda.valorDevolvido,
       temPromocao: venda.temPromocao,
       temDesconto: venda.temDesconto,
-      ...formaPagamentoParaResposta(venda.formaPagamento),
-      totalParcelas: venda.totalParcelas,
-      parcelasPagas: venda.parcelasPagas,
+      formaPagamento: venda.formaPagamento,
       status: venda.status,
     };
   }

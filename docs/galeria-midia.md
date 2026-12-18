@@ -105,7 +105,18 @@ Se o passo 3 falhar, a resposta é `200` com `arquivoPendente: true`. Nada fica 
 - a mídia já saiu da galeria e o registro fica `removido` com `objetoExcluidoEm: null`;
 - repetir o `DELETE` da mesma mídia retoma a exclusão (é idempotente: com o arquivo já excluído, responde 200 sem
   excluir de novo);
-- `bun run midias:limpar-abandonadas --banco <banco> [--apply]` também conclui as exclusões pendentes.
+- `bun run midias:limpar-abandonadas --banco <banco> [--apply]` também conclui as exclusões pendentes. Fase 8.6
+  (B-04): fora do banco local de testes, `--apply` só roda com `--confirmar-producao <banco>` repetindo exatamente o
+  nome do banco; sem isso o comando recusa (simular, sem `--apply`, continua livre);
+- **manutenção automática da galeria (Fase 8.6, B-05):** o próprio Backend retoma as exclusões pendentes a cada
+  10 minutos (primeira rodada 60 s após subir), em lotes de 50, um ciclo por vez por processo. Não roda nos testes
+  (`NODE_ENV=test`) nem sem o R2 configurado.
+
+**Exclusão do produto (Fase 8.6, B-14).** Excluir um produto (exige estoque zero, Fase 8.1) também remove as fotos e
+vídeos dele do R2: a mesma manutenção acima procura produtos excluídos que ainda têm mídias (lotes de 20), retira as
+mídias do documento, marca os uploads como `removido` e exclui os objetos, com as mesmas proteções de chave abaixo. O
+antigo plano de expurgo após 30 dias foi descartado (decisão do usuário). As cópias reduzidas guardadas nas vendas
+(seção 9) não são afetadas.
 
 Proteções:
 
@@ -135,7 +146,8 @@ A borda respeitou os 300 s. **Mas** a resposta pública chega ao navegador com `
 (4 h), não 300: é a configuração **Browser Cache TTL** da zona da Cloudflare, que reescreve o cabeçalho enviado ao
 navegador quando o do objeto é menor. Um navegador (ou o WebView do app) que já tinha carregado a foto pode reusar a
 cópia LOCAL por até 4 h. Correção (configuração de produção, fora do código, exige autorização): em Caching →
-Configuration da zona de `media.mariela.app`, Browser Cache TTL = **Respect Existing Headers**.
+Configuration da zona de `media.mariela.app`, Browser Cache TTL = **Respect Existing Headers**. Fase 8.6: item
+operacional C da auditoria — a conferência no painel depende do usuário; o resultado fica no relatório da fase.
 
 - Objetos enviados **antes** da Fase 7.1 mantêm o cabeçalho antigo gravado neles (o R2 não reescreve metadados de
   objetos existentes); só uploads novos e substituições usam 5 minutos.

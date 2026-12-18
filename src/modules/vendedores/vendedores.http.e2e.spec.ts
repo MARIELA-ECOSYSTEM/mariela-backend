@@ -410,7 +410,7 @@ describe("HTTP — Vendedores (integração — servidor real)", () => {
         "id", "codigo", "numero", "dataVenda", "clienteId", "clienteNome", "vendedorId", "vendedorNome",
         "caixaId", "caixaCodigo", "totalItens", "valorBruto", "descontoPromocional", "descontoVenda",
         "descontoTotal", "valorFinal", "valorPago", "valorPendente", "valorDevolvido", "temPromocao",
-        "temDesconto", "formaPagamento", "formaPagamentoAntiga", "totalParcelas", "parcelasPagas", "status",
+        "temDesconto", "formaPagamento", "status",
       ].sort();
       expect(Object.keys(corpo.data[0]!).sort()).toEqual(CAMPOS_ESPERADOS);
       expect(corpo.data[0]!["vendedorId"]).toBe(vendedorId);

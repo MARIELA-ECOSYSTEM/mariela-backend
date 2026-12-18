@@ -71,8 +71,9 @@ describe("CORS (Fase 58)", () => {
         exposedHeaders: [...CABECALHOS_EXPOSTOS_CORS],
         credentials: false,
       });
-      // Fase 22.8.9.9.3 — só o Retry-After é exposto; nada de curinga.
-      expect(CABECALHOS_EXPOSTOS_CORS).toEqual(["Retry-After"]);
+      // Fase 22.8.9.9.3 — Retry-After; Fase 8.6 (F-08) — X-Request-Id. Nada de curinga; o id não é cabeçalho de requisição aceito.
+      expect(CABECALHOS_EXPOSTOS_CORS).toEqual(["Retry-After", "X-Request-Id"]);
+      expect(CABECALHOS_CORS).not.toContain("X-Request-Id");
       expect(CABECALHOS_CORS).toEqual(expect.arrayContaining(["Authorization", "Content-Type", "Idempotency-Key"]));
     });
   });
@@ -198,7 +199,7 @@ describe("CORS (Fase 58)", () => {
         const ok = await postar(TAURI_WINDOWS);
         expect(ok.status).toBe(201);
         // Respostas normais também expõem o cabeçalho (o navegador decide pela resposta que recebeu).
-        expect(ok.headers.get("access-control-expose-headers")).toBe("Retry-After");
+        expect(ok.headers.get("access-control-expose-headers")).toBe("Retry-After,X-Request-Id");
       }
       const recusada = await postar(TAURI_WINDOWS);
       expect(recusada.status).toBe(429);
@@ -207,7 +208,7 @@ describe("CORS (Fase 58)", () => {
       expect(segundos).toBeGreaterThanOrEqual(1);
       expect(segundos).toBeLessThanOrEqual(Math.ceil(janelaMs / 1000));
       expect(recusada.headers.get("access-control-allow-origin")).toBe(TAURI_WINDOWS);
-      expect(recusada.headers.get("access-control-expose-headers")).toBe("Retry-After");
+      expect(recusada.headers.get("access-control-expose-headers")).toBe("Retry-After,X-Request-Id");
       expect(recusada.headers.get("access-control-allow-credentials")).toBeNull();
     });
 
@@ -215,7 +216,7 @@ describe("CORS (Fase 58)", () => {
       for (const origem of ORIGENS) {
         const r = await postar(origem);
         expect(r.headers.get("access-control-allow-origin")).toBe(origem);
-        expect(r.headers.get("access-control-expose-headers")).toBe("Retry-After");
+        expect(r.headers.get("access-control-expose-headers")).toBe("Retry-After,X-Request-Id");
       }
       for (const origem of ["http://localhost:9999", "https://site-malicioso.example", "null"]) {
         const r = await postar(origem);

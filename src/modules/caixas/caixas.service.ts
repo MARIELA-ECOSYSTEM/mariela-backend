@@ -4,7 +4,7 @@ import type { ClientSession, Model, Types } from "mongoose";
 import { ApiException } from "../../common/exceptions/api.exception.js";
 import type { ApiFacets, ApiMeta } from "../../common/types/api-response.interface.js";
 import { SequenciasService } from "../sequencias/sequencias.service.js";
-import { codigoDaForma, ehFormaPagamentoRecebimento, formaPagamentoParaResposta, MENSAGEM_FORMA_RECEBIMENTO_INVALIDA } from "../vendas/formas-pagamento.js";
+import { codigoDaForma, ehFormaPagamentoRecebimento, MENSAGEM_FORMA_RECEBIMENTO_INVALIDA } from "../vendas/formas-pagamento.js";
 import type { VendaDocument } from "../vendas/schemas/venda.schema.js";
 import { VendasRepository } from "../vendas/vendas.repository.js";
 import {
@@ -87,19 +87,24 @@ export interface CaixaRespostaPublica {
 
 export interface CaixaDetalheResposta extends CaixaRespostaPublica {
   movimentacoes: MovimentoCaixaDocument[];
+  /**
+   * Vendas do caixa: as que movimentaram o caixa e (Fase 8.6, C-09) as registradas nele sem movimento — uma venda
+   * 100% FIADO não entra dinheiro, mas é uma venda do caixa. Fase 8.6 (C-06): o antigo `recebimentos: never[]` saiu.
+   */
   vendas: VendaResumoDoCaixa[];
   /**
-   * Etapa 18.2 — o conceito de "recebimento" (baixa de parcela como
-   * movimento distinto de "venda") foi RETIRADO do domínio Caixa: toda
-   * entrada de venda, à vista ou parcelada, agora é só `tipo: "venda"` (ver
-   * `caixas.constants.ts`). Este campo permanece SEMPRE `[]`,
-   * deliberadamente — não é um bug a corrigir, é a ausência intencional de
-   * um conceito que não existe mais. Mantido só para não quebrar
-   * `caixa.$id.tsx`, que ainda lê `caixa.recebimentos.length`; a remoção
-   * dessa seção da UI é trabalho de uma futura etapa Lovable, fora do
-   * escopo desta refatoração de backend.
+   * Fase 8.6 (C-09) — vendas no FIADO registradas neste caixa (não canceladas): INFORMATIVO, a receber. Não entram em
+   * `totalVendas`, no saldo nem na gaveta (FIADO não é entrada de caixa).
    */
-  recebimentos: never[];
+  fiado: ResumoFiadoDoCaixa;
+}
+
+export interface ResumoFiadoDoCaixa {
+  quantidadeVendas: number;
+  /** Soma das parcelas do FIADO dessas vendas (o valor financiado na venda). */
+  valorFinanciado: number;
+  /** Quanto desse valor ainda falta receber hoje (saldo das parcelas). */
+  saldoEmAberto: number;
 }
 
 export interface ResultadoListaCaixas {
@@ -272,13 +277,20 @@ export class CaixasService {
       this.movimentosRepository.recentesPorCaixa(id, MOVIMENTOS_RECENTES_NO_DETALHE),
     ]);
     const resumo = this.calcularResumo(movimentosTodos, caixa.valorInicial);
-    const vendas = await this.buscarVendasDoCaixa(movimentosTodos);
+    const [vendas, registradas] = await Promise.all([
+      this.buscarVendasDoCaixa(movimentosTodos),
+      this.vendasRepository.encontrarPorCaixa(id),
+    ]);
+    // Fase 8.6 (C-09) — completa a lista com as vendas registradas no caixa sem movimento (100% FIADO).
+    const jaListadas = new Set(vendas.map((venda) => venda.id));
+    for (const venda of registradas) if (!jaListadas.has(venda.id)) vendas.push(this.paraResumoVenda(venda));
+    vendas.sort((a, b) => new Date(b.dataVenda).getTime() - new Date(a.dataVenda).getTime());
 
     return {
       ...this.paraRespostaPublica(caixa, resumo),
       movimentacoes: recentes,
       vendas,
-      recebimentos: [],
+      fiado: resumirFiadoDoCaixa(registradas),
     };
   }
 
@@ -322,7 +334,6 @@ export class CaixasService {
     entradasHoje: number;
     saidasHoje: number;
     vendasHoje: number;
-    recebimentosHoje: number;
     devolucoesHoje: number;
     saldoEsperadoAtual: number;
     diferencaAcumulada: number;
@@ -355,8 +366,6 @@ export class CaixasService {
       entradasHoje: somar((item) => item.sentido === "entrada"),
       saidasHoje: somar((item) => item.sentido === "saida"),
       vendasHoje: somar((item) => item.tipo === "venda"),
-      // Etapa 18.2 — "recebimento" não é mais um tipo distinto (ver `caixas.constants.ts`); sempre 0.
-      recebimentosHoje: 0,
       devolucoesHoje: somar((item) => item.tipo === "cancelamento"),
       saldoEsperadoAtual,
       diferencaAcumulada: arredondar(diferencaAcumulada),
@@ -622,9 +631,7 @@ export class CaixasService {
       valorDevolvido: venda.valorDevolvido,
       temPromocao: venda.temPromocao,
       temDesconto: venda.temDesconto,
-      ...formaPagamentoParaResposta(venda.formaPagamento),
-      totalParcelas: venda.totalParcelas,
-      parcelasPagas: venda.parcelasPagas,
+      formaPagamento: venda.formaPagamento,
       status: venda.status,
     };
   }
@@ -639,17 +646,15 @@ export class CaixasService {
       arredondar(movimentos.filter((item) => tipos.includes(item.tipo)).reduce((total, item) => total + item.valor, 0));
 
     const totalVendas = somar(["venda"]);
-    const recebimentos = 0; // Etapa 18.2 — conceito retirado, sempre incluído em totalVendas.
     const entradasManuais = somar(["injecao"]);
     const saidasManuais = somar(["sangria"]);
     const devolucoes = somar(["cancelamento"]);
-    const totalEntradas = arredondar(totalVendas + recebimentos + entradasManuais);
+    const totalEntradas = arredondar(totalVendas + entradasManuais);
     const totalSaidas = arredondar(saidasManuais + devolucoes);
 
     return {
       valorAbertura: valorInicial,
       totalVendas,
-      recebimentos,
       entradasManuais,
       totalEntradas,
       saidasManuais,
@@ -680,7 +685,7 @@ export class CaixasService {
       case "faturamento":
         return copia.sort(
           (a, b) =>
-            ((a.resumo.totalVendas + a.resumo.recebimentos) - (b.resumo.totalVendas + b.resumo.recebimentos)) * fator || maisRecentePrimeiro(a, b),
+            (a.resumo.totalVendas - b.resumo.totalVendas) * fator || maisRecentePrimeiro(a, b),
         );
       case "saldo":
         return copia.sort((a, b) => (a.resumo.saldoEsperado - b.resumo.saldoEsperado) * fator || maisRecentePrimeiro(a, b));
@@ -771,3 +776,22 @@ export class CaixasService {
 
 // Re-exportado para os specs — evita repetir a lógica de arredondamento nos testes.
 export { situacaoDiferenca };
+
+/**
+ * Fase 8.6 (C-09) — FIADO das vendas registradas no caixa, excluídas as canceladas. O valor financiado é a soma das
+ * parcelas; o saldo em aberto, o que ainda falta receber delas (`valor − valorRecebido`).
+ */
+export function resumirFiadoDoCaixa(vendas: readonly Pick<VendaDocument, "status" | "parcelas">[]): ResumoFiadoDoCaixa {
+  let quantidadeVendas = 0;
+  let valorFinanciado = 0;
+  let saldoEmAberto = 0;
+  for (const venda of vendas) {
+    if (venda.status === "cancelada" || !venda.parcelas || venda.parcelas.length === 0) continue;
+    quantidadeVendas += 1;
+    for (const parcela of venda.parcelas) {
+      valorFinanciado += parcela.valor;
+      saldoEmAberto += Math.max(0, parcela.valor - (parcela.valorRecebido ?? 0));
+    }
+  }
+  return { quantidadeVendas, valorFinanciado: arredondar(valorFinanciado), saldoEmAberto: arredondar(saldoEmAberto) };
+}

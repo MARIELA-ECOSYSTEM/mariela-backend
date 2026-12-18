@@ -386,10 +386,10 @@ describe("HTTP — Caixas (integração — servidor real)", () => {
   it("GET /api/v1/caixas/estatisticas retorna as contagens agregadas", async () => {
     await abrirEFecharCaixaViaHttp();
     const resposta = await fetch(`${baseUrl}/api/v1/caixas/estatisticas`, { headers: authHeaders() });
-    const corpo = (await resposta.json()) as { data: { caixasFechados: number; recebimentosHoje: number } };
+    const corpo = (await resposta.json()) as { data: Record<string, unknown> & { caixasFechados: number } };
     expect(resposta.status).toBe(200);
     expect(corpo.data.caixasFechados).toBeGreaterThanOrEqual(1);
-    expect(corpo.data.recebimentosHoje).toBe(0); // conceito retirado do domínio
+    expect(corpo.data).not.toHaveProperty("recebimentosHoje"); // Fase 8.6 (C-06) — campo constante 0 retirado do contrato
   });
 
   it("GET /api/v1/caixas/:id inexistente retorna 404", async () => {

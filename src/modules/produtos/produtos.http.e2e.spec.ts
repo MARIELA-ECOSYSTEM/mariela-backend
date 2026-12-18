@@ -704,4 +704,60 @@ describe("HTTP — Produtos (integração — servidor real)", () => {
       expect(corpoDetalhe.data.variantes).toHaveLength(1);
     });
   });
+
+  describe("Fase 8.6 (F-08) — X-Request-Id em toda resposta (middleware registrado no AppModule)", () => {
+    it("rota protegida (401), rota de negócio (200) e /health devolvem X-Request-Id; um id seguro recebido é reaproveitado", async () => {
+      const semToken = await fetch(`${baseUrl}/api/v1/produtos`);
+      expect(semToken.status).toBe(401);
+      expect(semToken.headers.get("x-request-id")).toMatch(/^[0-9a-f-]{36}$/);
+      const comId = await fetch(`${baseUrl}/api/v1/produtos`, { headers: { ...jsonHeaders(adminAccessToken), "X-Request-Id": "teste-86-abcdef" } });
+      expect(comId.status).toBe(200);
+      expect(comId.headers.get("x-request-id")).toBe("teste-86-abcdef");
+      const saude = await fetch(`${baseUrl}/health`);
+      expect(saude.headers.get("x-request-id")).toMatch(/^[0-9a-f-]{36}$/);
+    });
+  });
+
+  describe("Fase 8.6 (A-03) — POST /produtos/:id/variantes/:varianteId/tamanhos/lote", () => {
+    const urlLote = (produtoId: string, varianteId: string) =>
+      `${baseUrl}/api/v1/produtos/${produtoId}/variantes/${varianteId}/tamanhos/lote`;
+
+    it("201: cria todos os tamanhos e devolve a variante", async () => {
+      const produto = await criarProdutoViaHttp();
+      const variante = await adicionarVarianteViaHttp(produto.id);
+      const resposta = await fetch(urlLote(produto.id, variante.id), {
+        method: "POST",
+        headers: jsonHeaders(adminAccessToken),
+        body: JSON.stringify({ tamanhos: [{ tamanho: "P", quantidade: 1 }, { tamanho: "M", quantidade: 2 }, { tamanho: "G", quantidade: 0 }] }),
+      });
+      expect(resposta.status).toBe(201);
+      const corpo = (await resposta.json()) as { data: { tamanhos: { tamanho: string; quantidade: number }[] } };
+      expect(corpo.data.tamanhos.map((t) => [t.tamanho, t.quantidade])).toEqual([["P", 1], ["M", 2], ["G", 0]]);
+    });
+
+    it("400: lista vazia, item sem tamanho, quantidade negativa ou campo desconhecido — com o campo do item", async () => {
+      const produto = await criarProdutoViaHttp();
+      const variante = await adicionarVarianteViaHttp(produto.id);
+      for (const [corpo, campo] of [
+        [{ tamanhos: [] }, "tamanhos"],
+        [{ tamanhos: [{ quantidade: 1 }] }, "tamanhos.0.tamanho"],
+        [{ tamanhos: [{ tamanho: "P", quantidade: -1 }] }, "tamanhos.0.quantidade"],
+        [{ tamanhos: [{ tamanho: "P", quantidade: 1, extra: true }] }, "tamanhos.0.extra"],
+      ] as const) {
+        const resposta = await fetch(urlLote(produto.id, variante.id), {
+          method: "POST",
+          headers: jsonHeaders(adminAccessToken),
+          body: JSON.stringify(corpo),
+        });
+        expect(resposta.status).toBe(400);
+        const erro = (await resposta.json()) as { errors: { field: string }[] };
+        expect(erro.errors.map((e) => e.field)).toContain(campo);
+      }
+    });
+
+    it("401 sem token", async () => {
+      const resposta = await fetch(urlLote("x", "y"), { method: "POST", headers: jsonHeaders(), body: "{}" });
+      expect(resposta.status).toBe(401);
+    });
+  });
 });

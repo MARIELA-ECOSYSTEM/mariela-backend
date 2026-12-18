@@ -1,6 +1,5 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Query, Req, UseGuards } from "@nestjs/common";
+import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Query, UseGuards } from "@nestjs/common";
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
-import type { Request } from "express";
 import { CurrentUser } from "../../common/decorators/current-user.decorator.js";
 import { Roles } from "../../common/decorators/roles.decorator.js";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard.js";
@@ -28,30 +27,13 @@ export class VendasController {
   constructor(private readonly vendasService: VendasService) {}
 
   /**
-   * Etapa 18.25 — contrato DUPLO retrocompatível, mesmo padrão exato já
-   * aprovado/implementado em `ClientesController.listar` (13.2),
-   * `FornecedoresController.listar` (14.2), `ColecoesController.listar`
-   * (15.2), `CampanhasController.listar` (16.2), `VendedoresController.listar`
-   * (17.2) e `CaixasController.listar` (18.2): decidido pela presença de
-   * QUALQUER query param na requisição BRUTA (`request.query`, lido ANTES do
-   * `ValidationPipe` preencher os defaults do DTO).
-   *
-   * - `GET /vendas` (zero query params) → contrato LEGADO do Backoffice
-   *   (`vendasApi.listar()`, que nunca envia parâmetro nenhum e espera o
-   *   array COMPLETO de vendas — a tela faz busca/filtro/paginação
-   *   inteiramente no cliente). Ver `VendasService.listarTodas`. Antes desta
-   *   etapa, `VendasController` era o único controller do domínio sem esse
-   *   fallback — vendas além das 20 primeiras (limite padrão de `listar()`)
-   *   ficavam silenciosamente de fora da tela.
-   * - QUALQUER query param presente (`page`, `limit`, `busca`, facetas…) →
-   *   contrato paginado/facetado já existente, inalterado.
+   * Fase 8.6 (G-06) — SEMPRE o contrato paginado/facetado (`page`/`limit` com padrão 1/20, máximo 100). O contrato
+   * LEGADO da Etapa 18.25 (zero parâmetros → array COMPLETO de vendas, sem limite) foi removido: o Backoffice passou a
+   * paginar e filtrar no servidor e era o único consumidor; o PDV não lista vendas.
    */
   @Get()
-  @ApiOperation({ summary: "Lista vendas. Sem parâmetros: array completo (contrato legado do Backoffice). Com page/limit/busca/facetas: contrato paginado." })
-  async listar(@Query() query: ListarVendasQueryDto, @Req() request: Request) {
-    if (Object.keys(request.query).length === 0) {
-      return { data: await this.vendasService.listarTodas() };
-    }
+  @ApiOperation({ summary: "Lista vendas paginadas, com busca, facetas e ordenação (padrão: página 1, 20 por página)." })
+  async listar(@Query() query: ListarVendasQueryDto) {
     return this.vendasService.listar(query);
   }
 
@@ -70,6 +52,13 @@ export class VendasController {
   @ApiOperation({ summary: "Lista itens de cancelamentos/devoluções com estoque ainda não restaurado (operador)." })
   async pendenciasRestauracaoEstoque() {
     return { data: await this.vendasService.listarPendenciasDeRestauracao(LIMITE_VENDAS_PENDENCIAS) };
+  }
+
+  /** Fase 8.6 (C-08) — efeitos pós-cancelamento ainda pendentes (somente leitura; ADMIN). */
+  @Get("efeitos-pendentes")
+  @ApiOperation({ summary: "Lista efeitos de cancelamentos/devoluções ainda pendentes (caixa, totais, auditoria)." })
+  async efeitosPendentes() {
+    return { data: await this.vendasService.listarEfeitosPendentes(LIMITE_VENDAS_PENDENCIAS) };
   }
 
   @Get(":id")
@@ -107,6 +96,14 @@ export class VendasController {
    * para repetir (cada linha é devolvida no máximo uma vez). Responde 200 com a venda atualizada — o resultado está em
    * `restauracaoEstoque` (pode continuar `pendente`/`requer_intervencao` se a falha persistir).
    */
+  /** Fase 8.6 (C-08) — conclui os efeitos pós-cancelamento pendentes da venda (sem a chave da operação original). */
+  @Post(":id/efeitos-pendentes/conclusao")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "Conclui os efeitos pendentes de cancelamentos/devoluções da venda (operador)." })
+  async concluirEfeitosPendentes(@Param("id") id: string, @CurrentUser("sub") usuarioId: string) {
+    return { data: await this.vendasService.concluirEfeitosPendentes(id, usuarioId) };
+  }
+
   @Post(":id/restauracao-estoque/reconciliacao")
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: "Tenta novamente devolver ao estoque os itens cancelados/devolvidos ainda pendentes (operador)." })

@@ -93,11 +93,21 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
       expect(configuracao.categorias).toEqual([]);
       expect(configuracao.tamanhos).toEqual([]);
       expect(configuracao.cores).toEqual([]);
-      expect(configuracao.formasPagamento).toEqual([]);
+      expect(configuracao.toJSON()).not.toHaveProperty("formasPagamento"); // Fase 8.6 — fora do schema e da API
       expect(configuracao.loja.nome).toBe("");
 
       const total = await connection.collection<Configuracao>("configuracoes").countDocuments({});
       expect(total).toBe(1); // nunca mais de um documento
+    });
+
+    it("Fase 8.6 (C-12) — ler a configuração NÃO grava nada: `atualizadoEm` não muda em leituras repetidas", async () => {
+      await service.obter(); // garante o singleton
+      const colecao = connection.collection<Configuracao>("configuracoes");
+      const antes = (await colecao.findOne({ _id: "global" }))?.atualizadoEm;
+      await new Promise((resolver) => setTimeout(resolver, 20));
+      for (let i = 0; i < 3; i += 1) await service.obter();
+      const depois = (await colecao.findOne({ _id: "global" }))?.atualizadoEm;
+      expect(depois?.getTime()).toBe(antes?.getTime());
     });
 
     it("chamadas repetidas de obter() sempre devolvem o MESMO documento (nunca cria um segundo)", async () => {
@@ -653,7 +663,7 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
       await service.adicionarItem("categorias", chave, USUARIO_ID);
       const documento = await service.obter();
       const serializado: object = documento.toJSON();
-      expect(Object.keys(serializado).sort()).toEqual(["atualizadoEm", "categorias", "cores", "formasPagamento", "loja", "mensagensWhatsapp", "tamanhos"].sort());
+      expect(Object.keys(serializado).sort()).toEqual(["atualizadoEm", "categorias", "cores", "loja", "mensagensWhatsapp", "tamanhos"].sort());
       expect(Reflect.get(serializado, "categoriasNormalizadas")).toBeUndefined();
     });
 
@@ -1901,7 +1911,7 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
       const { chave } = await corComVizinhas("T15");
       await pendenciaInterrompida(chave);
       const serializado: Record<string, unknown> = JSON.parse(JSON.stringify(await service.obter()));
-      expect(Object.keys(serializado).sort()).toEqual(["atualizadoEm", "categorias", "cores", "formasPagamento", "loja", "mensagensWhatsapp", "tamanhos"]);
+      expect(Object.keys(serializado).sort()).toEqual(["atualizadoEm", "categorias", "cores", "loja", "mensagensWhatsapp", "tamanhos"]);
     });
 
     it("pendência malformada: reportada e registrada em log, NUNCA apagada; as válidas continuam sendo processadas", async () => {
@@ -2056,14 +2066,15 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
       }
     });
 
-    it("a resposta expõe só os códigos aceitos fora da venda; o campo histórico do documento é preservado, nunca apagado", async () => {
+    it("Fase 8.6 — a resposta não expõe lista de formas, nem um valor solto gravado direto no documento", async () => {
       await service.obter(); // garante o singleton
-      const colecao = connection.collection<Configuracao>("configuracoes");
+      const colecao = connection.collection<Configuracao & { formasPagamento?: string[] }>("configuracoes");
       const anterior = (await colecao.findOne({ _id: "global" }))?.formasPagamento;
       try {
         await colecao.updateOne({ _id: "global" }, { $set: { formasPagamento: ["Dinheiro", "Pix", "Vale-presente"] } });
-        const json = (await service.obter()).toJSON() as unknown as { formasPagamento: string[] };
-        expect(json.formasPagamento).toEqual(["DINHEIRO", "PIX", "CARTAO_DE_DEBITO", "CARTAO_DE_CREDITO"]);
+        // Fase 8.6 — um valor solto gravado direto no documento nunca chega à API (o campo saiu do schema e da resposta).
+        const json = (await service.obter()).toJSON() as unknown as Record<string, unknown>;
+        expect(json).not.toHaveProperty("formasPagamento");
         expect((await colecao.findOne({ _id: "global" }))?.formasPagamento).toEqual(["Dinheiro", "Pix", "Vale-presente"]);
       } finally {
         await colecao.updateOne({ _id: "global" }, { $set: { formasPagamento: anterior ?? [] } });

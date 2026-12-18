@@ -1,3 +1,5 @@
+import { VendasRepository } from "../vendas/vendas.repository.js";
+import { montarContasAReceber, type ContasAReceber } from "./contas-a-receber.js";
 import { Injectable } from "@nestjs/common";
 import { ProdutosRepository } from "../produtos/produtos.repository.js";
 import type { ProdutoDocument } from "../produtos/schemas/produto.schema.js";
@@ -40,7 +42,15 @@ function cadastrosPorMes(produtos: ProdutoDocument[], agora: Date): RelatorioSer
  */
 @Injectable()
 export class RelatoriosService {
-  constructor(private readonly produtosRepository: ProdutosRepository) {}
+  constructor(
+    private readonly produtosRepository: ProdutosRepository,
+    private readonly vendasRepository: VendasRepository,
+  ) {}
+
+  /** Fase 8.6 (C-13) — FIADO em aberto e vencido, por cliente (ver `contas-a-receber.ts`). */
+  async contasAReceber(agora = new Date()): Promise<ContasAReceber> {
+    return montarContasAReceber(await this.vendasRepository.listarComFiadoEmAberto(), agora);
+  }
 
   async resumo(): Promise<ResumoRelatorios> {
     const agora = new Date();

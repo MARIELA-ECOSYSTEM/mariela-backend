@@ -13,7 +13,6 @@ import {
   type TipoEventoVenda,
 } from "../vendas.constants.js";
 import { resumoRestauracao, type ResumoRestauracaoVenda } from "../restauracao-estoque.util.js";
-import { aplicarApresentacaoDeForma } from "../formas-pagamento.js";
 import { anotarParcelasSerializadas } from "../parcelas-fiado.js";
 
 export const ESTADOS_FOTO_SNAPSHOT = ["pendente", "gerada", "falhou"] as const;
@@ -240,8 +239,6 @@ export class PagamentoVenda {
 }
 export const PagamentoVendaSchema = SchemaFactory.createForClass(PagamentoVenda);
 aplicarSerializacaoPadrao(PagamentoVendaSchema);
-// Fase 5.1 — camada de leitura: texto histórico conhecido sai como código; desconhecido sai como está, com `formaAntiga`.
-aplicarApresentacaoDeForma(PagamentoVendaSchema, "forma", "formaAntiga");
 
 /**
  * Correção D2 — uma aplicação de dinheiro numa parcela do FIADO (trilha de auditoria): de qual pagamento da venda veio,
@@ -300,7 +297,6 @@ export class ParcelaVenda {
 }
 export const ParcelaVendaSchema = SchemaFactory.createForClass(ParcelaVenda);
 aplicarSerializacaoPadrao(ParcelaVendaSchema);
-aplicarApresentacaoDeForma(ParcelaVendaSchema, "formaPagamento", "formaPagamentoAntiga");
 
 @Schema({ _id: false })
 export class EventoHistoricoVenda {
@@ -641,12 +637,6 @@ export class Venda {
   @Prop({ type: String, required: true })
   formaPagamento!: string;
 
-  @Prop({ type: Number, default: 1 })
-  totalParcelas!: number;
-
-  @Prop({ type: Number, default: 0 })
-  parcelasPagas!: number;
-
   @Prop({ type: String, trim: true, maxlength: 400, default: "" })
   observacao!: string;
 
@@ -742,8 +732,6 @@ aplicarSerializacaoPadrao(VendaSchema, ["efeitosPendentesCancelamento", "idempot
     }) as never,
   });
 }
-// Fase 5.1 — forma principal da venda (listagem/filtro): mesma camada de leitura dos pagamentos e parcelas.
-aplicarApresentacaoDeForma(VendaSchema, "formaPagamento", "formaPagamentoAntiga");
 
 /**
  * Correção D2 — cada parcela serializada ganha `saldo` e `situacao` (derivados; ver `parcelas-fiado.ts`). Projeções sem

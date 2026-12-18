@@ -27,7 +27,6 @@ import { EventoVendedor, type EventoVendedorDocument } from "./schemas/evento-ve
 import type { VendedorDocument } from "./schemas/vendedor.schema.js";
 import type { VendaResumoDoVendedor } from "./vendedores.types.js";
 import { normalizarTelefone } from "./utils/normalizacao.util.js";
-import { formaPagamentoParaResposta } from "../vendas/formas-pagamento.js";
 
 export interface ResultadoListaVendedores {
   data: VendedorDocument[];
@@ -267,9 +266,7 @@ export class VendedoresService {
       valorDevolvido: venda.valorDevolvido,
       temPromocao: venda.temPromocao,
       temDesconto: venda.temDesconto,
-      ...formaPagamentoParaResposta(venda.formaPagamento),
-      totalParcelas: venda.totalParcelas,
-      parcelasPagas: venda.parcelasPagas,
+      formaPagamento: venda.formaPagamento,
       status: venda.status,
     };
   }

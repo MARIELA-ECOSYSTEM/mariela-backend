@@ -82,9 +82,9 @@ describe("comando limpar-uploads-abandonados (Fase 60.3)", () => {
       for (const segredo of ["SenhaSecretaDoAtlas123", "segredo-ficticio-r2", "mongodb://", "mongodb+srv://"]) expect(texto).not.toContain(segredo);
     }
 
-    it("--banco obrigatório; parâmetros desconhecidos (sem opção de contorno) e valores livres não ecoados", async () => {
+    it("--banco obrigatório; parâmetros desconhecidos e valores livres não ecoados; --confirmar-producao só com --apply", async () => {
       await recusado([], {}, "é obrigatório");
-      await recusado([...ARGS_APPLY, "--confirmar-producao", "marielaDB"], {}, 'Parâmetro desconhecido "--confirmar-producao"');
+      await recusado([...ARGS_DRY_RUN, "--confirmar-producao", "marielaDB"], {}, 'só vale junto com "--apply"');
       await recusado([...ARGS_APPLY, "--forcar"], {}, 'Parâmetro desconhecido "--forcar"');
       await recusado(["--banco", BANCO, URI_PRODUCAO], {}, "(valor não exibido)");
     });
@@ -95,10 +95,17 @@ describe("comando limpar-uploads-abandonados (Fase 60.3)", () => {
       await recusado(ARGS_DRY_RUN, { uri: null }, "MONGODB_URI não está definida");
     });
 
-    it("--apply só no mariela_test local: produção local, Atlas/Render e host remoto são recusados", async () => {
+    it("--apply fora do mariela_test local: recusado sem --confirmar-producao EXATO; com ele, autorizado (Fase 8.6, B-04)", async () => {
       await recusado(["--banco", "marielaDB", "--apply"], { uri: "mongodb://127.0.0.1:27017/marielaDB" }, "Limpeza recusada");
       await recusado(["--banco", "marielaDB", "--apply"], { uri: URI_PRODUCAO }, "conexão externa (Atlas/Render ou host remoto)");
+      await recusado(["--banco", "marielaDB", "--apply", "--confirmar-producao", "marieladb"], { uri: URI_PRODUCAO }, "nome EXATO do banco");
+      await recusado(["--banco", "marielaDB", "--apply", "--confirmar-producao", "outro"], { uri: URI_PRODUCAO }, "nome EXATO do banco");
       await recusado(ARGS_APPLY, { uri: "mongodb://db.remoto.exemplo.com:27017/mariela_test" }, "conexão externa");
+      // Com a confirmação exata: autorizado (validação pura; nenhuma conexão é aberta neste teste).
+      expect(validarAmbiente({ banco: "marielaDB", aplicar: true, confirmarProducao: "marielaDB" }, URI_PRODUCAO, R2_FICTICIO)).toMatchObject({
+        ok: true,
+        valor: { modo: "apply", ambiente: "protegido" },
+      });
     });
 
     it("--apply sem o storage configurado é recusado; o dry-run segue autorizado (inclusive em banco protegido, só leitura)", async () => {

@@ -69,7 +69,7 @@ describe("ProdutosService (integração — MongoDB real)", () => {
     for (const cor of ["Branco", "Preto", "Verde", "Azul", "Vermelho", "Amarelo", "Azul Marinho", "Rosé"]) {
       await garantirItemConfiguracao(configuracoesService, "cores", cor);
     }
-    for (const tamanho of ["M", "P", "U"]) {
+    for (const tamanho of ["M", "P", "U", "G"]) {
       await garantirItemConfiguracao(configuracoesService, "tamanhos", tamanho);
     }
     // Fase 55.1 — mesmo pré-requisito, agora para `criar`/`atualizar` (categoria).
@@ -426,6 +426,91 @@ describe("ProdutosService (integração — MongoDB real)", () => {
       await expect(
         service.ajustarQuantidadeTamanho(produto.id, String(variante._id), { tamanhoId, delta: -3, exigirExistente: true }),
       ).rejects.toThrow(ApiException);
+    });
+
+    describe("Fase 8.6 (A-03) — vários tamanhos numa operação atômica", () => {
+      const movimentacoes = (produtoId: string) =>
+        connection.collection("movimentacoes_estoque").find({ produtoId: new Types.ObjectId(produtoId) }).toArray();
+
+      it("cria todos os tamanhos do lote com saldo inicial, numa gravação, com uma entrada no ledger por saldo positivo", async () => {
+        const produto = await service.criar(payloadProduto("Lote1"), null);
+        const variante = await service.adicionarVariante(produto.id, { cor: "Preto" }, null);
+        const resultado = await service.adicionarTamanhos(
+          produto.id,
+          String(variante._id),
+          { tamanhos: [{ tamanho: " p ", quantidade: 2 }, { tamanho: "M", quantidade: 0 }, { tamanho: "g", quantidade: 5 }] },
+          null,
+        );
+        expect(resultado.tamanhos.map((t) => [t.tamanho, t.quantidade])).toEqual([["P", 2], ["M", 0], ["G", 5]]);
+        const relido = await service.obterPorId(produto.id);
+        expect(relido.quantidadeTotal).toBe(7);
+        const ledger = await movimentacoes(produto.id);
+        expect(ledger.map((m) => [m["tipo"], m["quantidade"], m["origem"]]).sort()).toEqual([
+          ["entrada", 2, "cadastro"],
+          ["entrada", 5, "cadastro"],
+        ]);
+      });
+
+      it("um item recusado (duplicado na variante) desfaz o lote inteiro: nenhum tamanho, saldo ou ledger", async () => {
+        const produto = await service.criar(payloadProduto("Lote2"), null);
+        const variante = await service.adicionarVariante(produto.id, { cor: "Preto" }, null);
+        await service.adicionarTamanho(produto.id, String(variante._id), { tamanho: "M", quantidade: 1 }, null);
+        const erro = await service
+          .adicionarTamanhos(produto.id, String(variante._id), { tamanhos: [{ tamanho: "P", quantidade: 4 }, { tamanho: "m", quantidade: 2 }] }, null)
+          .catch((e: unknown) => e);
+        expect(erro).toBeInstanceOf(ApiException);
+        expect((erro as ApiException).errors[0]?.field).toBe("tamanhos.1.tamanho");
+        const relido = await service.obterPorId(produto.id);
+        expect(relido.variantes[0]!.tamanhos.map((t) => t.tamanho)).toEqual(["M"]);
+        expect(relido.quantidadeTotal).toBe(1);
+        expect(await movimentacoes(produto.id)).toHaveLength(1); // só a do tamanho M criado antes
+      });
+
+      it("recusa repetição dentro do lote, tamanho não cadastrado e a regra do tamanho único — sem efeito colateral", async () => {
+        const produto = await service.criar(payloadProduto("Lote3"), null);
+        const variante = await service.adicionarVariante(produto.id, { cor: "Preto" }, null);
+        const id = String(variante._id);
+        const campo = async (tamanhos: { tamanho: string; quantidade: number }[]) => {
+          const e = await service.adicionarTamanhos(produto.id, id, { tamanhos }, null).catch((x: unknown) => x);
+          expect(e).toBeInstanceOf(ApiException);
+          return (e as ApiException).errors[0]?.field;
+        };
+        expect(await campo([{ tamanho: "P", quantidade: 1 }, { tamanho: " p", quantidade: 1 }])).toBe("tamanhos.1.tamanho");
+        expect(await campo([{ tamanho: "P", quantidade: 1 }, { tamanho: "XGG", quantidade: 1 }])).toBe("tamanhos.1.tamanho");
+        expect(await campo([{ tamanho: "P", quantidade: 1 }, { tamanho: "U", quantidade: 1 }])).toBe("tamanhos.1.tamanho");
+        const relido = await service.obterPorId(produto.id);
+        expect(relido.variantes[0]!.tamanhos).toHaveLength(0);
+        expect(await movimentacoes(produto.id)).toHaveLength(0);
+      });
+
+      it("repetir o MESMO lote (ex.: reenvio após timeout) nunca duplica: é recusado inteiro", async () => {
+        const produto = await service.criar(payloadProduto("Lote4"), null);
+        const variante = await service.adicionarVariante(produto.id, { cor: "Preto" }, null);
+        const lote = { tamanhos: [{ tamanho: "P", quantidade: 1 }, { tamanho: "M", quantidade: 1 }] };
+        await service.adicionarTamanhos(produto.id, String(variante._id), lote, null);
+        await expect(service.adicionarTamanhos(produto.id, String(variante._id), lote, null)).rejects.toThrow(ApiException);
+        const relido = await service.obterPorId(produto.id);
+        expect(relido.variantes[0]!.tamanhos).toHaveLength(2);
+        expect(relido.quantidadeTotal).toBe(2);
+        expect(await movimentacoes(produto.id)).toHaveLength(2);
+      });
+
+      it("concorrência: dois lotes simultâneos com um tamanho em comum — no máximo um aplica, sem tamanho duplicado", async () => {
+        const produto = await service.criar(payloadProduto("Lote5"), null);
+        const variante = await service.adicionarVariante(produto.id, { cor: "Preto" }, null);
+        const id = String(variante._id);
+        const resultados = await Promise.allSettled([
+          service.adicionarTamanhos(produto.id, id, { tamanhos: [{ tamanho: "P", quantidade: 1 }, { tamanho: "M", quantidade: 1 }] }, null),
+          service.adicionarTamanhos(produto.id, id, { tamanhos: [{ tamanho: "M", quantidade: 2 }, { tamanho: "G", quantidade: 2 }] }, null),
+        ]);
+        expect(resultados.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+        const relido = await service.obterPorId(produto.id);
+        const nomes = relido.variantes[0]!.tamanhos.map((t) => t.tamanho);
+        expect(new Set(nomes).size).toBe(nomes.length);
+        expect(nomes.filter((n) => n === "M")).toHaveLength(1);
+        const ledger = await movimentacoes(produto.id);
+        expect(ledger.reduce((t, m) => t + (m["quantidade"] as number), 0)).toBe(relido.quantidadeTotal);
+      });
     });
   });
 

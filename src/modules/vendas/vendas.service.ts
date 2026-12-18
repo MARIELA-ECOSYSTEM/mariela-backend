@@ -37,7 +37,6 @@ import {
   modalidadeDaForma,
   regraDaForma,
   rotuloDaForma,
-  valoresGravadosDaForma,
   type FormaPagamentoRecebimento,
 } from "./formas-pagamento.js";
 import type { ReconciliacaoEstoqueConfig } from "../../config/configuration.js";
@@ -184,6 +183,26 @@ export interface PendenciaRestauracaoEstoque {
   ultimaTentativaEm: Date | null;
   proximaTentativaEm: Date | null;
   ultimaFalha: { classe: string; codigo: string | null; mensagem: string; em: Date } | null;
+}
+
+/** Fase 8.6 (C-08) — um efeito pós-cancelamento ainda pendente (sem identificadores internos além dos da venda/evento). */
+export interface EfeitoPendenteListado {
+  vendaId: string;
+  vendaCodigo: string;
+  vendaStatus: string;
+  clienteNome: string;
+  eventoId: string;
+  /** `integral` (cancelamento) ou `parcial` (devolução), quando o evento existe na venda. */
+  eventoTipo: string | null;
+  efeito: string;
+  registradoEm: Date;
+}
+
+export interface EfeitosPendentesCancelamento {
+  /** Vendas com ao menos um efeito pendente (total no banco). */
+  totalVendas: number;
+  vendasListadas: number;
+  itens: EfeitoPendenteListado[];
 }
 
 export interface PendenciasRestauracaoEstoque {
@@ -536,8 +555,6 @@ export class VendasService {
             // Fase 5.1 — forma principal (listagem/filtro): a primeira linha RECEBIDA; só uma venda inteiramente fiada
             // fica com "FIADO". Sem linha nenhuma (valor final zero), `FORMA_INDEFINIDA`.
             formaPagamento: pagamentos[0]?.forma ?? (linhaFiado ? "FIADO" : FORMA_INDEFINIDA),
-            totalParcelas: parcelas.length || 1,
-            parcelasPagas: 0,
             observacao: dados.observacao?.trim() ?? "",
             pagamentos,
             parcelas,
@@ -597,22 +614,10 @@ export class VendasService {
     return venda;
   }
 
-  /**
-   * Etapa 18.25 — contrato LEGADO do Backoffice (`GET /vendas` sem nenhum
-   * query param), mesmo padrão já aprovado em Clientes/Fornecedores/Coleções/
-   * Campanhas/Vendedores/Caixas: devolve TODAS as vendas, sem truncar pelo
-   * `limit` padrão de `listar()`. Ver `VendasController.listar` para a
-   * decisão de qual contrato usar.
-   */
-  async listarTodas(): Promise<VendaDocument[]> {
-    return this.vendasRepository.listarTodas();
-  }
 
   async listar(query: ListarVendasQueryDto): Promise<ResultadoListaVendas> {
-    // Fase 5.1 — filtrar por um código (ex.: DINHEIRO) também encontra as vendas antigas gravadas com o texto histórico
-    // equivalente ("Dinheiro"): o código é expandido nos valores GRAVADOS que o representam. Um texto antigo
-    // desconhecido continua filtrando só por ele mesmo.
-    const pagamento = query.pagamento.length > 0 ? await this.expandirFiltroDeForma(query.pagamento) : query.pagamento;
+    // Fase 8.6 (C-04) — o filtro por forma considera TODAS as linhas da venda (ver `vendas-filtros.util.ts`).
+    const pagamento = query.pagamento;
     const selecao: SelecaoFacetas = {
       status: query.status,
       periodo: query.periodo,
@@ -639,11 +644,6 @@ export class VendasService {
       meta: { total, page: query.page, limit: query.limit, totalPages: Math.max(1, Math.ceil(total / query.limit)) },
       facets,
     };
-  }
-
-  private async expandirFiltroDeForma(valores: string[]): Promise<string[]> {
-    const distintos = await this.vendasRepository.distintosFormaPagamento();
-    return [...new Set(valores.flatMap((valor) => valoresGravadosDaForma(valor, distintos)))];
   }
 
   async obterPorId(id: string): Promise<VendaDocument> {
@@ -859,7 +859,6 @@ export class VendasService {
       aplicarNaParcela(parcela, saldoAgora, { pagamentoId: String(novoPagamento._id), data: agora, forma, origem: "baixa" });
       documento.valorPago = arredondar(documento.pagamentos.reduce((total, item) => total + item.valor, 0));
       documento.valorPendente = arredondar(Math.max(0, documento.valorFinal - documento.valorPago));
-      documento.parcelasPagas = documento.parcelas.filter((item) => item.pagoEm).length;
       if (documento.valorPendente === 0) documento.status = "concluida";
       documento.historico.push({
         dataHora: agora,
@@ -1035,7 +1034,6 @@ export class VendasService {
         data: dataRecebimento,
         forma: estruturado.forma,
       });
-      documento.parcelasPagas = documento.parcelas.filter((item) => item.pagoEm).length;
       documento.valorPago = arredondar(documento.valorPago + valor);
       documento.valorPendente = arredondar(Math.max(0, documento.valorFinal - documento.valorPago));
       if (documento.valorPendente === 0) documento.status = "concluida";
@@ -1725,6 +1723,44 @@ export class VendasService {
    * Fase 60.4.3.4.18 — consulta do operador (rota ADMIN `GET /vendas/restauracoes-estoque/pendentes`): toda linha
    * ainda não restaurada, com estado, tentativas, agenda e falha segura. Somente leitura.
    */
+  /**
+   * Fase 8.6 (C-08) — efeitos pós-cancelamento ainda pendentes (lançamento no caixa, reversão de agregados, auditoria).
+   * Antes só eram retomados quando o Backoffice repetia a MESMA operação (mesma chave); se a operação fosse descartada,
+   * a pendência ficava para sempre. Somente leitura.
+   */
+  async listarEfeitosPendentes(limite: number): Promise<EfeitosPendentesCancelamento> {
+    const { vendas, total } = await this.vendasRepository.listarVendasComEfeitosPendentes(limite);
+    const itens: EfeitoPendenteListado[] = [];
+    for (const venda of vendas) {
+      for (const pendente of venda.efeitosPendentesCancelamento ?? []) {
+        const evento = venda.cancelamentos?.find((item) => String(item._id) === pendente.eventoId);
+        itens.push({
+          vendaId: venda.id,
+          vendaCodigo: venda.codigo,
+          vendaStatus: venda.status,
+          clienteNome: venda.clienteNome,
+          eventoId: pendente.eventoId,
+          eventoTipo: evento?.tipo ?? null,
+          efeito: pendente.efeito,
+          registradoEm: pendente.registradoEm,
+        });
+      }
+    }
+    return { totalVendas: total, vendasListadas: vendas.length, itens };
+  }
+
+  /**
+   * Fase 8.6 (C-08) — conclusão SOLICITADA por um operador, sem repetir a operação nem precisar da chave original:
+   * a mesma rotina do replay (`concluirEfeitosPosCancelamento`), em que cada efeito tem o próprio controle de
+   * "exatamente uma vez". O que falhar de novo continua pendente e o erro original é devolvido (nunca vira sucesso).
+   */
+  async concluirEfeitosPendentes(vendaId: string, usuarioId: string | null): Promise<VendaDocument> {
+    const venda = await this.vendasRepository.encontrarPorIdOuFalhar(vendaId);
+    await this.concluirEfeitosPosCancelamento(venda.id);
+    await this.registrarEvento(venda.id, "venda.efeitos_pendentes_concluidos", usuarioId, {});
+    return this.vendasRepository.encontrarPorIdOuFalhar(venda.id);
+  }
+
   async listarPendenciasDeRestauracao(limite: number): Promise<PendenciasRestauracaoEstoque> {
     const { vendas, total } = await this.vendasRepository.listarVendasComRestauracaoNaoConcluida(limite);
     const itens: PendenciaRestauracaoEstoque[] = [];
@@ -2219,8 +2255,9 @@ export class VendasService {
     const valorParcela = arredondar(valorPendente / total);
     return Array.from({ length: total }, (_, indice) => {
       const numero = indice + 1;
+      // Fase 8.6 (C-10) — a 1ª parcela vence 30 dias depois da venda; as seguintes, a cada 30 dias (30, 60, 90…).
       const vencimento = new Date(dataVenda);
-      vencimento.setDate(vencimento.getDate() + indice * 30);
+      vencimento.setDate(vencimento.getDate() + numero * 30);
       const valor = numero === total ? arredondar(valorPendente - valorParcela * (total - 1)) : valorParcela;
       // Correção D2 — nasce sem nada recebido; a trilha de aplicações começa vazia.
       return { numero, total, valor, vencimento, pagoEm: null, formaPagamento: null, valorRecebido: 0, recebimentos: [] };

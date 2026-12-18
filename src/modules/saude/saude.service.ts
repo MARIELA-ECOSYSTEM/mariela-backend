@@ -1,7 +1,20 @@
-import { Injectable } from "@nestjs/common";
+import { Injectable, Optional } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
 import { InjectConnection } from "@nestjs/mongoose";
 import type { Connection } from "mongoose";
 import { commitDaPlataforma, versaoDaAplicacao } from "../../common/plataforma/versao-aplicacao.js";
+import type { Configuration } from "../../config/configuration.js";
+import { storageConfigurado } from "../media/media-config.util.js";
+
+/**
+ * Fase 8.6 — estado do storage de mídia: se as 5 variáveis existem e a ORIGEM pública de leitura (esquema + host, sem
+ * caminho). Não é segredo — é a mesma origem que aparece em toda URL de imagem devolvida pela API — e permite conferir
+ * a produção (ex.: `https://media.mariela.app`) sem acesso ao painel. Nenhuma credencial, bucket ou conta é exposto.
+ */
+export interface StatusMidia {
+  configurada: boolean;
+  origemPublica: string | null;
+}
 
 export interface StatusBancoDados {
   status: "up" | "down";
@@ -17,11 +30,27 @@ export interface StatusSaude {
   /** Fase 8.1 (DT-06) — `RENDER_GIT_COMMIT` (SHA, minúsculas); `null` fora do Render ou com valor inválido. */
   commit: string | null;
   database: StatusBancoDados;
+  midia: StatusMidia;
 }
 
 @Injectable()
 export class SaudeService {
-  constructor(@InjectConnection() private readonly connection: Connection) {}
+  constructor(
+    @InjectConnection() private readonly connection: Connection,
+    @Optional() private readonly configService?: ConfigService<Configuration>,
+  ) {}
+
+  private statusMidia(): StatusMidia {
+    const configurada = storageConfigurado(this.configService);
+    const base = this.configService?.get("storage", { infer: true })?.r2.publicBaseUrl ?? "";
+    let origemPublica: string | null = null;
+    try {
+      origemPublica = configurada && base ? new URL(base).origin : null;
+    } catch {
+      origemPublica = null;
+    }
+    return { configurada, origemPublica };
+  }
 
   verificar(): StatusSaude {
     const readyState = this.connection.readyState;
@@ -35,6 +64,7 @@ export class SaudeService {
       versao: versaoDaAplicacao(),
       commit: commitDaPlataforma(),
       database: { status: bancoDeDadosOk ? "up" : "down", readyState },
+      midia: this.statusMidia(),
     };
   }
 }

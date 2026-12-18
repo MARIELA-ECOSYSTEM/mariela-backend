@@ -51,7 +51,8 @@ export type Ordem = "asc" | "desc";
 /** Quantidade de dígitos válida para um telefone brasileiro com DDD (fixo ou celular) — mesma regra de Clientes. */
 export const TELEFONE_DIGITOS_VALIDOS = [10, 11];
 
-export const SENHA_TAMANHO_MINIMO = 6;
+/** Fase 8.6 (D-10) — 6 → 8, igual à senha mínima do ADMIN. */
+export const SENHA_TAMANHO_MINIMO = 8;
 /** Mesmo limite do `LoginPdvDto`: uma senha maior seria gravada mas nunca permitiria login no PDV. */
 export const SENHA_TAMANHO_MAXIMO = 200;
 

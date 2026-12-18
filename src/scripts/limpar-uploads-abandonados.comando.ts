@@ -77,11 +77,12 @@ export const CODIGOS_DE_SAIDA = {
 } as const;
 
 export const USO = [
-  "Uso: bun run midias:limpar-abandonadas --banco <nome-do-banco> [--apply]",
+  "Uso: bun run midias:limpar-abandonadas --banco <nome-do-banco> [--apply [--confirmar-producao <nome-do-banco>]]",
   "     (equivale a: bun run src/scripts/limpar-uploads-abandonados.ts --banco <nome-do-banco> [--apply])",
   "  --banco <nome>  obrigatório; precisa ser EXATAMENTE o banco da MONGODB_URI configurada",
   "  --apply         exclui os objetos abandonados e marca os registros como descartados (sem ele: dry-run).",
-  "                  Nesta fase, só em banco de teste local e com as variáveis R2_* configuradas.",
+  "                  Exige as variáveis R2_* configuradas. Fora do banco de teste local, exige também",
+  "  --confirmar-producao <nome>  o nome EXATO do banco (Fase 8.6): confirmação explícita do operador.",
   `  Códigos de saída: ${CODIGOS_DE_SAIDA.sucesso} sucesso | ${CODIGOS_DE_SAIDA.intervencaoNecessaria} há itens para análise | ` +
     `${CODIGOS_DE_SAIDA.recusado} recusado antes de conectar | ${CODIGOS_DE_SAIDA.falha} falha na execução`,
 ].join("\n");
@@ -89,13 +90,16 @@ export const USO = [
 export interface OpcoesComando {
   banco: string;
   aplicar: boolean;
+  /** Fase 8.6 (B-04) — confirmação explícita do banco protegido para o `--apply` (o nome EXATO do banco). */
+  confirmarProducao?: string | null;
 }
 
-const PARAMETROS_CONHECIDOS = new Set(["--banco", "--apply"]);
+const PARAMETROS_CONHECIDOS = new Set(["--banco", "--apply", "--confirmar-producao"]);
 
 export function interpretarArgumentos(argv: readonly string[]): Resultado<OpcoesComando> {
   let banco: string | null = null;
   let aplicar = false;
+  let confirmarProducao: string | null = null;
   const vistos = new Set<string>();
   for (let indice = 0; indice < argv.length; indice += 1) {
     const argumento = argv[indice] ?? "";
@@ -109,11 +113,13 @@ export function interpretarArgumentos(argv: readonly string[]): Resultado<Opcoes
     const valor = argv[indice + 1];
     if (valor === undefined || valor.startsWith("--") || valor.trim() === "") return { ok: false, erro: `O parâmetro "${argumento}" exige um valor.` };
     indice += 1;
-    banco = valor;
+    if (argumento === "--confirmar-producao") confirmarProducao = valor;
+    else banco = valor;
   }
   if (banco === null) return { ok: false, erro: 'O parâmetro "--banco <nome-do-banco>" é obrigatório.' };
   if (!NOME_DE_BANCO_VALIDO.test(banco)) return { ok: false, erro: "Nome de banco inválido em --banco (use só letras, números, _ ou -)." };
-  return { ok: true, valor: { banco, aplicar } };
+  if (confirmarProducao !== null && !aplicar) return { ok: false, erro: 'O parâmetro "--confirmar-producao" só vale junto com "--apply".' };
+  return { ok: true, valor: { banco, aplicar, confirmarProducao } };
 }
 
 export type ConfigR2 = StorageConfig["r2"];
@@ -149,12 +155,15 @@ export function validarAmbiente(opcoes: OpcoesComando, uri: string | undefined, 
     return { ok: false, erro: `O banco informado em --banco ("${opcoes.banco}") é diferente do banco da MONGODB_URI configurada ("${analise.banco}").` };
   }
   const ambiente = classificarAmbiente(analise);
-  if (opcoes.aplicar && ambiente !== "teste") {
+  // Fase 8.6 (B-04) — fora do banco de teste local, o --apply exige a confirmação EXATA do banco (mesmo padrão dos
+  // comandos de ADMIN). As demais travas (execução local, nunca no Render/container/artefato) continuam valendo.
+  if (opcoes.aplicar && ambiente !== "teste" && opcoes.confirmarProducao !== opcoes.banco) {
     return {
       ok: false,
       erro:
-        `Limpeza recusada em "${opcoes.banco}": nesta fase o --apply só é permitido em banco de teste em host local ` +
-        `(${analise.local ? "banco não reconhecido como teste" : "conexão externa (Atlas/Render ou host remoto)"}). Use o dry-run para analisar.`,
+        `Limpeza recusada em "${opcoes.banco}": fora do banco de teste local ` +
+        `(${analise.local ? "banco não reconhecido como teste" : "conexão externa (Atlas/Render ou host remoto)"}), o --apply exige ` +
+        `--confirmar-producao com o nome EXATO do banco. Rode antes o dry-run para analisar.`,
     };
   }
   if (opcoes.aplicar && r2 === null) {

@@ -43,16 +43,13 @@ export interface DadosCriarMovimento {
 /**
  * Etapa 18.2 — saldo sem limite inferior de zero: `saldoEsperado` pode ser
  * negativo (sangria/cancelamento sem cobertura de saldo é uma decisão de
- * negócio permitida, não um erro). `totalVendas`/`recebimentos` são mantidos
- * no formato já consumido pelo Backoffice (`ResumoCaixa`), mas
- * `recebimentos` é sempre `0`: o conceito de "recebimento de parcela"
- * separado de "venda" não existe mais no novo domínio — toda entrada de
- * venda (à vista ou baixa de parcela) é só `totalVendas` agora.
+ * negócio permitida, não um erro). Toda entrada de venda (à vista, recebimento
+ * posterior ou baixa de parcela) está em `totalVendas`. Fase 8.6 (C-06) — o campo
+ * `recebimentos`, sempre 0 desde a Etapa 18.2, saiu do contrato.
  */
 export interface ResumoCaixaCalculado {
   valorAbertura: number;
   totalVendas: number;
-  recebimentos: number;
   entradasManuais: number;
   totalEntradas: number;
   saidasManuais: number;
@@ -72,13 +69,11 @@ export interface ResumoCaixaCalculado {
 }
 
 export interface ResumoFormaPagamentoCaixa {
-  /** Fase 5.1 — o código da forma; texto histórico desconhecido aparece como foi registrado (ver `antiga`). */
+  /** Fase 5.1 — o código da forma. */
   forma: string;
-  /** Fase 5.1 — rótulo para exibição (o rótulo oficial do código, ou o texto histórico). */
+  /** Fase 5.1 — rótulo para exibição (o rótulo oficial do código). */
   rotulo: string;
-  /** Fase 5.1 — `true` = texto histórico desconhecido, agrupado pelo próprio nome. */
-  antiga: boolean;
-  /** `true` só para DINHEIRO (inclusive o texto histórico "Dinheiro"): a única forma que movimenta a gaveta. */
+  /** `true` só para DINHEIRO: a única forma que movimenta a gaveta. */
   dinheiroFisico: boolean;
   entradas: number;
   saidas: number;
@@ -116,9 +111,5 @@ export interface VendaResumoDoCaixa {
   temPromocao: boolean;
   temDesconto: boolean;
   formaPagamento: string;
-  /** Fase 5.1 — `true` = texto histórico desconhecido em `formaPagamento` (ver `formas-pagamento.ts`). */
-  formaPagamentoAntiga: boolean;
-  totalParcelas: number;
-  parcelasPagas: number;
   status: StatusVenda;
 }

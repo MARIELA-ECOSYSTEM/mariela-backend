@@ -552,7 +552,7 @@ describe("CaixasService (integração — MongoDB real)", () => {
 
     it("cenário 1 — dinheiro: abertura 100 + venda em dinheiro 230 → 330 na gaveta", async () => {
       const caixa = await abrirCaixaDoTeste({ valorInicial: 100 }, null);
-      await venda(caixa.id, "Dinheiro", 230);
+      await venda(caixa.id, "DINHEIRO", 230);
       const { resumo } = await service.obterDetalhe(caixa.id);
       expect(resumo.dinheiroEsperado).toBe(330);
       expect(resumo.saldoEsperado).toBe(330);
@@ -561,12 +561,11 @@ describe("CaixasService (integração — MongoDB real)", () => {
       expect(fechado.fechamento?.diferenca).toBe(0);
     });
 
-    // Fase 5.1 — os cenários gravam o movimento com o texto HISTÓRICO ("Crédito", "Débito"), como os registros anteriores
-    // aos códigos fechados: a leitura classifica pelo código equivalente, sem alterar o que foi gravado.
+    // Fase 8.6 — os movimentos gravam o CÓDIGO da forma (o sistema nunca operou com os textos anteriores à Fase 5.1).
     for (const [cenario, forma, codigo, rotulo, valor] of [
       ["cenário 2 — PIX", "PIX", "PIX", "PIX", 134],
-      ["cenário 3 — crédito", "Crédito", "CARTAO_DE_CREDITO", "Cartão de crédito", 130],
-      ["cenário 4 — débito", "Débito", "CARTAO_DE_DEBITO", "Cartão de débito", 130],
+      ["cenário 3 — crédito", "CARTAO_DE_CREDITO", "CARTAO_DE_CREDITO", "Cartão de crédito", 130],
+      ["cenário 4 — débito", "CARTAO_DE_DEBITO", "CARTAO_DE_DEBITO", "Cartão de débito", 130],
     ] as const) {
       it(`${cenario}: abertura 100 + venda de ${valor} → 100 na gaveta, fecha conferido SEM observação`, async () => {
         const caixa = await abrirCaixaDoTeste({ valorInicial: 100 }, null);
@@ -574,7 +573,7 @@ describe("CaixasService (integração — MongoDB real)", () => {
         const { resumo } = await service.obterDetalhe(caixa.id);
         expect(resumo.dinheiroEsperado).toBe(100);
         expect(resumo.saldoEsperado).toBe(100 + valor); // o saldo de todas as formas não muda de significado
-        expect(resumo.porFormaPagamento).toEqual([{ forma: codigo, rotulo, antiga: false, dinheiroFisico: false, entradas: valor, saidas: 0, saldo: valor }]);
+        expect(resumo.porFormaPagamento).toEqual([{ forma: codigo, rotulo, dinheiroFisico: false, entradas: valor, saidas: 0, saldo: valor }]);
         const fechado = await service.fechar(caixa.id, { valorInformado: 100 }, null);
         expect(fechado.fechamento?.valorEsperado).toBe(100);
         expect(fechado.fechamento?.diferenca).toBe(0);
@@ -584,22 +583,22 @@ describe("CaixasService (integração — MongoDB real)", () => {
     it("cenário 5 — pagamento combinado: só a parte em dinheiro entra na gaveta (dados do CAIXA-0001 da Fase 22.8.9.11)", async () => {
       const caixa = await abrirCaixaDoTeste({ valorInicial: 100 }, null);
       const combinada = vendaFake();
-      await venda(caixa.id, "Dinheiro", 100, "venda", combinada);
+      await venda(caixa.id, "DINHEIRO", 100, "venda", combinada);
       await venda(caixa.id, "PIX", 134, "venda", combinada);
-      await venda(caixa.id, "Dinheiro", 130); // recebimento posterior de fiado em dinheiro
-      await venda(caixa.id, "Crédito", 130);
-      const debito = await venda(caixa.id, "Débito", 130);
-      await venda(caixa.id, "Débito", 130, "cancelamento", debito);
+      await venda(caixa.id, "DINHEIRO", 130); // recebimento posterior de fiado em dinheiro
+      await venda(caixa.id, "CARTAO_DE_CREDITO", 130);
+      const debito = await venda(caixa.id, "CARTAO_DE_DEBITO", 130);
+      await venda(caixa.id, "CARTAO_DE_DEBITO", 130, "cancelamento", debito);
 
       const { resumo } = await service.obterDetalhe(caixa.id);
       expect(resumo.dinheiroEsperado).toBe(330);
       expect(resumo.saldoEsperado).toBe(594); // o valor que antes era cobrado da gaveta
       expect(resumo.quantidadeVendas).toBe(4);
       expect(resumo.porFormaPagamento).toEqual([
-        { forma: "DINHEIRO", rotulo: "Dinheiro", antiga: false, dinheiroFisico: true, entradas: 230, saidas: 0, saldo: 230 },
-        { forma: "CARTAO_DE_CREDITO", rotulo: "Cartão de crédito", antiga: false, dinheiroFisico: false, entradas: 130, saidas: 0, saldo: 130 },
-        { forma: "CARTAO_DE_DEBITO", rotulo: "Cartão de débito", antiga: false, dinheiroFisico: false, entradas: 130, saidas: 130, saldo: 0 },
-        { forma: "PIX", rotulo: "PIX", antiga: false, dinheiroFisico: false, entradas: 134, saidas: 0, saldo: 134 },
+        { forma: "DINHEIRO", rotulo: "Dinheiro", dinheiroFisico: true, entradas: 230, saidas: 0, saldo: 230 },
+        { forma: "CARTAO_DE_CREDITO", rotulo: "Cartão de crédito", dinheiroFisico: false, entradas: 130, saidas: 0, saldo: 130 },
+        { forma: "CARTAO_DE_DEBITO", rotulo: "Cartão de débito", dinheiroFisico: false, entradas: 130, saidas: 130, saldo: 0 },
+        { forma: "PIX", rotulo: "PIX", dinheiroFisico: false, entradas: 134, saidas: 0, saldo: 134 },
       ]);
 
       // A gaveta conferida (330) fecha SEM falta e sem exigir justificativa — antes: "Falta de R$ 264,00".
@@ -610,25 +609,25 @@ describe("CaixasService (integração — MongoDB real)", () => {
 
     it("cenário 6 — cancelamento: o de venda em dinheiro tira da gaveta; o de venda eletrônica não; sem inversão nem duplicação", async () => {
       const caixa = await abrirCaixaDoTeste({ valorInicial: 100 }, null);
-      const emDinheiro = await venda(caixa.id, "Dinheiro", 200);
+      const emDinheiro = await venda(caixa.id, "DINHEIRO", 200);
       const emPix = await venda(caixa.id, "PIX", 150);
       expect((await service.obterDetalhe(caixa.id)).resumo.dinheiroEsperado).toBe(300);
 
       await venda(caixa.id, "PIX", 150, "cancelamento", emPix);
       expect((await service.obterDetalhe(caixa.id)).resumo.dinheiroEsperado).toBe(300); // estorno eletrônico: gaveta intacta
 
-      await venda(caixa.id, "Dinheiro", 80, "cancelamento", emDinheiro); // devolução parcial em dinheiro
+      await venda(caixa.id, "DINHEIRO", 80, "cancelamento", emDinheiro); // devolução parcial em dinheiro
       const { resumo } = await service.obterDetalhe(caixa.id);
       expect(resumo.dinheiroEsperado).toBe(220); // 100 + 200 − 80, subtraído uma única vez
       expect(resumo.devolucoes).toBe(230);
       expect(resumo.saldoEsperado).toBe(220); // 100 + 350 − 230
-      expect(resumo.porFormaPagamento.find((item) => item.forma === "PIX")).toEqual({ forma: "PIX", rotulo: "PIX", antiga: false, dinheiroFisico: false, entradas: 150, saidas: 150, saldo: 0 });
+      expect(resumo.porFormaPagamento.find((item) => item.forma === "PIX")).toEqual({ forma: "PIX", rotulo: "PIX", dinheiroFisico: false, entradas: 150, saidas: 150, saldo: 0 });
       await fecharCaixasDoTeste();
     });
 
     it("cenário 7 — sangria em dinheiro reduz o dinheiro físico esperado (inclusive abaixo de zero, como o saldo)", async () => {
       const caixa = await abrirCaixaDoTeste({ valorInicial: 100 }, null);
-      await venda(caixa.id, "Dinheiro", 50);
+      await venda(caixa.id, "DINHEIRO", 50);
       const atualizado = await service.registrarMovimento(caixa.id, "saida", { descricao: "Sangria", valor: 120, formaPagamento: "DINHEIRO", motivo: "Depósito" }, null);
       expect(atualizado.resumo.dinheiroEsperado).toBe(30);
       const negativo = await service.registrarMovimento(caixa.id, "saida", { descricao: "Sangria 2", valor: 50, formaPagamento: "DINHEIRO", motivo: "Teste" }, null);
@@ -648,7 +647,7 @@ describe("CaixasService (integração — MongoDB real)", () => {
 
     it("cenário 9 — diferença física REAL continua identificada, exige observação e é registrada", async () => {
       const caixa = await abrirCaixaDoTeste({ valorInicial: 100 }, null);
-      await venda(caixa.id, "Dinheiro", 230);
+      await venda(caixa.id, "DINHEIRO", 230);
       await venda(caixa.id, "PIX", 134);
 
       await expect(service.fechar(caixa.id, { valorInformado: 320 }, null)).rejects.toThrow(ApiException);
@@ -658,23 +657,23 @@ describe("CaixasService (integração — MongoDB real)", () => {
       expect(comFalta.fechamento?.observacao).toBe("Faltaram 10 reais na gaveta");
 
       const outro = await abrirCaixaDoTeste({ valorInicial: 100 }, null);
-      await venda(outro.id, "Crédito", 130);
+      await venda(outro.id, "CARTAO_DE_CREDITO", 130);
       const comSobra = await service.fechar(outro.id, { valorInformado: 105, observacao: "Sobra de 5" }, null);
       expect(comSobra.fechamento?.diferenca).toBe(5);
     });
 
-    it("cenário 10 — texto antigo desconhecido nunca vira dinheiro físico e aparece como forma antiga; variações de escrita de 'Dinheiro' são reconhecidas", async () => {
+    it("cenário 10 — Fase 8.6: só o CÓDIGO DINHEIRO é dinheiro físico; qualquer outro valor (inclusive o texto 'Dinheiro') nunca entra na gaveta e aparece em linha própria", async () => {
       const caixa = await abrirCaixaDoTeste({ valorInicial: 100 }, null);
       await venda(caixa.id, "Vale-presente", 60);
-      await venda(caixa.id, "Espécie", 15);
+      await venda(caixa.id, "Dinheiro", 15);
       await venda(caixa.id, "  DINHEIRO ", 20);
       const { resumo } = await service.obterDetalhe(caixa.id);
-      expect(resumo.dinheiroEsperado).toBe(120); // só o "  DINHEIRO " (mesma normalização usada no resto da aplicação)
+      expect(resumo.dinheiroEsperado).toBe(120); // só o código (espaços periféricos ignorados), nunca o texto "Dinheiro"
       expect(resumo.saldoEsperado).toBe(195);
       expect(resumo.porFormaPagamento).toEqual([
-        { forma: "DINHEIRO", rotulo: "Dinheiro", antiga: false, dinheiroFisico: true, entradas: 20, saidas: 0, saldo: 20 },
-        { forma: "Espécie", rotulo: "Espécie", antiga: true, dinheiroFisico: false, entradas: 15, saidas: 0, saldo: 15 },
-        { forma: "Vale-presente", rotulo: "Vale-presente", antiga: true, dinheiroFisico: false, entradas: 60, saidas: 0, saldo: 60 },
+        { forma: "DINHEIRO", rotulo: "Dinheiro", dinheiroFisico: true, entradas: 20, saidas: 0, saldo: 20 },
+        { forma: "Dinheiro", rotulo: "Dinheiro", dinheiroFisico: false, entradas: 15, saidas: 0, saldo: 15 },
+        { forma: "Vale-presente", rotulo: "Vale-presente", dinheiroFisico: false, entradas: 60, saidas: 0, saldo: 60 },
       ]);
       await fecharCaixasDoTeste();
     });
@@ -720,7 +719,8 @@ describe("CaixasService (integração — MongoDB real)", () => {
       await service.registrarMovimentoDeVenda({ caixaId: caixa.id, tipo: "venda", descricao: "Venda", referencia: vendaCodigo, vendaId, vendaCodigo, formaPagamento: "DINHEIRO", valor: 100, observacao: "" });
       const detalhe = await service.obterDetalhe(caixa.id);
       expect(detalhe.vendas).toEqual([]); // consulta real: vendaId não existe em `vendas`, então não aparece
-      expect(detalhe.recebimentos).toEqual([]); // conceito retirado do domínio — sempre vazio
+      expect(detalhe).not.toHaveProperty("recebimentos"); // Fase 8.6 (C-06) — campo sempre vazio retirado do contrato
+      expect(detalhe.fiado).toEqual({ quantidadeVendas: 0, valorFinanciado: 0, saldoEmAberto: 0 });
       await fecharCaixasDoTeste();
     });
 
@@ -748,7 +748,7 @@ describe("CaixasService (integração — MongoDB real)", () => {
       const stats = await service.estatisticas();
       expect(stats.caixasAbertos).toBeGreaterThanOrEqual(1);
       expect(stats.entradasHoje).toBeGreaterThanOrEqual(40);
-      expect(stats.recebimentosHoje).toBe(0); // conceito retirado do domínio
+      expect(stats).not.toHaveProperty("recebimentosHoje"); // Fase 8.6 (C-06) — campo constante 0 retirado do contrato
       await fecharCaixasDoTeste();
     });
   });
@@ -1700,7 +1700,7 @@ describe("CaixasService (integração — MongoDB real)", () => {
       await fecharCaixasDoTeste();
     });
 
-    it("leitura de movimentos antigos: texto conhecido aparece como código; desconhecido como está, marcado como antigo; o gravado não muda", async () => {
+    it("Fase 8.6 — sem camada de textos antigos: o movimento sai com a forma GRAVADA; só o código DINHEIRO compõe a gaveta", async () => {
       const caixa = await abrirCaixaDoTeste({ valorInicial: 0 }, null);
       for (const formaPagamento of ["Dinheiro", "Vale-presente"]) {
         const vVenda = vendaFake();
@@ -1717,14 +1717,14 @@ describe("CaixasService (integração — MongoDB real)", () => {
       }
       const detalhe = await service.obterDetalhe(caixa.id);
       const apresentadas = detalhe.movimentacoes
-        .map((m) => (m as unknown as { toJSON(): { formaPagamento: string; formaPagamentoAntiga: boolean } }).toJSON())
-        .map((m) => [m.formaPagamento, m.formaPagamentoAntiga])
+        .map((m) => (m as unknown as { toJSON(): Record<string, unknown> }).toJSON())
+        .map((m) => [m["formaPagamento"], "formaPagamentoAntiga" in m])
         .sort();
       expect(apresentadas).toEqual([
-        ["DINHEIRO", false],
-        ["Vale-presente", true],
+        ["Dinheiro", false],
+        ["Vale-presente", false],
       ]);
-      expect(detalhe.resumo.dinheiroEsperado).toBe(30); // o "Dinheiro" antigo continua compondo a gaveta
+      expect(detalhe.resumo.dinheiroEsperado).toBe(0); // só o código DINHEIRO é dinheiro físico — nunca um texto
       const gravadas = (await movimentosDoCaixa(caixa.id)).map((m) => m["formaPagamento"]).sort();
       expect(gravadas).toEqual(["Dinheiro", "Vale-presente"]); // registros originais intactos
       await fecharCaixasDoTeste();

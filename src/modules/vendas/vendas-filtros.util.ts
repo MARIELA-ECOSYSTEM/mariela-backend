@@ -2,35 +2,41 @@ import type { QueryFilter } from "mongoose";
 import { FACETAS_VENDA, FAIXAS_VALOR, type ChaveFacetaVenda } from "./vendas.constants.js";
 import type { Venda } from "./schemas/venda.schema.js";
 import { normalizarFormaPagamento } from "../produtos/utils/normalizacao.util.js";
-import { listarFormasPagamento } from "./formas-pagamento.js";
+import { listarFormasPagamento, type FormaPagamento } from "./formas-pagamento.js";
 
 export type SelecaoFacetas = Partial<Record<ChaveFacetaVenda, string[]>>;
 
-/** Filtro aplicado SEMPRE: busca livre por código, número, cliente, vendedor ou forma de pagamento. */
+/**
+ * Fase 8.6 (C-04) — condição de UMA forma sobre TODAS as linhas da venda: as formas recebidas ficam em
+ * `pagamentos[].forma`; o FIADO não é uma linha recebida — é o saldo parcelado (`parcelas` não vazio). Mesma regra de
+ * `vendaTemForma` no Backoffice (`utils/formas-venda.ts`). Nunca olha só a forma principal (`formaPagamento`).
+ */
+export function condicaoDaForma(forma: string): QueryFilter<Venda> {
+  if (forma === "FIADO") return { "parcelas.0": { $exists: true } } as QueryFilter<Venda>;
+  return { "pagamentos.forma": forma } as QueryFilter<Venda>;
+}
+
+/** Filtro aplicado SEMPRE: busca livre por código, número, cliente, vendedor ou QUALQUER forma de pagamento da venda. */
 export function filtroSempreAtivo(busca?: string): QueryFilter<Venda> {
   const filtro: QueryFilter<Venda> = {};
   const termo = busca?.trim();
   if (termo) {
     const regex = new RegExp(termo.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
-    filtro.$or = [
-      { codigo: regex },
-      { numero: regex },
-      { clienteNome: regex },
-      { vendedorNome: regex },
-      { formaPagamento: regex },
-    ];
-    // Fase 5.1 — vendas novas gravam o CÓDIGO da forma: a busca também encontra os códigos cujo rótulo contém o termo
-    // (ex.: "cartão" encontra CARTAO_DE_DEBITO e CARTAO_DE_CREDITO). Textos antigos continuam pela regex acima.
-    const codigos = formasPorTermo(termo);
-    if (codigos.length > 0) filtro.$or.push({ formaPagamento: { $in: codigos } });
+    filtro.$or = [{ codigo: regex }, { numero: regex }, { clienteNome: regex }, { vendedorNome: regex }];
+    // A busca encontra as formas cujo código ou rótulo contém o termo (ex.: "cartão" → débito e crédito; "fiado").
+    for (const forma of formasPorTermo(termo)) filtro.$or.push(condicaoDaForma(forma));
   }
   return filtro;
 }
 
-function formasPorTermo(termo: string): string[] {
+function formasPorTermo(termo: string): FormaPagamento[] {
   const procurado = normalizarFormaPagamento(termo);
   return listarFormasPagamento()
-    .filter((forma) => normalizarFormaPagamento(forma.rotulo).includes(procurado))
+    .filter(
+      (forma) =>
+        normalizarFormaPagamento(forma.rotulo).includes(procurado) ||
+        normalizarFormaPagamento(forma.codigo).includes(procurado),
+    )
     .map((forma) => forma.codigo);
 }
 
@@ -82,7 +88,8 @@ function condicaoCondicoesValor(valor: string): QueryFilter<Venda> | null {
 function condicaoFinanceiroValor(valor: string): QueryFilter<Venda> | null {
   if (valor === "quitada") return { valorPendente: 0 };
   if (valor === "pendente") return { valorPendente: { $gt: 0 } };
-  if (valor === "parcelada") return { totalParcelas: { $gt: 1 } };
+  // Fase 8.6 (F-12) — parcelada = FIADO com 2 parcelas ou mais (derivado das parcelas, sem `totalParcelas`).
+  if (valor === "parcelada") return { "parcelas.1": { $exists: true } } as QueryFilter<Venda>;
   if (valor === "devolucao") return { valorDevolvido: { $gt: 0 } };
   return null;
 }
@@ -114,7 +121,7 @@ export function condicaoFaceta(chave: ChaveFacetaVenda, valores: string[], agora
       condicoes = valores.map(condicaoClienteValor);
       break;
     case FACETAS_VENDA.pagamento:
-      condicoes = valores.map((valor) => ({ formaPagamento: valor }) as QueryFilter<Venda>);
+      condicoes = valores.map(condicaoDaForma);
       break;
     case FACETAS_VENDA.caixa:
       condicoes = valores.map((valor) => ({ caixaCodigo: valor }) as QueryFilter<Venda>);

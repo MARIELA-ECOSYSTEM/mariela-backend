@@ -10,6 +10,7 @@ import type { ProdutosRepository } from "../produtos/produtos.repository.js";
 import { ProdutosService } from "../produtos/produtos.service.js";
 import { RelatoriosModule } from "./relatorios.module.js";
 import { RelatoriosService } from "./relatorios.service.js";
+import type { VendasRepository } from "../vendas/vendas.repository.js";
 
 interface ProdutoFalso {
   nome: string;
@@ -45,7 +46,9 @@ function produtoFalso(extra: Partial<ProdutoFalso> = {}): ProdutoFalso {
 /** Service isolado: só depende de `listarTodosAtivos()`, então a agregação é testada de forma determinística. */
 function servicoCom(produtos: ProdutoFalso[]): RelatoriosService {
   const repositorio = { listarTodosAtivos: async () => produtos } as unknown as ProdutosRepository;
-  return new RelatoriosService(repositorio);
+  // Fase 8.6 (C-13) — o relatório de contas a receber usa as vendas; estes testes não o exercitam.
+  const vendas = { listarComFiadoEmAberto: async () => [] } as unknown as VendasRepository;
+  return new RelatoriosService(repositorio, vendas);
 }
 
 describe("RelatoriosService — agregações (unidade, dados controlados)", () => {

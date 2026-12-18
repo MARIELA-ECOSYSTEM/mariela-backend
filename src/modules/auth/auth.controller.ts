@@ -11,6 +11,7 @@ import type { ContextoRequisicao } from "./auth.service.js";
 import { AuthService } from "./auth.service.js";
 import { LoginDto } from "./dto/login.dto.js";
 import { RefreshTokenDto } from "./dto/refresh-token.dto.js";
+import { AlterarSenhaDto } from "./dto/alterar-senha.dto.js";
 
 @ApiTags("Auth")
 @Controller("auth")
@@ -57,6 +58,17 @@ export class AuthController {
   async logout(@Body() dto: RefreshTokenDto) {
     await this.authService.logout(dto);
     return { data: { ok: true } };
+  }
+
+  /** Fase 8.6 (D-10) — troca da própria senha; revoga todas as sessões (entrar de novo). Mesmo limite do login. */
+  @Throttle({ default: { limit: AUTH_LOGIN_THROTTLE_LIMITE, ttl: AUTH_LOGIN_THROTTLE_TTL_MS } })
+  @Post("senha")
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: "O ADMIN autenticado troca a própria senha (exige a atual); todas as sessões são revogadas." })
+  async alterarSenha(@CurrentUser("sub") usuarioId: string, @Body() dto: AlterarSenhaDto, @Req() request: Request) {
+    return { data: await this.authService.alterarPropriaSenha(usuarioId, dto, this.extrairContexto(request)) };
   }
 
   @Get("me")

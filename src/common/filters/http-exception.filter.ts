@@ -33,8 +33,10 @@ export class HttpExceptionFilter implements ExceptionFilter {
     // em produção). Antes, erros não mapeados eram logados duas vezes e nenhuma linha dizia qual rota falhou.
     if (payload.statusCode >= HttpStatus.INTERNAL_SERVER_ERROR) {
       const mensagemInterna = exception instanceof Error ? exception.message : payload.message;
+      // Fase 8.6 (F-08) — o mesmo `X-Request-Id` da resposta e da linha de acesso, para correlacionar.
+      const requestId = (response.locals as Record<string, unknown> | undefined)?.["requestId"];
       this.logger.error(
-        `${this.descreverRequisicao(ctx.getRequest<Request | undefined>())} → ${payload.statusCode} ${payload.code}: ${mensagemInterna}`,
+        `${this.descreverRequisicao(ctx.getRequest<Request | undefined>())} → ${payload.statusCode} ${payload.code}${typeof requestId === "string" ? ` [requestId ${requestId}]` : ""}: ${mensagemInterna}`,
         exception instanceof Error ? exception.stack : undefined,
       );
     }

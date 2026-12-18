@@ -351,16 +351,16 @@ describe("HTTP — PDV Vendas (integração — servidor real)", () => {
         resumo: {
           saldoEsperado: number;
           dinheiroEsperado: number;
-          porFormaPagamento: { forma: string; rotulo: string; antiga: boolean; dinheiroFisico: boolean; entradas: number; saidas: number; saldo: number }[];
+          porFormaPagamento: { forma: string; rotulo: string; dinheiroFisico: boolean; entradas: number; saidas: number; saldo: number }[];
         };
       };
     };
     expect(caixa.resumo.saldoEsperado).toBe(400); // todas as formas — significado inalterado
     expect(caixa.resumo.dinheiroEsperado).toBe(200); // 100 de abertura + 100 em dinheiro
     expect(caixa.resumo.porFormaPagamento).toEqual([
-      { forma: "DINHEIRO", rotulo: "Dinheiro", antiga: false, dinheiroFisico: true, entradas: 100, saidas: 0, saldo: 100 },
-      { forma: "CARTAO_DE_CREDITO", rotulo: "Cartão de crédito", antiga: false, dinheiroFisico: false, entradas: 66, saidas: 0, saldo: 66 },
-      { forma: "PIX", rotulo: "PIX", antiga: false, dinheiroFisico: false, entradas: 134, saidas: 0, saldo: 134 },
+      { forma: "DINHEIRO", rotulo: "Dinheiro", dinheiroFisico: true, entradas: 100, saidas: 0, saldo: 100 },
+      { forma: "CARTAO_DE_CREDITO", rotulo: "Cartão de crédito", dinheiroFisico: false, entradas: 66, saidas: 0, saldo: 66 },
+      { forma: "PIX", rotulo: "PIX", dinheiroFisico: false, entradas: 134, saidas: 0, saldo: 134 },
     ]);
 
     // A operadora conta 200 na gaveta: fecha conferido, sem justificativa (antes: 400 esperado, "falta" de 200).

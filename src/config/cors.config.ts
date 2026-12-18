@@ -28,7 +28,8 @@ export const CABECALHOS_CORS = ["Authorization", "Content-Type", "Accept", "Idem
  * JavaScript se listado em `Access-Control-Expose-Headers`. `Retry-After`: segundos de espera do 429 do limite de
  * upload de mídia (`LimiteUploadMidiaGuard`). Lista explícita — nunca `*`.
  */
-export const CABECALHOS_EXPOSTOS_CORS = ["Retry-After"] as const;
+/** Fase 22.8.9.9.3 — `Retry-After`; Fase 8.6 (F-08) — `X-Request-Id` (correlação com o log de acesso). Nada de curinga. */
+export const CABECALHOS_EXPOSTOS_CORS = ["Retry-After", "X-Request-Id"] as const;
 
 /**
  * Origens aceitas em `CORS_ORIGINS`: `http(s)://host[:porta]` exato (sem

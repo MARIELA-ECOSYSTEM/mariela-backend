@@ -59,7 +59,8 @@ const PUBLICOS = new Map<Classe, ExpectativaPublica>([
         refresh: "o próprio refresh token (opaco, rotacionado) é a credencial",
         logout: "revoga o refresh token informado; idempotente",
       },
-      protegidos: { me: JwtAuthGuard },
+      // Fase 8.6 (D-10) — troca da própria senha: exige a sessão ADMIN (o serviço confere também o papel ADMIN).
+      protegidos: { me: JwtAuthGuard, alterarSenha: JwtAuthGuard },
     },
   ],
   [

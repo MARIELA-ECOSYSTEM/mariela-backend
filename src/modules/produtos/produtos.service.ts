@@ -14,6 +14,7 @@ import { FornecedoresRepository } from "../fornecedores/fornecedores.repository.
 import { CHAVE_SEQUENCIA_PRODUTO, DIGITOS_CODIGO_PRODUTO, PREFIXO_CODIGO_PRODUTO } from "./produtos.constants.js";
 import { SequenciasService } from "../sequencias/sequencias.service.js";
 import type { AdicionarTamanhoDto } from "./dto/adicionar-tamanho.dto.js";
+import type { AdicionarTamanhosLoteDto } from "./dto/adicionar-tamanhos-lote.dto.js";
 import type { AtualizarProdutoDto } from "./dto/atualizar-produto.dto.js";
 import type { AtualizarVarianteDto } from "./dto/atualizar-variante.dto.js";
 import type { CriarProdutoDto } from "./dto/criar-produto.dto.js";
@@ -514,6 +515,101 @@ export class ProdutosService {
       tamanho: tamanhoNormalizado,
       quantidade: dto.quantidade,
     });
+    return variante;
+  }
+
+  /**
+   * Fase 8.6 (A-03) — vários tamanhos da MESMA variante numa operação ATÔMICA: as mesmas regras de `adicionarTamanho`
+   * (tamanho cadastrado nas configurações, sem duplicidade na variante, regra do tamanho único "U", saldo inicial pela
+   * regra única `aplicarAjuste`) aplicadas ao lote inteiro, numa transação com UMA gravação do produto e uma entrada no
+   * ledger por saldo inicial positivo. Qualquer recusa desfaz tudo — nenhum tamanho é criado. Itens repetidos no próprio
+   * lote são recusados (campo `tamanhos.<i>.tamanho`). Repetir o mesmo lote não duplica nada: os tamanhos já existem e o
+   * lote é recusado inteiro.
+   */
+  async adicionarTamanhos(
+    produtoId: string,
+    varianteId: string,
+    dto: AdicionarTamanhosLoteDto,
+    usuarioId: string | null,
+  ): Promise<VarianteDocument> {
+    const itens = dto.tamanhos.map((item) => ({ ...item, normalizado: normalizarTamanho(item.tamanho) }));
+    const vistos = new Map<string, number>();
+    itens.forEach((item, indice) => {
+      const anterior = vistos.get(item.normalizado);
+      if (anterior !== undefined) {
+        throw ApiException.validation("Dados inválidos.", [
+          { field: `tamanhos.${indice}.tamanho`, message: `O tamanho ${item.normalizado} aparece mais de uma vez no lote.` },
+        ]);
+      }
+      vistos.set(item.normalizado, indice);
+    });
+    for (const [indice, item] of itens.entries()) {
+      try {
+        await this.validarTamanhoCadastrado(item.tamanho);
+      } catch (erro) {
+        if (erro instanceof ApiException) {
+          const mensagem = erro.errors[0]?.message ?? erro.message;
+          throw ApiException.validation(mensagem, [{ field: `tamanhos.${indice}.tamanho`, message: mensagem }]);
+        }
+        throw erro;
+      }
+    }
+
+    const aplicados: { tamanho: string; tamanhoId: string; quantidade: number; saldoResultante: number }[] = [];
+    const produto = await executarEmTransacao(this.conexao, async (sessao) => {
+      aplicados.length = 0; // a transação pode ser repetida por conflito transitório
+      const gravado = await this.produtosRepository.salvarComRetentativa(produtoId, (documento) => {
+        aplicados.length = 0;
+        const variante = this.encontrarVarianteOuFalhar(documento, varianteId);
+        for (const [indice, item] of itens.entries()) {
+          const existentes = variante.tamanhos.map((t) => t.tamanho);
+          if (existentes.some((t) => normalizarTamanho(t) === item.normalizado)) {
+            throw ApiException.validation("Dados inválidos.", [
+              { field: `tamanhos.${indice}.tamanho`, message: `O tamanho ${item.normalizado} já está cadastrado nesta variante.` },
+            ]);
+          }
+          const conflito = conflitoTamanhoUnico(existentes, item.normalizado);
+          if (conflito) throw ApiException.validation("Dados inválidos.", [{ field: `tamanhos.${indice}.tamanho`, message: conflito }]);
+          variante.tamanhos.push({ tamanho: item.normalizado, quantidade: 0 });
+          const criado = variante.tamanhos[variante.tamanhos.length - 1]!;
+          if (item.quantidade > 0) {
+            const aplicado = this.aplicarAjuste(documento, varianteId, {
+              tamanhoId: String(criado._id),
+              delta: item.quantidade,
+              exigirExistente: true,
+            });
+            aplicados.push({ tamanho: item.normalizado, quantidade: item.quantidade, ...aplicado });
+          }
+        }
+        this.recalcularDerivados(documento);
+      }, 3, sessao);
+      for (const aplicado of aplicados) {
+        await registrarMovimentacaoEstoque(
+          this.movimentacaoModel,
+          {
+            produtoId,
+            varianteId,
+            tamanhoId: aplicado.tamanhoId,
+            tipo: "entrada",
+            quantidade: aplicado.quantidade,
+            saldoResultante: aplicado.saldoResultante,
+            motivo: `Saldo inicial do tamanho ${aplicado.tamanho}`,
+            usuarioId,
+            origem: "cadastro",
+          },
+          sessao,
+        );
+      }
+      return gravado;
+    });
+
+    const variante = this.encontrarVarianteOuFalhar(produto, varianteId);
+    for (const item of itens) {
+      await this.registrarEvento(produtoId, varianteId, "tamanho.adicionado", usuarioId, {
+        tamanho: item.normalizado,
+        quantidade: item.quantidade,
+      });
+    }
     return variante;
   }
 

@@ -1,7 +1,6 @@
 import { Prop, Schema, SchemaFactory } from "@nestjs/mongoose";
 import type { HydratedDocument, Schema as MongooseSchema } from "mongoose";
 import { CAMPOS_LISTA, LIMITES_MENSAGEM_WHATSAPP, type CampoLista } from "../configuracoes.constants.js";
-import { FORMAS_PAGAMENTO_RECEBIMENTO } from "../../vendas/formas-pagamento.js";
 
 /** Subdocumento embutido — nunca uma collection própria (`_id: false`, mesmo padrão de `TarifaAplicada` em Vendas). */
 @Schema({ _id: false })
@@ -175,23 +174,8 @@ export class Configuracao {
   @Prop({ type: [String], default: [] })
   coresNormalizadas!: string[];
 
-  /**
-   * Fase 5.1 — campo HISTÓRICO: a antiga lista editável de formas (Fase 55.2). Mantido no documento, nunca apagado e
-   * sem uso — as formas agora são códigos fechados (`modules/vendas/formas-pagamento.ts`) e a API não expõe mais este
-   * valor (ver `aplicarSerializacaoDeConfiguracao`).
-   */
-  @Prop({ type: [String], default: [] })
-  formasPagamento!: string[];
-
-  /**
-   * Fase 55.2 — espelho de `formasPagamento` só com a forma normalizada
-   * (`normalizarFormaPagamento`), mesmo papel de `tamanhosNormalizados`/
-   * `coresNormalizadas`/`categoriasNormalizadas`: permite a checagem de
-   * unicidade case-insensitive de forma atômica — nunca exposto na API (fora
-   * da lista explícita de `aplicarSerializacaoDeConfiguracao`).
-   */
-  @Prop({ type: [String], default: [] })
-  formasPagamentoNormalizadas!: string[];
+  // Fase 8.6 — a antiga lista editável de formas (`formasPagamento`/`formasPagamentoNormalizadas`, Fase 55.2) saiu do
+  // schema: as formas são os códigos fechados de `modules/vendas/formas-pagamento.ts` (Fase 5.1) e não há dado a manter.
 
   /**
    * Fase 56.4.2 — remoções de itens de lista ainda não concluídas (ver
@@ -239,10 +223,8 @@ function aplicarSerializacaoDeConfiguracao(schema: MongooseSchema): void {
       categorias: ret["categorias"],
       tamanhos: ret["tamanhos"],
       cores: ret["cores"],
-      // Fase 5.1 — as formas aceitas fora da venda (recebimento, baixa, caixa) são os códigos fechados de
-      // `formas-pagamento.ts`, nunca mais a lista gravada (que continua no documento, sem uso). FIADO não entra: só
-      // existe na criação da venda. Lista completa, com rótulos e regras: `GET /configuracoes/formas-pagamento`.
-      formasPagamento: [...FORMAS_PAGAMENTO_RECEBIMENTO],
+      // Fase 8.6 — sem `formasPagamento`: as formas (códigos fechados, com rótulos e regras) são publicadas só em
+      // `GET /configuracoes/formas-pagamento` e `GET /pdv/pagamentos/formas` — mesmo contrato do Backoffice.
       // Fase 22.8.9.10.7.3 — só os campos públicos de cada mensagem.
       mensagensWhatsapp: ((ret["mensagensWhatsapp"] as MensagemWhatsappPadrao[] | undefined) ?? []).map((m) => ({
         id: m.id,

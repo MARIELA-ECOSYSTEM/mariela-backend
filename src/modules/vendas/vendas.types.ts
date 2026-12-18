@@ -130,8 +130,6 @@ export interface DadosPersistirVenda {
   temPromocao: boolean;
   temDesconto: boolean;
   formaPagamento: string;
-  totalParcelas: number;
-  parcelasPagas: number;
   observacao: string;
   pagamentos: unknown[];
   parcelas: unknown[];

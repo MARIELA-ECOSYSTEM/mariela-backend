@@ -91,7 +91,9 @@ describe("HTTP — autenticação e proteção de rotas (integração — servid
         const corpo = await saude();
         expect(corpo["versao"]).toBe(versaoDoPackage);
         expect(corpo["commit"]).toBeNull();
-        expect(Object.keys(corpo).sort()).toEqual(["commit", "database", "status", "timestamp", "uptime", "versao"]);
+        expect(Object.keys(corpo).sort()).toEqual(["commit", "database", "midia", "status", "timestamp", "uptime", "versao"]);
+        // Fase 8.6 — só se a mídia está configurada e a ORIGEM pública (nunca conta, bucket ou credencial).
+        expect(Object.keys(corpo["midia"] as object).sort()).toEqual(["configurada", "origemPublica"]);
       } finally {
         if (anterior !== undefined) process.env["RENDER_GIT_COMMIT"] = anterior;
       }
@@ -179,6 +181,59 @@ describe("HTTP — autenticação e proteção de rotas (integração — servid
     expect(corpo.data.accessToken).toBeTruthy();
     expect(corpo.data.refreshToken).toBeTruthy();
     expect(JSON.stringify(corpo.data)).not.toContain("senhaHash");
+  });
+
+  describe("Fase 8.6 (D-10) — POST /auth/senha: o ADMIN troca a própria senha", () => {
+    const json = { "content-type": "application/json" };
+    async function entrar(email: string, senha: string) {
+      const r = await fetch(`${baseUrl}/api/v1/auth/login`, { method: "POST", headers: json, body: JSON.stringify({ usuario: email, senha }) });
+      return { status: r.status, corpo: r.status === 201 ? ((await r.json()) as { data: { accessToken: string; refreshToken: string } }).data : null };
+    }
+    const trocar = (token: string | null, corpo: unknown) =>
+      fetch(`${baseUrl}/api/v1/auth/senha`, {
+        method: "POST",
+        headers: { ...json, ...(token ? { authorization: `Bearer ${token}` } : {}) },
+        body: JSON.stringify(corpo),
+      });
+
+    it("401 sem token; 400 com senha atual errada, nova curta ou igual à atual — nada muda", async () => {
+      const email = `teste.http.senha.a.${Date.now()}@mariela.dev`;
+      await app.get(AuthService).criarAdminSeed({ nome: "Senha A", email, senha: "senha-forte-123" });
+      const { corpo } = await entrar(email, "senha-forte-123");
+      expect((await trocar(null, { senhaAtual: "senha-forte-123", novaSenha: "outra-senha-456" })).status).toBe(401);
+      for (const [pedido, campo] of [
+        [{ senhaAtual: "errada-000000", novaSenha: "outra-senha-456" }, "senhaAtual"],
+        [{ senhaAtual: "senha-forte-123", novaSenha: "curta" }, "novaSenha"],
+        [{ senhaAtual: "senha-forte-123", novaSenha: "senha-forte-123" }, "novaSenha"],
+      ] as const) {
+        const r = await trocar(corpo!.accessToken, pedido);
+        expect(r.status).toBe(400);
+        const erro = (await r.json()) as { errors: { field: string }[] };
+        expect(erro.errors.map((e) => e.field)).toContain(campo);
+      }
+      expect((await entrar(email, "senha-forte-123")).status).toBe(201); // a senha original continua valendo
+    });
+
+    it("200: senha nova passa a valer, a antiga não; TODAS as sessões são revogadas; evento sem dados sensíveis", async () => {
+      const email = `teste.http.senha.b.${Date.now()}@mariela.dev`;
+      await app.get(AuthService).criarAdminSeed({ nome: "Senha B", email, senha: "senha-forte-123" });
+      const primeira = (await entrar(email, "senha-forte-123")).corpo!;
+      const segunda = (await entrar(email, "senha-forte-123")).corpo!;
+      const r = await trocar(primeira.accessToken, { senhaAtual: "senha-forte-123", novaSenha: "nova-senha-789" });
+      expect(r.status).toBe(200);
+      expect(((await r.json()) as { data: { sessoesRevogadas: number } }).data.sessoesRevogadas).toBeGreaterThanOrEqual(2);
+      for (const sessao of [primeira, segunda]) {
+        const refresh = await fetch(`${baseUrl}/api/v1/auth/refresh`, { method: "POST", headers: json, body: JSON.stringify({ refreshToken: sessao.refreshToken }) });
+        expect(refresh.status).toBe(401);
+      }
+      expect((await entrar(email, "senha-forte-123")).status).toBe(401);
+      expect((await entrar(email, "nova-senha-789")).status).toBe(201);
+      const usuario = await connection.collection("usuarios").findOne({ email });
+      const eventos = await connection.collection("eventos_auth").find({ usuarioId: usuario!["_id"], tipo: "ADMIN_PASSWORD_CHANGED" }).toArray();
+      expect(eventos).toHaveLength(1);
+      const texto = JSON.stringify(eventos);
+      for (const proibido of ["senha-forte-123", "nova-senha-789", "senhaHash", primeira.refreshToken]) expect(texto).not.toContain(proibido);
+    });
   });
 
   it("POST /api/v1/auth/login com senha errada retorna 401 sem revelar a causa", async () => {

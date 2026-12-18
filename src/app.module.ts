@@ -1,4 +1,4 @@
-import { Module } from "@nestjs/common";
+import { Module, RequestMethod, type MiddlewareConsumer, type NestModule } from "@nestjs/common";
 import { ConfigModule, ConfigService } from "@nestjs/config";
 import { APP_GUARD } from "@nestjs/core";
 import { JwtModule } from "@nestjs/jwt";
@@ -6,6 +6,7 @@ import { ThrottlerModule } from "@nestjs/throttler";
 import configuration, { type Configuration } from "./config/configuration.js";
 import { validateEnv } from "./config/env.validation.js";
 import { AppThrottlerGuard } from "./common/guards/app-throttler.guard.js";
+import { RegistroRequisicaoMiddleware } from "./common/middleware/registro-requisicao.middleware.js";
 import { DatabaseModule } from "./database/database.module.js";
 import { AdquirentesModule } from "./modules/adquirentes/adquirentes.module.js";
 import { AuthModule } from "./modules/auth/auth.module.js";
@@ -106,4 +107,9 @@ import { VendedoresModule } from "./modules/vendedores/vendedores.module.js";
     { provide: APP_GUARD, useClass: AppThrottlerGuard },
   ],
 })
-export class AppModule {}
+export class AppModule implements NestModule {
+  /** Fase 8.6 (F-08) — `X-Request-Id` e uma linha de acesso por requisição em TODAS as rotas (ver o middleware). */
+  configure(consumer: MiddlewareConsumer): void {
+    consumer.apply(RegistroRequisicaoMiddleware).forRoutes({ path: "*splat", method: RequestMethod.ALL });
+  }
+}

@@ -1,5 +1,3 @@
-import type { Schema } from "mongoose";
-import { normalizarFormaPagamento } from "../produtos/utils/normalizacao.util.js";
 import type { ModalidadePagamento } from "./vendas.constants.js";
 
 /**
@@ -116,105 +114,18 @@ export function ehFormaPagamentoRecebimento(valor: unknown): valor is FormaPagam
 }
 
 /**
- * LEITURA DE REGISTROS ANTIGOS. Antes da Fase 5.1 a forma era texto livre (cadastrado nas Configurações). Os textos
- * abaixo — comparados já normalizados (sem acento, sem diferença de maiúsculas e de espaços, `normalizarFormaPagamento`)
- * — são os nomes históricos conhecidos de cada forma. Servem SÓ para apresentar e classificar registros já gravados
- * (vendas, parcelas, movimentos de caixa); nunca são aceitos numa operação nova e nunca alteram o registro original.
- */
-const TEXTOS_HISTORICOS: Readonly<Record<string, FormaPagamento>> = {
-  dinheiro: "DINHEIRO",
-  pix: "PIX",
-  debito: "CARTAO_DE_DEBITO",
-  "cartao de debito": "CARTAO_DE_DEBITO",
-  "cartao debito": "CARTAO_DE_DEBITO",
-  cartao_de_debito: "CARTAO_DE_DEBITO",
-  credito: "CARTAO_DE_CREDITO",
-  "cartao de credito": "CARTAO_DE_CREDITO",
-  "cartao credito": "CARTAO_DE_CREDITO",
-  cartao_de_credito: "CARTAO_DE_CREDITO",
-  fiado: "FIADO",
-};
-
-/**
- * Código de uma forma GRAVADA (código novo ou texto histórico conhecido). `null` = texto histórico desconhecido (ou
- * ausente) — o registro continua legível, com o texto original, e é apresentado como forma antiga.
+ * Código de uma forma GRAVADA. Fase 8.6 — o sistema nunca operou com as formas em texto livre (anteriores à Fase 5.1)
+ * e não há registro histórico a apresentar: só os cinco códigos são reconhecidos. Qualquer outro valor (inclusive
+ * `FORMA_INDEFINIDA`, da venda de valor zero) devolve `null`.
  */
 export function codigoDaForma(registrada: string | null | undefined): FormaPagamento | null {
   if (typeof registrada !== "string") return null;
   const exata = registrada.trim();
-  if (ehFormaPagamento(exata)) return exata;
-  return TEXTOS_HISTORICOS[normalizarFormaPagamento(registrada)] ?? null;
+  return ehFormaPagamento(exata) ? exata : null;
 }
 
-/** Rótulo para exibição de uma forma GRAVADA: o rótulo oficial quando reconhecida; senão, o texto original. */
+/** Rótulo para exibição de uma forma GRAVADA: o rótulo oficial do código; senão, o texto gravado (ex.: "A definir"). */
 export function rotuloDaForma(registrada: string): string {
   const codigo = codigoDaForma(registrada);
   return codigo ? REGRAS[codigo].rotulo : registrada.trim();
-}
-
-export interface FormaApresentada {
-  /** O código quando reconhecida; senão, o texto original (sem espaços periféricos). */
-  forma: string;
-  /** `true` = texto histórico desconhecido, mantido como foi gravado. */
-  antiga: boolean;
-}
-
-/** Apresentação de uma forma GRAVADA (camada de leitura): nunca altera o registro — só a resposta da API. */
-export function apresentarForma(registrada: string): FormaApresentada {
-  const codigo = codigoDaForma(registrada);
-  if (codigo) return { forma: codigo, antiga: false };
-  const texto = registrada.trim();
-  return { forma: texto, antiga: texto !== FORMA_INDEFINIDA };
-}
-
-/**
- * Mesma camada de leitura para as projeções montadas à mão (resumos de venda no Caixa, Dashboard, ficha da cliente e
- * do vendedor), que não passam pelo `toJSON` do schema: os campos `formaPagamento`/`formaPagamentoAntiga` da resposta.
- */
-export function formaPagamentoParaResposta(registrada: string): { formaPagamento: string; formaPagamentoAntiga: boolean } {
-  const { forma, antiga } = apresentarForma(registrada);
-  return { formaPagamento: forma, formaPagamentoAntiga: antiga };
-}
-
-/**
- * Aplica `apresentarForma` a um objeto já serializado (transform `toJSON`): troca `ret[campo]` pelo código e grava a
- * marca `ret[campoAntiga]`. Campo ausente/`null` (parcela em aberto) fica como está, com a marca `false`.
- */
-export function apresentarFormaSerializada(ret: Record<string, unknown>, campo: string, campoAntiga: string): void {
-  const valor = ret[campo];
-  if (typeof valor !== "string") {
-    if (campo in ret) ret[campoAntiga] = false;
-    return;
-  }
-  const { forma, antiga } = apresentarForma(valor);
-  ret[campo] = forma;
-  ret[campoAntiga] = antiga;
-}
-
-/**
- * Encadeia `apresentarFormaSerializada` ao `toJSON` JÁ configurado de um schema (depois de `aplicarSerializacaoPadrao`):
- * toda resposta da API passa a trazer o código e a marca de forma antiga, sem alterar o documento gravado.
- */
-export function aplicarApresentacaoDeForma(schema: Schema, campo: string, campoAntiga: string): void {
-  const opcoes = (schema.get("toJSON") ?? {}) as { transform?: (doc: unknown, ret: Record<string, unknown>, opcoesToJson: unknown) => unknown };
-  const transformarAnterior = opcoes.transform;
-  schema.set("toJSON", {
-    ...opcoes,
-    transform: ((doc: unknown, ret: Record<string, unknown>, opcoesToJson: unknown) => {
-      const resultado = (transformarAnterior ? transformarAnterior(doc, ret, opcoesToJson) : ret) as Record<string, unknown>;
-      apresentarFormaSerializada(resultado, campo, campoAntiga);
-      return resultado;
-    }) as never,
-  });
-}
-
-/**
- * Valores GRAVADOS que representam uma forma — o próprio código e cada texto histórico que `codigoDaForma` reconhece
- * como ele, dentre os `distintos` existentes no banco. Usado pelos filtros: filtrar por DINHEIRO também encontra as
- * vendas antigas gravadas como "Dinheiro". Um valor que não é código (texto antigo desconhecido) filtra só por ele mesmo.
- */
-export function valoresGravadosDaForma(valor: string, distintos: readonly string[]): string[] {
-  if (!ehFormaPagamento(valor)) return [valor];
-  const equivalentes = distintos.filter((gravado) => gravado !== valor && codigoDaForma(gravado) === valor);
-  return [valor, ...equivalentes];
 }

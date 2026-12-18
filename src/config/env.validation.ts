@@ -362,6 +362,19 @@ function validarSegredoRecuperacao(env: EnvironmentVariables): void {
 }
 
 /** Fase 7.6.2 — `R2_KEY_PREFIX` precisa estar normalizado e ser seguro (sem `..`, barras duplicadas etc.). */
+/**
+ * Fase 8.6 — em produção, a base pública de mídia (quando configurada) precisa ser HTTPS: as imagens são exibidas
+ * pelos apps desktop, cuja CSP só libera a origem de mídia HTTPS. Nunca imprime o valor.
+ */
+function validarBaseMidiaDeProducao(env: EnvironmentVariables): void {
+  const base = env.R2_PUBLIC_BASE_URL?.trim();
+  if (base && !base.startsWith("https://")) {
+    throw new Error(
+      "Configuração de ambiente inválida: em produção (NODE_ENV=production), R2_PUBLIC_BASE_URL precisa usar HTTPS (o valor não é exibido).",
+    );
+  }
+}
+
 function validarPrefixoChavesR2(env: EnvironmentVariables): void {
   try {
     normalizarPrefixoChaves(env.R2_KEY_PREFIX);
@@ -410,6 +423,7 @@ export function validateEnv(config: Record<string, unknown>): EnvironmentVariabl
   if (validado.NODE_ENV === Ambiente.Production) {
     validarBancoDeProducao(validado);
     validarSegredosDeProducao(validado);
+    validarBaseMidiaDeProducao(validado);
   }
 
   return validado;

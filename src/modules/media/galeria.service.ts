@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { Inject, Injectable, Logger } from "@nestjs/common";
+import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnModuleDestroy } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { Types } from "mongoose";
 import { ApiException } from "../../common/exceptions/api.exception.js";
@@ -8,7 +8,7 @@ import { ProdutosRepository } from "../produtos/produtos.repository.js";
 import type { ProdutoDocument } from "../produtos/schemas/produto.schema.js";
 import { idPrincipalDaVariante, imagensDaVariante, midiasOrdenadas } from "../produtos/utils/midias.util.js";
 import type { ConfirmarUploadDto, SolicitarUploadGaleriaDto } from "./dto/galeria.dto.js";
-import { chavesDaConfiguracao, exigirBaseUrlPublica } from "./media-config.util.js";
+import { chavesDaConfiguracao, exigirBaseUrlPublica, storageConfigurado } from "./media-config.util.js";
 import { assinaturaDoFormatoConfere, validarArquivoDeclarado } from "./media-validacao.util.js";
 import {
   BYTES_ASSINATURA_FORMATO,
@@ -108,8 +108,25 @@ function midiasDoEscopo(produto: ProdutoDocument, tipo: TipoMidia, varianteId: s
  * regra só: o produto é a verdade; o registro de upload e o objeto no storage são ajustados DEPOIS, por transições
  * condicionais idempotentes, reconciliáveis por uma nova chamada.
  */
+/** Fase 8.6 — parâmetros do ciclo de manutenção da galeria. */
+export const MANUTENCAO_GALERIA = {
+  atrasoInicialMs: 60_000,
+  intervaloMs: 10 * 60_000,
+  loteProdutos: 20,
+  loteArquivos: 50,
+} as const;
+
+export interface ResultadoManutencaoGaleria {
+  /** Produtos excluídos cujas mídias saíram da galeria neste ciclo. */
+  produtosLimpos: number;
+  /** Arquivos excluídos do R2 neste ciclo. */
+  arquivosExcluidos: number;
+  /** Arquivos cuja exclusão continua pendente (tentados de novo no próximo ciclo). */
+  arquivosPendentes: number;
+}
+
 @Injectable()
-export class GaleriaService {
+export class GaleriaService implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly logger = new Logger(GaleriaService.name);
 
   constructor(
@@ -121,6 +138,64 @@ export class GaleriaService {
   ) {}
 
   /** Fila por escopo (`produto:tipo:variante`) da reserva de vaga na solicitação (ver `emFilaDaGaleria`). */
+  /** Fase 8.6 (B-05/B-14) — ciclo periódico de manutenção da galeria (ver `executarManutencao`). */
+  private temporizadorManutencao: ReturnType<typeof setInterval> | null = null;
+  private manutencaoEmAndamento: Promise<ResultadoManutencaoGaleria> | null = null;
+
+  onApplicationBootstrap(): void {
+    // Só com o storage configurado e fora dos testes (que chamam `executarManutencao` diretamente). `unref`: nunca
+    // segura o processo; no plano Free do Render, roda enquanto a instância está acordada.
+    if (process.env["NODE_ENV"] === "test" || !storageConfigurado(this.configService)) return;
+    const ciclo = () => void this.executarManutencao().catch(() => undefined);
+    setTimeout(ciclo, MANUTENCAO_GALERIA.atrasoInicialMs).unref();
+    this.temporizadorManutencao = setInterval(ciclo, MANUTENCAO_GALERIA.intervaloMs);
+    this.temporizadorManutencao.unref();
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    if (this.temporizadorManutencao) clearInterval(this.temporizadorManutencao);
+    this.temporizadorManutencao = null;
+    await Promise.allSettled([this.manutencaoEmAndamento]);
+  }
+
+  /**
+   * Fase 8.6 — um ciclo de manutenção, nunca concorrente dentro do processo:
+   *  1. (B-14) produtos EXCLUÍDOS que ainda guardam mídias: as mídias saem do produto e os registros ficam `removido`
+   *     (a cópia preservada das vendas, em `sales-snapshots/`, nunca é tocada);
+   *  2. (B-05) registros `removido` cujo arquivo ainda está no R2 (exclusão que falhou depois que a mídia saiu da
+   *     galeria — antes só um novo `DELETE` da mesma mídia a retomava, e a tela não oferece esse `DELETE`): o objeto é
+   *     excluído, com a mesma proteção de prefixo do `DELETE`.
+   * Falhas ficam para o próximo ciclo; nada é lançado para o chamador.
+   */
+  executarManutencao(agora = new Date()): Promise<ResultadoManutencaoGaleria> {
+    this.manutencaoEmAndamento ??= this.manutencao(agora).finally(() => {
+      this.manutencaoEmAndamento = null;
+    });
+    return this.manutencaoEmAndamento;
+  }
+
+  private async manutencao(agora: Date): Promise<ResultadoManutencaoGaleria> {
+    const resultado: ResultadoManutencaoGaleria = { produtosLimpos: 0, arquivosExcluidos: 0, arquivosPendentes: 0 };
+    for (const produto of await this.produtosRepository.listarExcluidosComMidias(MANUTENCAO_GALERIA.loteProdutos)) {
+      const ids = produto.midias.map((midia) => midia._id);
+      if (await this.produtosRepository.retirarMidiasDeExcluido(produto._id, ids)) resultado.produtosLimpos += 1;
+      for (const id of ids) {
+        await this.tolerarFalha("marcar upload de produto excluído como removido", id, () => this.uploadsRepository.marcarRemovido(id, agora));
+      }
+    }
+    for (const registro of await this.uploadsRepository.listarExclusoesPendentes(MANUTENCAO_GALERIA.loteArquivos)) {
+      const pendente = await this.excluirArquivo(String(registro.produtoId), registro._id, registro.chave);
+      if (pendente) resultado.arquivosPendentes += 1;
+      else resultado.arquivosExcluidos += 1;
+    }
+    if (resultado.produtosLimpos + resultado.arquivosExcluidos + resultado.arquivosPendentes > 0) {
+      this.logger.log(
+        `Manutenção da galeria: ${resultado.produtosLimpos} produto(s) excluído(s) limpo(s), ${resultado.arquivosExcluidos} arquivo(s) excluído(s), ${resultado.arquivosPendentes} pendente(s).`,
+      );
+    }
+    return resultado;
+  }
+
   private readonly filasDaGaleria = new Map<string, Promise<void>>();
 
   /**
@@ -396,7 +471,7 @@ export class GaleriaService {
       await this.storage.excluirObjeto(chave);
     } catch (erro) {
       const nome = erro instanceof Error ? erro.name : typeof erro;
-      this.logger.warn(`Exclusão do arquivo do upload ${uploadId} pendente (${nome}); será retomada por novo DELETE ou pela limpeza.`);
+      this.logger.warn(`Exclusão do arquivo do upload ${uploadId} pendente (${nome}); será retomada pela manutenção da galeria (ou por novo DELETE).`);
       return true;
     }
     await this.tolerarFalha("registrar a exclusão do arquivo", uploadId, () => this.uploadsRepository.marcarObjetoExcluido(uploadId, new Date()));

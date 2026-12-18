@@ -162,8 +162,10 @@ export class ConfiguracoesRepository {
     const documento = await this.configuracaoModel
       .findOneAndUpdate(
         { _id: ID_CONFIGURACAO_GLOBAL },
-        { $setOnInsert: { _id: ID_CONFIGURACAO_GLOBAL } },
-        { upsert: true, returnDocument: "after", setDefaultsOnInsert: true },
+        // Fase 8.6 (C-12) — `timestamps: false`: só a CRIAÇÃO grava (os timestamps vão no `$setOnInsert`); uma leitura
+        // nunca mais regrava `atualizadoEm` (antes, toda venda gravava a configuração ao ler as regras).
+        { $setOnInsert: { _id: ID_CONFIGURACAO_GLOBAL, criadoEm: new Date(), atualizadoEm: new Date() } },
+        { upsert: true, returnDocument: "after", setDefaultsOnInsert: true, timestamps: false },
       )
       .exec();
     if (documento!.mensagensWhatsapp === undefined) return this.inicializarMensagensWhatsapp();

@@ -43,22 +43,21 @@ fora da venda.
   primeiro pagamento recebido depois.
 - Qualquer valor fora dos códigos recebe **400**.
 
-## 3. Registros anteriores (leitura, sem migração)
+## 3. Registros anteriores (camada de leitura retirada na Fase 8.6)
 
-Nenhum registro antigo é alterado. Uma camada de leitura apresenta os textos
-livres gravados antes da Fase 5.1:
+A camada que apresentava os textos livres gravados antes da Fase 5.1 ("Dinheiro", "Pix", "Cartão de débito"…) como
+códigos — com os marcadores `formaAntiga`/`formaPagamentoAntiga` e a expansão do filtro por texto histórico — foi
+**removida** na Fase 8.6: o sistema ainda não foi usado pela loja, então não existem registros desse tipo a preservar
+(decisão da fase: nada de migrações para dados históricos inexistentes). Um valor fora dos cinco códigos que porventura
+exista no banco aparece como foi gravado (`rotuloDaForma` devolve o próprio texto) e não casa com nenhum filtro.
 
-- texto histórico conhecido (comparado sem acento, maiúsculas e espaços:
-  "Dinheiro", "Pix", "Débito"/"Cartão de débito", "Crédito"/"Cartão de
-  crédito", "Fiado") sai como o **código** equivalente;
-- texto desconhecido sai **como foi gravado**, marcado como antigo
-  (`formaAntiga` nos pagamentos; `formaPagamentoAntiga` na venda, nas
-  parcelas, nos movimentos de caixa e nos resumos de venda);
-- o "Dinheiro" antigo continua compondo o dinheiro esperado da gaveta;
-- filtrar vendas por um código também encontra as vendas antigas gravadas com
-  o texto equivalente, e as opções do filtro agrupam por código;
-- `PagamentoVenda.modalidade` dos registros antigos é preservada como está.
+O campo `configuracoes.formasPagamento` deixou de ser declarado no schema e de sair na resposta de
+`GET /configuracoes`.
 
-O campo `configuracoes.formasPagamento` (e o espelho normalizado) continua no
-documento, sem uso. Uma remoção pendente antiga dessa lista é mantida intacta
-e tratada como malformada (nunca processada).
+## 4. Filtro e FIADO nas listas (Fase 8.6, C-04/C-10)
+
+- O filtro `pagamento` de `GET /vendas` considera **todas** as linhas: uma forma recebível casa com `pagamentos[].forma`;
+  `FIADO` casa com vendas que têm parcelas (o FIADO não é uma linha recebida). A busca livre também encontra vendas pelo
+  rótulo ou código de qualquer forma.
+- A 1ª parcela do FIADO vence 30 dias após a venda (a n-ésima, n × 30); a última parcela leva o resto da divisão em
+  centavos. Ver `contratos-fase-8-6.md`.

@@ -34,7 +34,7 @@ import { UsuariosRepository } from "./usuarios.repository.js";
 import { LoginThrottleService } from "./login-throttle.service.js";
 import { ProvisionamentoAdminService } from "./provisionamento-admin.service.js";
 import { RedefinicaoSenhaAdminService } from "./redefinicao-senha-admin.service.js";
-import { normalizarEmailAdmin, paraUsuarioPublico } from "./usuario-admin.util.js";
+import { normalizarEmailAdmin, paraUsuarioPublico, gerarHashDeSenha } from "./usuario-admin.util.js";
 
 export interface ContextoRequisicao {
   ip: string | null;
@@ -123,6 +123,38 @@ export class AuthService implements OnModuleInit {
     const resultado = await this.redefinicaoSenhaAdminService.redefinir({ email: dados.email, senha: dados.senha, executor: null });
     if (resultado.status === "nao_encontrado") return resultado;
     return { status: resultado.status, usuario: await this.me(resultado.alvo.id) };
+  }
+
+  /**
+   * Fase 8.6 (D-10) — o ADMIN autenticado troca a PRÓPRIA senha. Exige a senha atual (mesmo limitador de tentativas
+   * do login, por usuário e IP) e uma nova diferente dela. Depois de gravar o hash novo, revoga TODAS as sessões do
+   * usuário (como o `admin:reset-password`): o cliente precisa entrar de novo. Grava `ADMIN_PASSWORD_CHANGED`, sem
+   * senha, hash nem token. Resíduo conhecido (igual ao reset): o access token já emitido vale até expirar.
+   */
+  async alterarPropriaSenha(
+    usuarioId: string,
+    dto: { senhaAtual: string; novaSenha: string },
+    contexto: ContextoRequisicao,
+  ): Promise<{ sessoesRevogadas: number }> {
+    const usuario = await this.usuariosRepository.encontrarPorId(usuarioId);
+    if (!usuario || !usuario.ativo || usuario.role !== "ADMIN") throw ApiException.unauthorized();
+    const chaveThrottle = `${contexto.ip ?? "desconhecido"}:senha:${usuario.id}`;
+    this.loginThrottleService.verificar(chaveThrottle);
+    if (!(await Bun.password.verify(dto.senhaAtual, usuario.senhaHash))) {
+      this.loginThrottleService.registrarFalha(chaveThrottle);
+      throw ApiException.validation("Dados inválidos.", [{ field: "senhaAtual", message: "A senha atual não confere." }]);
+    }
+    if (dto.novaSenha === dto.senhaAtual) {
+      throw ApiException.validation("Dados inválidos.", [{ field: "novaSenha", message: "A nova senha precisa ser diferente da atual." }]);
+    }
+    this.loginThrottleService.registrarSucesso(chaveThrottle);
+    await this.usuariosRepository.atualizarSenhaHash(usuario.id, await gerarHashDeSenha(dto.novaSenha));
+    let sessoesRevogadas = await this.refreshTokensRepository.revogarTodosDoUsuario(usuario._id, new Date());
+    if ((await this.refreshTokensRepository.contarValidosDoUsuario(usuario._id, new Date())) > 0) {
+      sessoesRevogadas += await this.refreshTokensRepository.revogarTodosDoUsuario(usuario._id, new Date());
+    }
+    await this.registrarEvento(usuario.id, "ADMIN_PASSWORD_CHANGED", contexto);
+    return { sessoesRevogadas };
   }
 
   async login(dto: LoginDto, contexto: ContextoRequisicao): Promise<ResultadoAutenticacao> {

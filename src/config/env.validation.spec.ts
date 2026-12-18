@@ -407,3 +407,33 @@ describe("validateEnv", () => {
     });
   });
 });
+
+describe("Fase 8.6 — R2_PUBLIC_BASE_URL em produção precisa ser HTTPS (a CSP dos apps só libera mídia HTTPS)", () => {
+  const producao = (overrides: Record<string, string> = {}) =>
+    baseEnv({
+      NODE_ENV: "production",
+      MONGODB_URI: URI_PRODUCAO_FICTICIA,
+      JWT_ACCESS_SECRET: SEGREDO_VALIDO_LONGO,
+      JWT_REFRESH_SECRET: SEGREDO_VALIDO_LONGO,
+      PDV_JWT_ACCESS_SECRET: SEGREDO_VALIDO_LONGO,
+      PDV_JWT_REFRESH_SECRET: SEGREDO_VALIDO_LONGO,
+      ...overrides,
+    });
+
+  it("produção com base HTTP é recusada, sem exibir o valor", () => {
+    let mensagem = "";
+    try {
+      validateEnv(producao({ R2_PUBLIC_BASE_URL: "http://midia-insegura.exemplo.com" }));
+    } catch (erro) {
+      mensagem = (erro as Error).message;
+    }
+    expect(mensagem).toContain("R2_PUBLIC_BASE_URL precisa usar HTTPS");
+    expect(mensagem).not.toContain("midia-insegura");
+  });
+
+  it("produção com base HTTPS ou sem storage configurado passa; fora de produção, HTTP continua aceito (homologação local)", () => {
+    expect(() => validateEnv(producao({ R2_PUBLIC_BASE_URL: "https://media.exemplo.com" }))).not.toThrow();
+    expect(() => validateEnv(producao())).not.toThrow();
+    expect(() => validateEnv(baseEnv({ R2_PUBLIC_BASE_URL: "http://127.0.0.1:9000" }))).not.toThrow();
+  });
+});

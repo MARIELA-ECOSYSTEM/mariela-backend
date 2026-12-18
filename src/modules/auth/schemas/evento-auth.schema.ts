@@ -20,6 +20,8 @@ export type TipoEventoAuth =
   | "ADMIN_SESSIONS_REVOKED"
   | "ADMIN_CREATED"
   | "ADMIN_PASSWORD_RESET"
+  // Fase 8.6 (D-10) — o próprio ADMIN trocou a senha pela rota autenticada (todas as sessões são revogadas).
+  | "ADMIN_PASSWORD_CHANGED"
   // Fase 22.8.7.2 — recuperação idempotente: concedida; recusada por janela vencida; recusada por falha de
   // integridade (selo adulterado/inconsistente). Nenhum deles carrega token, hash, chave ou família.
   | "REFRESH_RECOVERED"

@@ -134,7 +134,7 @@ describe("HTTP — Configurações (integração — servidor real)", () => {
       expect(resposta.status).toBe(200);
       const corpo = (await resposta.json()) as { data: Record<string, unknown> };
 
-      expect(Object.keys(corpo.data).sort()).toEqual(["atualizadoEm", "categorias", "cores", "formasPagamento", "loja", "mensagensWhatsapp", "tamanhos"].sort());
+      expect(Object.keys(corpo.data).sort()).toEqual(["atualizadoEm", "categorias", "cores", "loja", "mensagensWhatsapp", "tamanhos"].sort());
       expect(corpo.data["id"]).toBeUndefined(); // singleton nunca expõe id ao contrato
       expect(corpo.data["criadoEm"]).toBeUndefined();
       expect(corpo.data["__v"]).toBeUndefined();
@@ -154,7 +154,7 @@ describe("HTTP — Configurações (integração — servidor real)", () => {
         expect(resposta.status).toBe(200);
         const texto = await resposta.text();
         const corpo = JSON.parse(texto) as { data: Record<string, unknown> };
-        expect(Object.keys(corpo.data).sort()).toEqual(["atualizadoEm", "categorias", "cores", "formasPagamento", "loja", "mensagensWhatsapp", "tamanhos"].sort());
+        expect(Object.keys(corpo.data).sort()).toEqual(["atualizadoEm", "categorias", "cores", "loja", "mensagensWhatsapp", "tamanhos"].sort());
         expect(texto).not.toContain("remocoesPendentes");
         expect(texto).not.toContain(pendencia.opId);
         expect(texto).not.toContain("Normalizad");
@@ -226,7 +226,7 @@ describe("HTTP — Configurações (integração — servidor real)", () => {
       });
       expect(remover.status).toBe(200);
       const corpoRemover = (await remover.json()) as { data: Record<string, unknown> };
-      expect(Object.keys(corpoRemover.data).sort()).toEqual(["atualizadoEm", "categorias", "cores", "formasPagamento", "loja", "mensagensWhatsapp", "tamanhos"].sort());
+      expect(Object.keys(corpoRemover.data).sort()).toEqual(["atualizadoEm", "categorias", "cores", "loja", "mensagensWhatsapp", "tamanhos"].sort());
 
       const eventos = await connection.collection("eventos_configuracao").find({}).sort({ criadoEm: 1 }).toArray();
       expect(eventos.map((evento) => evento["tipo"])).toEqual([

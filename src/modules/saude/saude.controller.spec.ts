@@ -28,6 +28,7 @@ describe("SaudeController", () => {
       versao: "0.1.0",
       commit: null,
       database: { status: "up", readyState: 1 },
+      midia: { configurada: false, origemPublica: null },
     };
     const controller = await criarController(statusFalso);
     const { res } = respostaFalsa();
@@ -42,6 +43,7 @@ describe("SaudeController", () => {
       versao: "0.1.0",
       commit: null,
       database: { status: "up", readyState: 1 },
+      midia: { configurada: false, origemPublica: null },
     };
     const controller = await criarController(statusFalso);
     const { res, statusRecebido } = respostaFalsa();
@@ -57,11 +59,33 @@ describe("SaudeController", () => {
       versao: "0.1.0",
       commit: null,
       database: { status: "down", readyState: 0 },
+      midia: { configurada: false, origemPublica: null },
     };
     const controller = await criarController(statusFalso);
     const { res, statusRecebido } = respostaFalsa();
     const corpo = controller.verificar(res);
     expect(statusRecebido()).toBe(503);
     expect(corpo).toEqual(statusFalso);
+  });
+});
+
+describe("Fase 8.6 — SaudeService.midia (origem pública de mídia, sem segredos)", () => {
+  const conexao = { readyState: 1 } as never;
+  const config = (r2: Record<string, string>) => ({ get: () => ({ r2 }) }) as never;
+  const R2 = { accountId: "conta-ficticia", accessKeyId: "chave-ficticia", secretAccessKey: "segredo-ficticio", bucketName: "bucket-ficticio" };
+
+  it("sem storage configurado: configurada=false e origem null", () => {
+    expect(new SaudeService(conexao, config({ ...R2, accountId: "", publicBaseUrl: "https://media.exemplo.com" })).verificar().midia).toEqual({
+      configurada: false,
+      origemPublica: null,
+    });
+    expect(new SaudeService(conexao).verificar().midia).toEqual({ configurada: false, origemPublica: null });
+  });
+
+  it("com storage configurado: só a ORIGEM (sem caminho); nenhum outro valor do R2 aparece", () => {
+    const status = new SaudeService(conexao, config({ ...R2, publicBaseUrl: "https://media.exemplo.com/raiz" })).verificar();
+    expect(status.midia).toEqual({ configurada: true, origemPublica: "https://media.exemplo.com" });
+    const texto = JSON.stringify(status);
+    for (const segredo of ["conta-ficticia", "chave-ficticia", "segredo-ficticio", "bucket-ficticio", "/raiz"]) expect(texto).not.toContain(segredo);
   });
 });

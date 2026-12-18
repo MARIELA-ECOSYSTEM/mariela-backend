@@ -1108,6 +1108,82 @@ describe("GaleriaService (integração — MongoDB real, storage falso)", () => 
     });
   });
 
+  describe("Fase 8.6 — manutenção da galeria (B-05 e B-14)", () => {
+    it("B-05: exclusão que falhou depois de a mídia sair da galeria é concluída pela manutenção (sem novo DELETE)", async () => {
+      const produtoId = await novoProduto();
+      const a = await confirmada(produtoId);
+      const chave = (await registro(a)).chave;
+      storage.falhas.excluir = true;
+      expect((await galeria.remover(produtoId, a)).arquivoPendente).toBe(true);
+      // Ainda falhando: continua pendente, nada é lançado.
+      const falhou = await galeria.executarManutencao();
+      expect(falhou.arquivosPendentes).toBeGreaterThanOrEqual(1);
+      expect(storage.objetos.has(chave)).toBe(true);
+      storage.falhas.excluir = false;
+      const ok = await galeria.executarManutencao();
+      expect(ok.arquivosExcluidos).toBeGreaterThanOrEqual(1);
+      expect(storage.objetos.has(chave)).toBe(false);
+      expect((await registro(a)).objetoExcluidoEm).toBeInstanceOf(Date);
+      expect(await uploadsRepository.listarExclusoesPendentes(10, new Types.ObjectId(produtoId))).toHaveLength(0);
+    });
+
+    it("B-14: produto EXCLUÍDO tem fotos e vídeo retirados da galeria e apagados do R2; produto ATIVO não é tocado", async () => {
+      const excluido = await novoProduto();
+      const foto = await confirmada(excluido);
+      const video = await confirmada(excluido, {}, "video/mp4");
+      const chaves = [(await registro(foto)).chave, (await registro(video)).chave];
+      const ativo = await novoProduto();
+      const fotoAtiva = await confirmada(ativo);
+      const chaveAtiva = (await registro(fotoAtiva)).chave;
+      await produtosService.excluir(excluido, null); // sem estoque: exclusão lógica
+
+      const resultado = await galeria.executarManutencao();
+      expect(resultado.produtosLimpos).toBeGreaterThanOrEqual(1);
+      const bruto = await produtoBruto(excluido);
+      expect(bruto.midias).toEqual([]);
+      for (const variante of bruto.variantes) expect(variante.midiaPrincipalId).toBeNull();
+      for (const id of [foto, video]) {
+        const doc = await registro(id);
+        expect(doc.estado).toBe("removido");
+        expect(doc.objetoExcluidoEm).toBeInstanceOf(Date);
+      }
+      for (const chave of chaves) expect(storage.objetos.has(chave)).toBe(false);
+      // O produto ativo continua com a foto e o arquivo.
+      expect(await idsDaGaleria(ativo)).toEqual([fotoAtiva]);
+      expect(storage.objetos.has(chaveAtiva)).toBe(true);
+      // Idempotente: um novo ciclo não acha mais nada desse produto.
+      const repetido = await galeria.executarManutencao();
+      expect(repetido.produtosLimpos).toBe(0);
+    });
+
+    it("B-14: falha do storage ao apagar arquivos de produto excluído fica pendente e é concluída no ciclo seguinte", async () => {
+      const excluido = await novoProduto();
+      const foto = await confirmada(excluido);
+      const chave = (await registro(foto)).chave;
+      await produtosService.excluir(excluido, null);
+      storage.falhas.excluir = true;
+      const primeiro = await galeria.executarManutencao();
+      expect(primeiro.produtosLimpos).toBeGreaterThanOrEqual(1);
+      expect((await registro(foto)).estado).toBe("removido");
+      expect(storage.objetos.has(chave)).toBe(true);
+      storage.falhas.excluir = false;
+      await galeria.executarManutencao();
+      expect(storage.objetos.has(chave)).toBe(false);
+    });
+
+    it("ciclos simultâneos no mesmo processo compartilham a mesma execução (nunca exclusão dupla)", async () => {
+      const produtoId = await novoProduto();
+      const a = await confirmada(produtoId);
+      storage.falhas.excluir = true;
+      await galeria.remover(produtoId, a);
+      storage.falhas.excluir = false;
+      const antes = storage.exclusoes.length;
+      const [x, y] = await Promise.all([galeria.executarManutencao(), galeria.executarManutencao()]);
+      expect(x).toBe(y);
+      expect(storage.exclusoes.length - antes).toBe(x.arquivosExcluidos);
+    });
+  });
+
   describe("concorrência (barreiras determinísticas, conflitos reais de versão)", () => {
     it("confirmação × remoção da variante: a confirmação refaz a mutação, encontra a variante removida e recusa (409) sem gravar", async () => {
       const produtoId = await novoProduto();

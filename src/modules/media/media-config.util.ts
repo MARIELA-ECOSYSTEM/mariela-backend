@@ -26,6 +26,12 @@ export function exigirBaseUrlPublica(configService: ConfigService<Configuration>
   return r2.publicBaseUrl;
 }
 
+/** Fase 8.6 — as 5 variáveis do R2 estão presentes (sem lançar; nunca expõe valores). */
+export function storageConfigurado(configService?: ConfigService<Configuration> | null): boolean {
+  const r2 = configService?.get("storage", { infer: true })?.r2;
+  return Boolean(r2) && (Object.keys(VARIAVEIS_R2) as (keyof typeof VARIAVEIS_R2)[]).every((campo) => Boolean(r2![campo]));
+}
+
 /**
  * Fase 7.6.2 — resolvedor de chaves do ambiente (prefixo `R2_KEY_PREFIX` já validado no boot). Sem `ConfigService` ou
  * sem prefixo: produção (chaves como antes).

@@ -6,6 +6,7 @@ import { Roles } from "../../common/decorators/roles.decorator.js";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard.js";
 import { RolesGuard } from "../../common/guards/roles.guard.js";
 import { AdicionarTamanhoDto } from "./dto/adicionar-tamanho.dto.js";
+import { AdicionarTamanhosLoteDto } from "./dto/adicionar-tamanhos-lote.dto.js";
 import { AtualizarProdutoDto } from "./dto/atualizar-produto.dto.js";
 import { AtualizarVarianteDto } from "./dto/atualizar-variante.dto.js";
 import { CriarProdutoDto } from "./dto/criar-produto.dto.js";
@@ -155,6 +156,17 @@ export class ProdutosController {
     @CurrentUser("sub") usuarioId: string,
   ) {
     return { data: await this.produtosService.adicionarTamanho(id, varianteId, dto, usuarioId) };
+  }
+
+  @Post(":id/variantes/:varianteId/tamanhos/lote")
+  @ApiOperation({ summary: "Fase 8.6 — adiciona vários tamanhos a uma variante numa operação atômica (todos ou nenhum)." })
+  async adicionarTamanhos(
+    @Param("id") id: string,
+    @Param("varianteId") varianteId: string,
+    @Body() dto: AdicionarTamanhosLoteDto,
+    @CurrentUser("sub") usuarioId: string,
+  ) {
+    return { data: await this.produtosService.adicionarTamanhos(id, varianteId, dto, usuarioId) };
   }
 
   @Delete(":id/variantes/:varianteId/tamanhos/:tamanhoId")

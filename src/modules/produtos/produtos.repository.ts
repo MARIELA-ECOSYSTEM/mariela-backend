@@ -1,6 +1,6 @@
 import { Injectable, type OnModuleInit } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
-import { Error as MongooseErrors, isValidObjectId, type ClientSession, type Model, type PipelineStage } from "mongoose";
+import { Error as MongooseErrors, isValidObjectId, type ClientSession, type Model, type PipelineStage, type Types } from "mongoose";
 import { ApiException } from "../../common/exceptions/api.exception.js";
 import type { ApiFacets, FacetOption } from "../../common/types/api-response.interface.js";
 import { COM_ESTOQUE, EH_NOVIDADE, EM_PROMOCAO, FACETAS_PRODUTO, SEM_ESTOQUE, SEM_NOVIDADE, SEM_PROMOCAO } from "./produtos.constants.js";
@@ -241,6 +241,32 @@ export class ProdutosRepository implements OnModuleInit {
     };
 
     return { itens, total, facets };
+  }
+
+  /**
+   * Fase 8.6 (B-14) — produtos EXCLUÍDOS que ainda guardam mídias na galeria (os arquivos continuam no R2). Usado só
+   * pela manutenção da galeria (`GaleriaService.executarManutencao`).
+   */
+  async listarExcluidosComMidias(limite: number): Promise<ProdutoDocument[]> {
+    return this.produtoModel
+      .find({ excluidoEm: { $ne: null }, "midias.0": { $exists: true } })
+      .sort({ excluidoEm: 1 })
+      .limit(limite)
+      .exec();
+  }
+
+  /**
+   * Fase 8.6 (B-14) — tira as mídias informadas de um produto EXCLUÍDO numa escrita só (e zera as principais das
+   * variantes). Nunca toca um produto ativo: o filtro exige `excluidoEm`.
+   */
+  async retirarMidiasDeExcluido(produtoId: Types.ObjectId | string, midiaIds: string[]): Promise<boolean> {
+    const resultado = await this.produtoModel
+      .updateOne(
+        { _id: produtoId, excluidoEm: { $ne: null } },
+        { $pull: { midias: { _id: { $in: midiaIds } } }, $set: { "variantes.$[].midiaPrincipalId": null } },
+      )
+      .exec();
+    return resultado.modifiedCount === 1;
   }
 
   /** Usado pela listagem de Estoque — sem paginação nem facetas, mesma base de filtros simples de hoje. */

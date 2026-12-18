@@ -194,24 +194,31 @@ describe("HTTP — Vendas (integração — servidor real)", () => {
     expect(corpo.facets["status"]).toBeTruthy();
   });
 
-  describe("GET /vendas: contrato duplo retrocompatível (Etapa 18.25)", () => {
-    it("SEM nenhum query param: devolve o array COMPLETO de vendas, sem meta/facets, sem truncar em 20", async () => {
+  describe("GET /vendas: sempre paginado (Fase 8.6, G-06 — substitui o contrato duplo da Etapa 18.25)", () => {
+    it("SEM nenhum query param: contrato paginado com o padrão (página 1, 20 por página), nunca o array completo", async () => {
       const resposta = await fetch(`${baseUrl}/api/v1/vendas`, { headers: authHeaders() });
-      const corpo = (await resposta.json()) as Record<string, unknown>;
+      const corpo = (await resposta.json()) as {
+        data: unknown[];
+        meta: { total: number; page: number; limit: number; totalPages: number };
+        facets: Record<string, unknown>;
+      };
       expect(resposta.status).toBe(200);
-      expect(Array.isArray(corpo["data"])).toBe(true);
-      expect((corpo["data"] as unknown[]).some((item) => (item as { codigo?: string }).codigo === vendaCodigo)).toBe(true);
-      expect(corpo["meta"]).toBeUndefined();
-      expect(corpo["facets"]).toBeUndefined();
+      expect(corpo.meta).toMatchObject({ page: 1, limit: 20 });
+      expect(corpo.data.length).toBeLessThanOrEqual(20);
+      expect(corpo.meta.total).toBeGreaterThanOrEqual(1);
+      expect(corpo.facets["status"]).toBeTruthy();
     });
 
-    it("COM page/limit: preserva o contrato paginado/facetado já existente", async () => {
+    it("COM page/limit: preserva o contrato paginado/facetado; limit acima de 100 é recusado", async () => {
       const resposta = await fetch(`${baseUrl}/api/v1/vendas?page=1&limit=5`, { headers: authHeaders() });
       const corpo = (await resposta.json()) as { data: unknown[]; meta: { page: number; limit: number }; facets: Record<string, unknown> };
       expect(resposta.status).toBe(200);
       expect(corpo.meta.page).toBe(1);
       expect(corpo.meta.limit).toBe(5);
       expect(corpo.facets["status"]).toBeTruthy();
+
+      const excessivo = await fetch(`${baseUrl}/api/v1/vendas?page=1&limit=101`, { headers: authHeaders() });
+      expect(excessivo.status).toBe(400);
     });
   });
 
@@ -293,6 +300,21 @@ describe("HTTP — Vendas (integração — servidor real)", () => {
       expect(reconciliacao.status).toBe(401);
     });
 
+    it("Fase 8.6 (C-08): rotas de efeitos pendentes — 401 sem token; GET lista (não cai em /vendas/:id); POST conclui (200) e 404 para venda inexistente", async () => {
+      expect((await fetch(`${baseUrl}/api/v1/vendas/efeitos-pendentes`)).status).toBe(401);
+      expect((await fetch(`${baseUrl}/api/v1/vendas/${vendaId}/efeitos-pendentes/conclusao`, { method: "POST" })).status).toBe(401);
+      const lista = await fetch(`${baseUrl}/api/v1/vendas/efeitos-pendentes`, { headers: authHeaders() });
+      expect(lista.status).toBe(200);
+      const corpo = (await lista.json()) as { data: { totalVendas: number; vendasListadas: number; itens: unknown[] } };
+      expect(typeof corpo.data.totalVendas).toBe("number");
+      expect(Array.isArray(corpo.data.itens)).toBe(true);
+      const conclusao = await fetch(`${baseUrl}/api/v1/vendas/${vendaId}/efeitos-pendentes/conclusao`, { method: "POST", headers: authHeaders() });
+      expect(conclusao.status).toBe(200);
+      expect(((await conclusao.json()) as { data: { codigo: string } }).data.codigo).toBe(vendaCodigo);
+      const inexistente = await fetch(`${baseUrl}/api/v1/vendas/000000000000000000000000/efeitos-pendentes/conclusao`, { method: "POST", headers: authHeaders() });
+      expect(inexistente.status).toBe(404);
+    });
+
     it("GET /vendas/restauracoes-estoque/pendentes responde a lista (ADMIN), sem stack trace", async () => {
       const resposta = await fetch(`${baseUrl}/api/v1/vendas/restauracoes-estoque/pendentes`, { headers: authHeaders() });
       const texto = await resposta.text();
@@ -350,7 +372,7 @@ describe("HTTP — Vendas (integração — servidor real)", () => {
     // mais "recebimento" como categoria distinta), somada em `resumo.totalVendas`.
     const depois = await totaisDoCaixa(caixaAtual.id);
     expect(depois.totalVendas - antesDaVenda.totalVendas).toBe(200); // 100 do ato + 100 da baixa da parcela
-    expect(depois.recebimentos).toBe(0);
+    expect(depois).not.toHaveProperty("recebimentos"); // Fase 8.6 (C-06) — campo sempre 0 retirado do contrato
   });
 
   it("POST .../parcelas/:parcelaId/baixa numa parcela já paga retorna 400", async () => {

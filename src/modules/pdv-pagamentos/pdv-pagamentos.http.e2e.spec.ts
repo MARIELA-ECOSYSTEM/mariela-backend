@@ -185,7 +185,7 @@ describe("HTTP — PDV Pagamentos (integração — servidor real)", () => {
         { codigo: "FIADO", rotulo: "Fiado", exigeAdquirente: false, parcelasMax: 12, troco: false, gaveta: false },
       ]);
       // A antiga lista editável das Configurações não influencia mais a resposta.
-      const colecao = connection.collection<Configuracao>("configuracoes");
+      const colecao = connection.collection<Configuracao & { formasPagamento?: string[] }>("configuracoes");
       const anterior = (await colecao.findOne({ _id: "global" }))?.formasPagamento;
       try {
         await colecao.updateOne({ _id: "global" }, { $set: { formasPagamento: ["Vale-presente"] } }, { upsert: true });

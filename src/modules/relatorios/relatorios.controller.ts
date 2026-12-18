@@ -18,6 +18,12 @@ import { RelatoriosService } from "./relatorios.service.js";
 export class RelatoriosController {
   constructor(private readonly relatoriosService: RelatoriosService) {}
 
+  @Get("contas-a-receber")
+  @ApiOperation({ summary: "Fase 8.6 — FIADO em aberto e vencido, por cliente (vendas não canceladas)." })
+  async contasAReceber() {
+    return { data: await this.relatoriosService.contasAReceber() };
+  }
+
   @Get("resumo")
   @ApiOperation({ summary: "Indicadores consolidados de catálogo e estoque para a tela de Relatórios." })
   async resumo() {

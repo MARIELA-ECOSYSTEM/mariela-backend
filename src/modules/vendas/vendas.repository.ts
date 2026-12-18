@@ -3,7 +3,7 @@ import { InjectModel } from "@nestjs/mongoose";
 import { Error as MongooseErrors, isValidObjectId, Types, type ClientSession, type Model, type PipelineStage } from "mongoose";
 import { ApiException } from "../../common/exceptions/api.exception.js";
 import type { ApiFacets, FacetOption } from "../../common/types/api-response.interface.js";
-import { codigoDaForma } from "./formas-pagamento.js";
+import { FORMAS_PAGAMENTO } from "./formas-pagamento.js";
 import { conflitoDeIdempotenciaDaVenda, ehMesmaOperacao } from "./idempotencia-venda.js";
 import {
   FACETAS_VENDA,
@@ -92,19 +92,6 @@ export class VendasRepository {
     }
   }
 
-  /**
-   * Etapa 18.25 — contrato LEGADO do Backoffice, mesmo padrão já aprovado em
-   * Clientes/Fornecedores/Coleções/Campanhas/Vendedores/Caixas: `GET /vendas`
-   * sem NENHUM parâmetro devolve TODAS as vendas (qualquer status, sem
-   * paginar), num array simples — a tela faz busca/filtro/paginação
-   * inteiramente no cliente. Sem `.sort()` de propósito, mesmo critério dos
-   * métodos irmãos (`ClientesRepository.encontrarTodosAtivos`,
-   * `CaixasRepository.listarTodos`, ...): a ordenação é responsabilidade do
-   * chamador desse contrato específico, nunca do repository.
-   */
-  async listarTodas(): Promise<VendaDocument[]> {
-    return this.vendaModel.find().exec();
-  }
 
   async encontrarPorId(id: string, sessao?: ClientSession): Promise<VendaDocument | null> {
     if (!isValidObjectId(id)) return null;
@@ -119,17 +106,6 @@ export class VendasRepository {
 
   async encontrarPorIdempotencyKey(chave: string): Promise<VendaDocument | null> {
     return this.vendaModel.findOne({ idempotencyKey: chave }).exec();
-  }
-
-  /**
-   * Fase 5.1 — valores DISTINTOS gravados em `formaPagamento` (códigos novos e textos históricos). Usado para expandir o
-   * filtro por forma: um código também encontra as vendas antigas gravadas com o texto equivalente
-   * (`valoresGravadosDaForma`). Substitui `existeVinculoFormaPagamento`, que só servia à proteção de exclusão do antigo
-   * cadastro de formas (Fase 55.2), retirado na Fase 5.1.
-   */
-  async distintosFormaPagamento(): Promise<string[]> {
-    const valores = await this.vendaModel.distinct("formaPagamento").exec();
-    return valores.filter((valor): valor is string => typeof valor === "string");
   }
 
   /** Mesmo padrão de concorrência dos demais módulos: retry sob `VersionError` do versionamento otimista. */
@@ -323,6 +299,28 @@ export class VendasRepository {
     return { vendas, total };
   }
 
+  /** Fase 8.6 (C-13) — vendas não canceladas com FIADO ainda a receber (só os campos do relatório "Contas a receber"). */
+  async listarComFiadoEmAberto(): Promise<VendaDocument[]> {
+    return this.vendaModel
+      .find({ status: { $ne: "cancelada" }, valorPendente: { $gt: 0 }, "parcelas.0": { $exists: true } })
+      .select("codigo dataVenda clienteId clienteNome status valorPendente parcelas")
+      .sort({ dataVenda: 1 })
+      .exec();
+  }
+
+  /**
+   * Fase 8.6 (C-08) — vendas com efeitos pós-cancelamento ainda PENDENTES (caixa, agregados, auditoria). O campo é
+   * oculto na serialização; a projeção o traz para o serviço montar a listagem.
+   */
+  async listarVendasComEfeitosPendentes(limite: number): Promise<{ vendas: VendaDocument[]; total: number }> {
+    const filtro = { "efeitosPendentesCancelamento.0": { $exists: true } };
+    const [vendas, total] = await Promise.all([
+      this.vendaModel.find(filtro).select("codigo status clienteNome efeitosPendentesCancelamento cancelamentos").sort({ _id: 1 }).limit(limite).exec(),
+      this.vendaModel.countDocuments(filtro).exec(),
+    ]);
+    return { vendas, total };
+  }
+
   /**
    * Libera a reivindicação de UMA linha cuja tentativa de restauração física
    * FALHOU (motivo genuíno, não "produto/variante excluído" — ver
@@ -371,7 +369,8 @@ export class VendasRepository {
             { $match: combinarFiltros(base, params.selecao, FACETAS_VENDA.cliente) },
             { $group: { _id: { $ifNull: ["$clienteId", "consumidor-final"] }, count: { $sum: 1 } } },
           ],
-          pagamento: subFacetGrupo(FACETAS_VENDA.pagamento, "formaPagamento"),
+          // Fase 8.6 (C-04) — contagem por forma sobre TODAS as linhas da venda (uma venda conta em cada forma que tem).
+          ...subFacetsPorValores(FACETAS_VENDA.pagamento, FORMAS_PAGAMENTO),
           caixa: [
             { $match: combinarFiltros(base, params.selecao, FACETAS_VENDA.caixa) },
             { $match: { caixaCodigo: { $ne: null } } },
@@ -398,7 +397,7 @@ export class VendasRepository {
       [FACETAS_VENDA.periodo]: facetsFixas(FACETAS_VENDA.periodo, VALORES_PERIODO),
       [FACETAS_VENDA.vendedor]: mapearOpcoes(resultado?.vendedor),
       [FACETAS_VENDA.cliente]: mapearOpcoes(resultado?.cliente),
-      [FACETAS_VENDA.pagamento]: agruparOpcoesDeForma(mapearOpcoes(resultado?.pagamento)),
+      [FACETAS_VENDA.pagamento]: facetsFixas(FACETAS_VENDA.pagamento, FORMAS_PAGAMENTO),
       [FACETAS_VENDA.caixa]: mapearOpcoes(resultado?.caixa),
       [FACETAS_VENDA.valor]: facetsFixas(
         FACETAS_VENDA.valor,
@@ -502,6 +501,18 @@ export class VendasRepository {
   }
 
   /**
+   * Fase 8.6 (C-09) — vendas REGISTRADAS no caixa (`caixaId`), inclusive as 100% FIADO, que não geram movimento de
+   * caixa. Mesma projeção de `encontrarPorIds`, mas mantém `parcelas` (o valor financiado no FIADO).
+   */
+  async encontrarPorCaixa(caixaId: string): Promise<VendaDocument[]> {
+    return this.vendaModel
+      .find({ caixaId })
+      .select("-itens -pagamentos -historico -cancelamento -cancelamentos -observacao -idempotencyKey")
+      .sort({ dataVenda: -1 })
+      .exec();
+  }
+
+  /**
    * Vendas com `dataVenda` no intervalo semiaberto `[inicio, fim)` — usado
    * pelo Dashboard para os recortes hoje/semana/mês (cada chamador passa o
    * intervalo já calculado; nunca a coleção inteira). Projeção mínima: só os
@@ -567,19 +578,6 @@ function filtroLinhaElegivel(agora: Date): Record<string, unknown> {
 
 function contarValor(resultado: Record<string, { valor: number }[]> | undefined, chave: string): number {
   return resultado?.[chave]?.[0]?.valor ?? 0;
-}
-
-/**
- * Fase 5.1 — opções do filtro de forma: textos históricos conhecidos ("Dinheiro") somam na opção do código
- * (DINHEIRO); textos desconhecidos continuam como opção própria, com o texto original. Mesma ordem de `mapearOpcoes`.
- */
-function agruparOpcoesDeForma(opcoes: FacetOption[]): FacetOption[] {
-  const grupos = new Map<string, number>();
-  for (const opcao of opcoes) {
-    const valor = codigoDaForma(opcao.valor) ?? opcao.valor;
-    grupos.set(valor, (grupos.get(valor) ?? 0) + opcao.count);
-  }
-  return [...grupos.entries()].map(([valor, count]) => ({ valor, count })).sort((a, b) => a.valor.localeCompare(b.valor, "pt-BR"));
 }
 
 function mapearOpcoes(grupos: GrupoAgregado[] | undefined): FacetOption[] {
