@@ -11,11 +11,19 @@ import {
   resolverMesReferencia,
   somarValorFinal,
 } from "./dashboard.util.js";
+import { inicioDoDiaNoFuso } from "../../common/utils/data-brasilia.util.js";
+
+/** Instante no fuso da loja (Brasília, UTC−3 em todo o período usado aqui: sem horário de verão desde 2019). */
+const brt = (ano: number, mes: number, dia: number, hora = 0, minuto = 0) => new Date(Date.UTC(ano, mes - 1, dia, hora + 3, minuto));
 
 describe("chaveMes / labelMes", () => {
   it("formata a chave YYYY-MM com o mês com 2 dígitos", () => {
-    expect(chaveMes(new Date(2026, 0, 15))).toBe("2026-01");
-    expect(chaveMes(new Date(2026, 10, 1))).toBe("2026-11");
+    expect(chaveMes(brt(2026, 1, 15))).toBe("2026-01");
+    expect(chaveMes(brt(2026, 11, 1))).toBe("2026-11");
+  });
+
+  it("usa o mês da LOJA, não o do processo: 31/12 às 22h em Brasília (01h UTC de 1º/1) ainda é dezembro", () => {
+    expect(chaveMes(brt(2026, 12, 31, 22))).toBe("2026-12");
   });
 
   it("gera o rótulo por extenso em pt-BR", () => {
@@ -26,14 +34,14 @@ describe("chaveMes / labelMes", () => {
 
 describe("calcularMesesDisponiveis", () => {
   it("retorna 6 meses, do atual para trás, sem repetição", () => {
-    const referencia = new Date(2026, 7, 20); // 2026-08-20
+    const referencia = brt(2026, 8, 20); // 2026-08-20
     const meses = calcularMesesDisponiveis(referencia);
     expect(meses).toHaveLength(6);
     expect(meses.map((m) => m.valor)).toEqual(["2026-08", "2026-07", "2026-06", "2026-05", "2026-04", "2026-03"]);
   });
 
   it("atravessa a virada de ano corretamente", () => {
-    const referencia = new Date(2026, 1, 10); // 2026-02-10
+    const referencia = brt(2026, 2, 10); // 2026-02-10
     const meses = calcularMesesDisponiveis(referencia);
     expect(meses.map((m) => m.valor)).toEqual(["2026-02", "2026-01", "2025-12", "2025-11", "2025-10", "2025-09"]);
   });
@@ -50,7 +58,7 @@ describe("calcularMesAnterior", () => {
 });
 
 describe("resolverMesReferencia", () => {
-  const disponiveis = calcularMesesDisponiveis(new Date(2026, 7, 20));
+  const disponiveis = calcularMesesDisponiveis(brt(2026, 8, 20));
 
   it("usa o mes solicitado quando está entre os disponíveis", () => {
     expect(resolverMesReferencia("2026-06", disponiveis)).toBe("2026-06");
@@ -68,29 +76,35 @@ describe("resolverMesReferencia", () => {
 describe("limitesDoMes", () => {
   it("gera um intervalo semiaberto [início do mês, início do mês seguinte)", () => {
     const { inicio, fim } = limitesDoMes("2026-02");
-    expect(inicio).toEqual(new Date(2026, 1, 1, 0, 0, 0, 0));
-    expect(fim).toEqual(new Date(2026, 2, 1, 0, 0, 0, 0));
+    expect(inicio).toEqual(inicioDoDiaNoFuso({ ano: 2026, mes: 2, dia: 1 }));
+    expect(fim).toEqual(inicioDoDiaNoFuso({ ano: 2026, mes: 3, dia: 1 }));
+    expect(inicio.toISOString()).toBe("2026-02-01T03:00:00.000Z");
   });
 
   it("dezembro vira janeiro do ano seguinte no limite superior", () => {
     const { fim } = limitesDoMes("2026-12");
-    expect(fim).toEqual(new Date(2027, 0, 1, 0, 0, 0, 0));
+    expect(fim).toEqual(inicioDoDiaNoFuso({ ano: 2027, mes: 1, dia: 1 }));
   });
 });
 
 describe("limitesDeHoje / limitesDaSemana", () => {
   it("hoje é um intervalo de exatamente 24h começando à meia-noite", () => {
-    const agora = new Date(2026, 7, 20, 15, 30, 0);
+    const agora = brt(2026, 8, 20, 15, 30);
     const { inicio, fim } = limitesDeHoje(agora);
-    expect(inicio).toEqual(new Date(2026, 7, 20, 0, 0, 0, 0));
+    expect(inicio).toEqual(brt(2026, 8, 20));
     expect(fim.getTime() - inicio.getTime()).toBe(24 * 60 * 60 * 1000);
   });
 
+  it("22h em Brasília (já é o dia seguinte em UTC) ainda é HOJE na loja", () => {
+    const { inicio } = limitesDeHoje(brt(2026, 12, 22, 22, 58));
+    expect(inicio).toEqual(brt(2026, 12, 22));
+  });
+
   it("semana cobre exatamente 7 dias terminando amanhã à meia-noite (hoje incluso)", () => {
-    const agora = new Date(2026, 7, 20, 15, 30, 0);
+    const agora = brt(2026, 8, 20, 15, 30);
     const { inicio, fim } = limitesDaSemana(agora);
-    expect(fim).toEqual(new Date(2026, 7, 21, 0, 0, 0, 0));
-    expect(inicio).toEqual(new Date(2026, 7, 14, 0, 0, 0, 0));
+    expect(fim).toEqual(brt(2026, 8, 21));
+    expect(inicio).toEqual(brt(2026, 8, 14));
     expect(fim.getTime() - inicio.getTime()).toBe(7 * 24 * 60 * 60 * 1000);
   });
 });

@@ -1,7 +1,6 @@
 import { Body, Controller, Get, Param, Post, Query, Req, UseGuards } from "@nestjs/common";
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
 import type { Request } from "express";
-import { CurrentUser } from "../../common/decorators/current-user.decorator.js";
 import { Roles } from "../../common/decorators/roles.decorator.js";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard.js";
 import { RolesGuard } from "../../common/guards/roles.guard.js";
@@ -36,8 +35,8 @@ export class CaixasController {
 
   @Post()
   @ApiOperation({ summary: "Abre um novo caixa (só é permitido quando não há nenhum outro aberto)." })
-  async abrir(@Body() dto: AbrirCaixaDto, @CurrentUser("sub") usuarioId: string) {
-    return { data: await this.caixasService.abrir(dto, usuarioId) };
+  async abrir(@Body() dto: AbrirCaixaDto) {
+    return { data: await this.caixasService.abrir(dto) };
   }
 
   /**
@@ -106,19 +105,19 @@ export class CaixasController {
 
   @Post(":id/entrada")
   @ApiOperation({ summary: "Registra uma injeção (entrada manual) no caixa aberto." })
-  async entrada(@Param("id") id: string, @Body() dto: EntradaCaixaDto, @CurrentUser("sub") usuarioId: string) {
-    return { data: await this.caixasService.registrarMovimento(id, "entrada", dto, usuarioId) };
+  async entrada(@Param("id") id: string, @Body() dto: EntradaCaixaDto) {
+    return { data: await this.caixasService.registrarMovimento(id, "entrada", dto) };
   }
 
   @Post(":id/saida")
   @ApiOperation({ summary: "Registra uma sangria (saída manual) no caixa aberto. Pode deixar o saldo negativo." })
-  async saida(@Param("id") id: string, @Body() dto: SaidaCaixaDto, @CurrentUser("sub") usuarioId: string) {
-    return { data: await this.caixasService.registrarMovimento(id, "saida", dto, usuarioId) };
+  async saida(@Param("id") id: string, @Body() dto: SaidaCaixaDto) {
+    return { data: await this.caixasService.registrarMovimento(id, "saida", dto) };
   }
 
   @Post(":id/fechamento")
   @ApiOperation({ summary: "Fecha o caixa: recalcula o saldo esperado e registra a diferença de conferência. Permite saldo negativo." })
-  async fechar(@Param("id") id: string, @Body() dto: FechamentoCaixaDto, @CurrentUser("sub") usuarioId: string) {
-    return { data: await this.caixasService.fechar(id, dto, usuarioId) };
+  async fechar(@Param("id") id: string, @Body() dto: FechamentoCaixaDto) {
+    return { data: await this.caixasService.fechar(id, dto) };
   }
 }

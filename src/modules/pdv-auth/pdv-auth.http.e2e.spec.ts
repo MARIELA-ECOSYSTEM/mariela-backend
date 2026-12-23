@@ -77,13 +77,10 @@ describe("HTTP — PDV Auth (integração — servidor real)", () => {
 
   afterAll(async () => {
     await connection.collection("vendedores").deleteMany({});
-    await connection.collection("eventos_vendedor").deleteMany({});
     await connection.collection("vendedor_refresh_tokens").deleteMany({});
-    await connection.collection("eventos_pdv_auth").deleteMany({});
     await connection.collection<Sequencia>("sequencias").deleteMany({ _id: { $in: ["vendedor", "usuario"] } });
     await connection.collection("usuarios").deleteMany({});
     await connection.collection("refresh_tokens").deleteMany({});
-    await connection.collection("eventos_auth").deleteMany({});
     await app.close();
   });
 
@@ -91,7 +88,6 @@ describe("HTTP — PDV Auth (integração — servidor real)", () => {
     const vendedoresService = app.get(VendedoresService);
     return vendedoresService.criar(
       { nome: "Vendedora HTTP PDV", telefone: telefoneUnico(), ativo, senha: "senha123" },
-      null,
     );
   }
 
@@ -256,7 +252,7 @@ describe("HTTP — PDV Auth (integração — servidor real)", () => {
       const antes = await fetch(`${baseUrl}/api/v1/pdv/auth/me`, { headers: { authorization: `Bearer ${token}` } });
       expect(antes.status).toBe(200);
 
-      await vendedoresService.alterarStatus(vendedor.id, { ativo: false }, null);
+      await vendedoresService.alterarStatus(vendedor.id, { ativo: false });
 
       const depois = await fetch(`${baseUrl}/api/v1/pdv/auth/me`, { headers: { authorization: `Bearer ${token}` } });
       expect(depois.status).toBe(401);
@@ -267,7 +263,7 @@ describe("HTTP — PDV Auth (integração — servidor real)", () => {
       const vendedor = await criarVendedorSeed();
       const token = await assinarTokenPdv({ sub: vendedor.id, vendedorId: vendedor.id, codigo: vendedor.codigo, tipo: "PDV" });
 
-      await vendedoresService.excluir(vendedor.id, null);
+      await vendedoresService.excluir(vendedor.id);
 
       const resposta = await fetch(`${baseUrl}/api/v1/pdv/auth/me`, { headers: { authorization: `Bearer ${token}` } });
       expect(resposta.status).toBe(401);

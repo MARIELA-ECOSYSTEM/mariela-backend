@@ -1,7 +1,6 @@
 import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Patch, Post, Put, Query, Req, UseGuards } from "@nestjs/common";
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
 import type { Request } from "express";
-import { CurrentUser } from "../../common/decorators/current-user.decorator.js";
 import { Roles } from "../../common/decorators/roles.decorator.js";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard.js";
 import { RolesGuard } from "../../common/guards/roles.guard.js";
@@ -29,8 +28,8 @@ export class ColecoesController {
 
   @Post()
   @ApiOperation({ summary: "Cadastra uma coleção." })
-  async criar(@Body() dto: CriarColecaoDto, @CurrentUser("sub") usuarioId: string) {
-    return { data: await this.colecoesService.criar(dto, usuarioId) };
+  async criar(@Body() dto: CriarColecaoDto) {
+    return { data: await this.colecoesService.criar(dto) };
   }
 
   /**
@@ -74,21 +73,21 @@ export class ColecoesController {
 
   @Put(":id")
   @ApiOperation({ summary: "Atualiza os dados da coleção (substituição completa)." })
-  async atualizar(@Param("id") id: string, @Body() dto: AtualizarColecaoDto, @CurrentUser("sub") usuarioId: string) {
-    return { data: await this.colecoesService.atualizar(id, dto, usuarioId) };
+  async atualizar(@Param("id") id: string, @Body() dto: AtualizarColecaoDto) {
+    return { data: await this.colecoesService.atualizar(id, dto) };
   }
 
   @Patch(":id/status")
   @ApiOperation({ summary: "Ativa ou inativa a coleção." })
-  async alterarStatus(@Param("id") id: string, @Body() dto: AlterarStatusColecaoDto, @CurrentUser("sub") usuarioId: string) {
-    return { data: await this.colecoesService.alterarStatus(id, dto, usuarioId) };
+  async alterarStatus(@Param("id") id: string, @Body() dto: AlterarStatusColecaoDto) {
+    return { data: await this.colecoesService.alterarStatus(id, dto) };
   }
 
   @Delete(":id")
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: "Remove a coleção (soft delete — bloqueado se houver produtos vinculados)." })
-  async excluir(@Param("id") id: string, @CurrentUser("sub") usuarioId: string) {
-    await this.colecoesService.excluir(id, usuarioId);
+  async excluir(@Param("id") id: string) {
+    await this.colecoesService.excluir(id);
     return { data: { id } };
   }
 }

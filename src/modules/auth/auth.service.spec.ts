@@ -7,6 +7,16 @@ import { ApiException } from "../../common/exceptions/api.exception.js";
 import { MONGODB_URI_TESTE } from "../../test-utils/mongo-teste.util.js";
 import { AuthService } from "./auth.service.js";
 import type { Sequencia } from "../sequencias/schemas/sequencia.schema.js";
+import { capturarEventosSeguranca } from "../../test-utils/eventos-seguranca.util.js";
+
+// Aquisições (spec v3, seção 14) — eventos de segurança vão para o log técnico; os testes observam o destino.
+let seg: ReturnType<typeof capturarEventosSeguranca>;
+beforeAll(() => {
+  seg = capturarEventosSeguranca();
+});
+afterAll(() => {
+  seg.restaurar();
+});
 
 const contextoTeste = { ip: "127.0.0.1", userAgent: "bun-test" };
 
@@ -33,7 +43,6 @@ describe("AuthService (integração — MongoDB real)", () => {
   afterAll(async () => {
     await connection.collection("usuarios").deleteMany({});
     await connection.collection("refresh_tokens").deleteMany({});
-    await connection.collection("eventos_auth").deleteMany({});
     await connection.collection<Sequencia>("sequencias").deleteMany({ _id: "usuario" });
     await moduleRef.close();
   });
@@ -382,7 +391,7 @@ describe("AuthService (integração — MongoDB real)", () => {
       expect(resultado.status).toBe("nao_admin");
       expect(depois!["senhaHash"]).toBe(antes!["senhaHash"]);
       expect(depois).toEqual(antes);
-      expect(await connection.collection("eventos_auth").countDocuments({ usuarioId: antes!["_id"], tipo: "ADMIN_PASSWORD_RESET" })).toBe(0);
+      expect(seg.de(antes!["_id"], "ADMIN_PASSWORD_RESET")).toHaveLength(0);
     });
 
     it("auditoria: grava ADMIN_PASSWORD_RESET (origem, sessões revogadas) sem senha, hash ou token", async () => {
@@ -393,10 +402,9 @@ describe("AuthService (integração — MongoDB real)", () => {
 
       await service.redefinirSenhaAdmin({ email, senha: "senha-nova-auditada-456" });
 
-      const eventos = await connection.collection("eventos_auth").find({ usuarioId: usuario!["_id"], tipo: "ADMIN_PASSWORD_RESET" }).toArray();
+      const eventos = seg.de(usuario!["_id"], "ADMIN_PASSWORD_RESET");
       expect(eventos).toHaveLength(1);
-      expect(eventos[0]).toMatchObject({ tipo: "ADMIN_PASSWORD_RESET", ip: null, userAgent: null, origem: "comando:admin:reset-password", sessoesRevogadas: 1 });
-      expect(eventos[0]!["criadoEm"]).toBeInstanceOf(Date);
+      expect(eventos[0]).toMatchObject({ evento: "ADMIN_PASSWORD_RESET", ip: null, userAgent: null, origem: "comando:admin:reset-password", sessoesRevogadas: 1 });
       expect(eventos[0]).not.toHaveProperty("executor");
       const depois = await connection.collection("usuarios").findOne({ email });
       const serializado = JSON.stringify(eventos);
@@ -412,9 +420,9 @@ describe("AuthService (integração — MongoDB real)", () => {
       const { usuario } = await service.criarAdminSeed({ nome: "Criação Auditoria", email, senha: "senha-da-criacao-789" });
       await service.criarAdminSeed({ nome: "Criação Auditoria", email, senha: "senha-da-criacao-789" });
 
-      const eventos = await connection.collection("eventos_auth").find({ usuarioId: new Types.ObjectId(usuario.id), tipo: "ADMIN_CREATED" }).toArray();
+      const eventos = seg.de(usuario.id, "ADMIN_CREATED");
       expect(eventos).toHaveLength(1);
-      expect(eventos[0]).toMatchObject({ tipo: "ADMIN_CREATED", ip: null, userAgent: null, origem: "comando:seed:admin" });
+      expect(eventos[0]).toMatchObject({ evento: "ADMIN_CREATED", ip: null, userAgent: null, origem: "comando:seed:admin" });
       const documento = await connection.collection("usuarios").findOne({ email });
       const serializado = JSON.stringify(eventos);
       expect(serializado).not.toContain("senha-da-criacao-789");

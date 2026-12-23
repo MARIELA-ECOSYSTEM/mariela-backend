@@ -1,7 +1,6 @@
 import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Patch, Post, Put, Query, Req, UseGuards } from "@nestjs/common";
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
 import type { Request } from "express";
-import { CurrentUser } from "../../common/decorators/current-user.decorator.js";
 import { Roles } from "../../common/decorators/roles.decorator.js";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard.js";
 import { RolesGuard } from "../../common/guards/roles.guard.js";
@@ -32,8 +31,8 @@ export class VendedoresController {
 
   @Post()
   @ApiOperation({ summary: "Cadastra um vendedor(a) do MARIELA PDV." })
-  async criar(@Body() dto: CriarVendedorDto, @CurrentUser("sub") usuarioId: string) {
-    return { data: await this.vendedoresService.criar(dto, usuarioId) };
+  async criar(@Body() dto: CriarVendedorDto) {
+    return { data: await this.vendedoresService.criar(dto) };
   }
 
   /**
@@ -76,29 +75,29 @@ export class VendedoresController {
 
   @Put(":id")
   @ApiOperation({ summary: "Atualiza os dados do vendedor (substituição completa; senha opcional)." })
-  async atualizar(@Param("id") id: string, @Body() dto: AtualizarVendedorDto, @CurrentUser("sub") usuarioId: string) {
-    return { data: await this.vendedoresService.atualizar(id, dto, usuarioId) };
+  async atualizar(@Param("id") id: string, @Body() dto: AtualizarVendedorDto) {
+    return { data: await this.vendedoresService.atualizar(id, dto) };
   }
 
   @Patch(":id/status")
   @ApiOperation({ summary: "Ativa/inativa o acesso do vendedor ao PDV." })
-  async alterarStatus(@Param("id") id: string, @Body() dto: AlterarStatusVendedorDto, @CurrentUser("sub") usuarioId: string) {
-    return { data: await this.vendedoresService.alterarStatus(id, dto, usuarioId) };
+  async alterarStatus(@Param("id") id: string, @Body() dto: AlterarStatusVendedorDto) {
+    return { data: await this.vendedoresService.alterarStatus(id, dto) };
   }
 
   @Patch(":id/senha")
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: "Redefine a senha de acesso do vendedor ao PDV." })
-  async redefinirSenha(@Param("id") id: string, @Body() dto: RedefinirSenhaVendedorDto, @CurrentUser("sub") usuarioId: string) {
-    await this.vendedoresService.redefinirSenha(id, dto, usuarioId);
+  async redefinirSenha(@Param("id") id: string, @Body() dto: RedefinirSenhaVendedorDto) {
+    await this.vendedoresService.redefinirSenha(id, dto);
     return { data: { id } };
   }
 
   @Delete(":id")
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: "Remove o vendedor (soft delete — o histórico é preservado)." })
-  async excluir(@Param("id") id: string, @CurrentUser("sub") usuarioId: string) {
-    await this.vendedoresService.excluir(id, usuarioId);
+  async excluir(@Param("id") id: string) {
+    await this.vendedoresService.excluir(id);
     return { data: { id } };
   }
 }

@@ -6,7 +6,6 @@ import { MovimentoCaixa, MovimentoCaixaSchema } from "../modules/caixas/schemas/
 import { ConfiguracoesRepository } from "../modules/configuracoes/configuracoes.repository.js";
 import { ConfiguracoesService } from "../modules/configuracoes/configuracoes.service.js";
 import { Configuracao, ConfiguracaoSchema } from "../modules/configuracoes/schemas/configuracao.schema.js";
-import { EventoConfiguracao, EventoConfiguracaoSchema } from "../modules/configuracoes/schemas/evento-configuracao.schema.js";
 import { ProdutosRepository } from "../modules/produtos/produtos.repository.js";
 import { Produto, ProdutoSchema } from "../modules/produtos/schemas/produto.schema.js";
 import { Venda, VendaSchema } from "../modules/vendas/schemas/venda.schema.js";
@@ -69,7 +68,6 @@ export class ComandoRemocoesPendentesModule {
         }),
         MongooseModule.forFeature([
           { name: Configuracao.name, schema: ConfiguracaoSchema },
-          { name: EventoConfiguracao.name, schema: EventoConfiguracaoSchema },
           { name: Produto.name, schema: ProdutoSchema },
           { name: Venda.name, schema: VendaSchema },
           { name: MovimentoCaixa.name, schema: MovimentoCaixaSchema },

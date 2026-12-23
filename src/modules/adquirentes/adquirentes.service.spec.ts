@@ -48,13 +48,12 @@ describe("AdquirentesService (integração — MongoDB real)", () => {
 
   afterAll(async () => {
     await connection.collection("adquirentes").deleteMany({});
-    await connection.collection("eventos_adquirente").deleteMany({});
     await moduleRef.close();
   });
 
   describe("criação", () => {
     it("cria uma adquirente válida", async () => {
-      const criada = await service.criar(payloadAdquirente("Criação Básica"), null);
+      const criada = await service.criar(payloadAdquirente("Criação Básica"));
       expect(criada.id).toBeTruthy();
       expect(criada.nome).toBe("Adquirente Teste Criação Básica");
       expect(criada.ativo).toBe(true);
@@ -64,25 +63,25 @@ describe("AdquirentesService (integração — MongoDB real)", () => {
     });
 
     it("aplica trim no nome", async () => {
-      const criada = await service.criar(payloadAdquirente("Trim", { nome: "  Adquirente Trim  " }), null);
+      const criada = await service.criar(payloadAdquirente("Trim", { nome: "  Adquirente Trim  " }));
       expect(criada.nome).toBe("Adquirente Trim");
     });
 
     it("rejeita nome duplicado (exato)", async () => {
-      await service.criar(payloadAdquirente("Duplicada"), null);
-      await expect(service.criar(payloadAdquirente("Duplicada"), null)).rejects.toBeInstanceOf(ApiException);
+      await service.criar(payloadAdquirente("Duplicada"));
+      await expect(service.criar(payloadAdquirente("Duplicada"))).rejects.toBeInstanceOf(ApiException);
     });
 
     it("rejeita nome duplicado ignorando maiúsculas/minúsculas", async () => {
-      await service.criar(payloadAdquirente("CaseInsensitive", { nome: "Cielo Teste XYZ" }), null);
-      await expect(service.criar(payloadAdquirente("x", { nome: "cielo teste xyz" }), null)).rejects.toBeInstanceOf(ApiException);
-      await expect(service.criar(payloadAdquirente("x", { nome: "CIELO TESTE XYZ" }), null)).rejects.toBeInstanceOf(ApiException);
+      await service.criar(payloadAdquirente("CaseInsensitive", { nome: "Cielo Teste XYZ" }));
+      await expect(service.criar(payloadAdquirente("x", { nome: "cielo teste xyz" }))).rejects.toBeInstanceOf(ApiException);
+      await expect(service.criar(payloadAdquirente("x", { nome: "CIELO TESTE XYZ" }))).rejects.toBeInstanceOf(ApiException);
     });
 
     it("Etapa 18.19 — 15 criações concorrentes com o MESMO nome: só uma vence, as demais recebem 409 (nunca um erro cru do Mongo)", async () => {
       const nome = "Adquirente Corrida Concorrente";
       const resultados = await Promise.allSettled(
-        Array.from({ length: 15 }, (_, i) => service.criar(payloadAdquirente(`corrida-${i}`, { nome }), null)),
+        Array.from({ length: 15 }, (_, i) => service.criar(payloadAdquirente(`corrida-${i}`, { nome }))),
       );
       const sucesso = resultados.filter((r) => r.status === "fulfilled");
       const falhas = resultados.filter((r) => r.status === "rejected") as PromiseRejectedResult[];
@@ -94,13 +93,13 @@ describe("AdquirentesService (integração — MongoDB real)", () => {
     });
 
     it("Etapa 18.19 — duas atualizações concorrentes de adquirentes DIFERENTES para o MESMO nome novo: só uma vence, a outra recebe 409", async () => {
-      const a = await service.criar(payloadAdquirente("renomear-a"), null);
-      const b = await service.criar(payloadAdquirente("renomear-b"), null);
+      const a = await service.criar(payloadAdquirente("renomear-a"));
+      const b = await service.criar(payloadAdquirente("renomear-b"));
       const nomeNovo = "Adquirente Nome Novo Disputado";
 
       const resultados = await Promise.allSettled([
-        service.atualizar(a.id, { nome: nomeNovo }, null),
-        service.atualizar(b.id, { nome: nomeNovo }, null),
+        service.atualizar(a.id, { nome: nomeNovo }),
+        service.atualizar(b.id, { nome: nomeNovo }),
       ]);
       const sucesso = resultados.filter((r) => r.status === "fulfilled");
       const falhas = resultados.filter((r) => r.status === "rejected") as PromiseRejectedResult[];
@@ -110,12 +109,11 @@ describe("AdquirentesService (integração — MongoDB real)", () => {
     });
 
     it("permite cadastrar sem tabela de tarifas e configurar depois", async () => {
-      const criada = await service.criar(payloadAdquirente("Sem Tarifa"), null);
+      const criada = await service.criar(payloadAdquirente("Sem Tarifa"));
       expect(criada.tabelaTarifas).toEqual([]);
       const atualizada = await service.atualizar(
         criada.id,
         { tabelaTarifas: [{ modalidade: "debito", parcelas: 1, percentual: 1.5 }] },
-        null,
       );
       expect(atualizada.tabelaTarifas).toHaveLength(1);
     });
@@ -125,7 +123,6 @@ describe("AdquirentesService (integração — MongoDB real)", () => {
     it("permite débito 1x", async () => {
       const criada = await service.criar(
         payloadAdquirente("Debito1x", { tabelaTarifas: [{ modalidade: "debito", parcelas: 1, percentual: 1.99 }] }),
-        null,
       );
       expect(criada.tabelaTarifas[0]).toMatchObject({ modalidade: "debito", parcelas: 1, percentual: 1.99 });
     });
@@ -134,7 +131,6 @@ describe("AdquirentesService (integração — MongoDB real)", () => {
       await expect(
         service.criar(
           payloadAdquirente("Debito2x", { tabelaTarifas: [{ modalidade: "debito", parcelas: 2, percentual: 1.99 }] }),
-          null,
         ),
       ).rejects.toBeInstanceOf(ApiException);
     });
@@ -142,7 +138,6 @@ describe("AdquirentesService (integração — MongoDB real)", () => {
     it("permite crédito de 1x", async () => {
       const criada = await service.criar(
         payloadAdquirente("Credito1x", { tabelaTarifas: [{ modalidade: "credito", parcelas: 1, percentual: 3.49 }] }),
-        null,
       );
       expect(criada.tabelaTarifas).toHaveLength(1);
     });
@@ -150,7 +145,6 @@ describe("AdquirentesService (integração — MongoDB real)", () => {
     it("permite crédito de 24x", async () => {
       const criada = await service.criar(
         payloadAdquirente("Credito24x", { tabelaTarifas: [{ modalidade: "credito", parcelas: 24, percentual: 12 }] }),
-        null,
       );
       expect(criada.tabelaTarifas).toHaveLength(1);
     });
@@ -165,7 +159,6 @@ describe("AdquirentesService (integração — MongoDB real)", () => {
             { modalidade: "credito", parcelas: 6, percentual: 5.99 },
           ],
         }),
-        null,
       );
       expect(criada.tabelaTarifas).toHaveLength(4);
     });
@@ -179,7 +172,6 @@ describe("AdquirentesService (integração — MongoDB real)", () => {
               { modalidade: "credito", parcelas: 6, percentual: 6 },
             ],
           }),
-          null,
         ),
       ).rejects.toBeInstanceOf(ApiException);
     });
@@ -187,20 +179,20 @@ describe("AdquirentesService (integração — MongoDB real)", () => {
 
   describe("atualização", () => {
     it("atualiza nome", async () => {
-      const criada = await service.criar(payloadAdquirente("AtualizarNome"), null);
-      const atualizada = await service.atualizar(criada.id, { nome: "Nome Atualizado XYZ" }, null);
+      const criada = await service.criar(payloadAdquirente("AtualizarNome"));
+      const atualizada = await service.atualizar(criada.id, { nome: "Nome Atualizado XYZ" });
       expect(atualizada.nome).toBe("Nome Atualizado XYZ");
     });
 
     it("atualiza observação", async () => {
-      const criada = await service.criar(payloadAdquirente("AtualizarObs"), null);
-      const atualizada = await service.atualizar(criada.id, { observacao: "Recebimento D+1" }, null);
+      const criada = await service.criar(payloadAdquirente("AtualizarObs"));
+      const atualizada = await service.atualizar(criada.id, { observacao: "Recebimento D+1" });
       expect(atualizada.observacao).toBe("Recebimento D+1");
     });
 
     it("atualiza ativo", async () => {
-      const criada = await service.criar(payloadAdquirente("AtualizarAtivo"), null);
-      const atualizada = await service.atualizar(criada.id, { ativo: false }, null);
+      const criada = await service.criar(payloadAdquirente("AtualizarAtivo"));
+      const atualizada = await service.atualizar(criada.id, { ativo: false });
       expect(atualizada.ativo).toBe(false);
     });
 
@@ -209,63 +201,61 @@ describe("AdquirentesService (integração — MongoDB real)", () => {
         payloadAdquirente("SubstituirTarifas", {
           tabelaTarifas: [{ modalidade: "debito", parcelas: 1, percentual: 1 }],
         }),
-        null,
       );
       const atualizada = await service.atualizar(
         criada.id,
         { tabelaTarifas: [{ modalidade: "credito", parcelas: 3, percentual: 4.99 }] },
-        null,
       );
       expect(atualizada.tabelaTarifas).toHaveLength(1);
       expect(atualizada.tabelaTarifas[0]).toMatchObject({ modalidade: "credito", parcelas: 3, percentual: 4.99 });
     });
 
     it("revalida a tabela inteira durante a atualização (rejeita débito 2x mesmo em PATCH)", async () => {
-      const criada = await service.criar(payloadAdquirente("RevalidarPatch"), null);
+      const criada = await service.criar(payloadAdquirente("RevalidarPatch"));
       await expect(
-        service.atualizar(criada.id, { tabelaTarifas: [{ modalidade: "debito", parcelas: 3, percentual: 1 }] }, null),
+        service.atualizar(criada.id, { tabelaTarifas: [{ modalidade: "debito", parcelas: 3, percentual: 1 }] }),
       ).rejects.toBeInstanceOf(ApiException);
     });
 
     it("não altera nome ao atualizar só outro campo (PATCH genuinamente parcial)", async () => {
-      const criada = await service.criar(payloadAdquirente("PatchParcial"), null);
-      const atualizada = await service.atualizar(criada.id, { ativo: false }, null);
+      const criada = await service.criar(payloadAdquirente("PatchParcial"));
+      const atualizada = await service.atualizar(criada.id, { ativo: false });
       expect(atualizada.nome).toBe(criada.nome);
     });
   });
 
   describe("soft delete", () => {
     it("exclui sem apagar fisicamente (documento continua existindo no Mongo)", async () => {
-      const criada = await service.criar(payloadAdquirente("SoftDelete"), null);
-      await service.excluir(criada.id, null);
+      const criada = await service.criar(payloadAdquirente("SoftDelete"));
+      await service.excluir(criada.id);
       const bruto = await connection.collection("adquirentes").findOne({ _id: new (await import("mongoose")).Types.ObjectId(criada.id) });
       expect(bruto).not.toBeNull();
       expect(bruto?.["excluidoEm"]).not.toBeNull();
     });
 
     it("adquirente excluída não aparece na listagem normal", async () => {
-      const criada = await service.criar(payloadAdquirente("SoftDeleteListagem"), null);
-      await service.excluir(criada.id, null);
+      const criada = await service.criar(payloadAdquirente("SoftDeleteListagem"));
+      await service.excluir(criada.id);
       const resultado = await service.listar(queryPadrao({ busca: criada.nome }));
       expect(resultado.data).toHaveLength(0);
     });
 
     it("adquirente excluída não pode ser utilizada futuramente (obterPorId lança 404)", async () => {
-      const criada = await service.criar(payloadAdquirente("SoftDeleteUso"), null);
-      await service.excluir(criada.id, null);
+      const criada = await service.criar(payloadAdquirente("SoftDeleteUso"));
+      await service.excluir(criada.id);
       await expect(service.obterPorId(criada.id)).rejects.toBeInstanceOf(ApiException);
     });
 
     it("não permite excluir uma adquirente já excluída (segunda exclusão falha)", async () => {
-      const criada = await service.criar(payloadAdquirente("SoftDeleteDuplicado"), null);
-      await service.excluir(criada.id, null);
-      await expect(service.excluir(criada.id, null)).rejects.toBeInstanceOf(ApiException);
+      const criada = await service.criar(payloadAdquirente("SoftDeleteDuplicado"));
+      await service.excluir(criada.id);
+      await expect(service.excluir(criada.id)).rejects.toBeInstanceOf(ApiException);
     });
 
     it("libera o nome para reuso após exclusão", async () => {
-      const criada = await service.criar(payloadAdquirente("ReusoNome", { nome: "Adquirente Reusável XYZ" }), null);
-      await service.excluir(criada.id, null);
-      const recriada = await service.criar(payloadAdquirente("ReusoNome2", { nome: "Adquirente Reusável XYZ" }), null);
+      const criada = await service.criar(payloadAdquirente("ReusoNome", { nome: "Adquirente Reusável XYZ" }));
+      await service.excluir(criada.id);
+      const recriada = await service.criar(payloadAdquirente("ReusoNome2", { nome: "Adquirente Reusável XYZ" }));
       expect(recriada.id).not.toBe(criada.id);
     });
   });
@@ -273,7 +263,7 @@ describe("AdquirentesService (integração — MongoDB real)", () => {
   describe("listagem", () => {
     it("pagina os resultados", async () => {
       for (let indice = 0; indice < 3; indice += 1) {
-        await service.criar(payloadAdquirente(`Paginacao${indice}`, { nome: `Adquirente Paginação ${indice} XYZ` }), null);
+        await service.criar(payloadAdquirente(`Paginacao${indice}`, { nome: `Adquirente Paginação ${indice} XYZ` }));
       }
       const pagina1 = await service.listar(queryPadrao({ busca: "Adquirente Paginação", limit: 2, page: 1 }));
       expect(pagina1.data).toHaveLength(2);
@@ -301,18 +291,17 @@ describe("AdquirentesService (integração — MongoDB real)", () => {
       return executarComConflitosDeVersao(
         repositorio,
         conflitos,
-        () => service.atualizar(id, { observacao: "Operação A" }, null),
-        (indice) => service.atualizar(id, { observacao: `Concorrente ${indice + 1}` }, null),
+        () => service.atualizar(id, { observacao: "Operação A" }),
+        (indice) => service.atualizar(id, { observacao: `Concorrente ${indice + 1}` }),
       );
     }
 
     async function removerFixture(id: string) {
       await connection.collection("adquirentes").deleteOne({ _id: new Types.ObjectId(id) });
-      await connection.collection("eventos_adquirente").deleteMany({ adquirenteId: { $in: [id, new Types.ObjectId(id)] } });
     }
 
     it("A. 1 conflito e depois sucesso: exatamente 2 tentativas, alteração persistida", async () => {
-      const { id } = await service.criar(payloadAdquirente("Conflito A"), null);
+      const { id } = await service.criar(payloadAdquirente("Conflito A"));
       try {
         const { resultado, tentativas } = await atualizarComConflitos(id, 1);
         expect(resultado.ok).toBe(true);
@@ -324,7 +313,7 @@ describe("AdquirentesService (integração — MongoDB real)", () => {
     });
 
     it("B. 3 conflitos: 409 CONFLICT com a mensagem do domínio, 3 tentativas, nada da operação gravado", async () => {
-      const { id } = await service.criar(payloadAdquirente("Conflito B"), null);
+      const { id } = await service.criar(payloadAdquirente("Conflito B"));
       try {
         const { resultado, tentativas } = await atualizarComConflitos(id, 3);
         expect(resultado.ok).toBe(false);
@@ -341,7 +330,7 @@ describe("AdquirentesService (integração — MongoDB real)", () => {
     });
 
     it("C. erro de validação do schema no save() não vira 409 nem é retentado", async () => {
-      const { id } = await service.criar(payloadAdquirente("Conflito C"), null);
+      const { id } = await service.criar(payloadAdquirente("Conflito C"));
       try {
         const { resultado, tentativas } = await executarComConflitosDeVersao(
           repositorio,

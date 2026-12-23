@@ -23,8 +23,8 @@ export class PdvCaixaService {
    * já garante "só um caixa aberto" via o índice único parcial do MongoDB —
    * nada disso é repetido aqui.
    */
-  async abrir(vendedorId: string, dto: AbrirCaixaPdvDto): Promise<CaixaDetalheResposta> {
-    return this.caixasService.abrir({ valorInicial: dto.valorInicial, observacao: dto.observacao }, vendedorId);
+  async abrir(dto: AbrirCaixaPdvDto): Promise<CaixaDetalheResposta> {
+    return this.caixasService.abrir({ valorInicial: dto.valorInicial, observacao: dto.observacao });
   }
 
   /** Caixa aberto atual (compartilhado por todos os vendedores) — `null` quando nenhum está aberto, nunca 404. */

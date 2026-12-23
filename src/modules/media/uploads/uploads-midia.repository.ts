@@ -1,6 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
-import type { Model, Types } from "mongoose";
+import type { ClientSession, Model, Types } from "mongoose";
 import type { TipoMidia } from "../media.constants.js";
 import { UploadMidia, type UploadMidiaDocument } from "./schemas/upload-midia.schema.js";
 
@@ -150,6 +150,30 @@ export class UploadsMidiaRepository {
       .sort({ removidoEm: 1 })
       .limit(limite)
       .exec();
+  }
+
+  /**
+   * Aquisições — exclusão física do produto: todos os registros ainda vivos do produto viram `removido` NA MESMA
+   * transação que apaga o produto; a manutenção (B-05) exclui os arquivos depois.
+   */
+  async marcarRemovidosDoProduto(produtoId: Types.ObjectId | string, em: Date, sessao: ClientSession): Promise<number> {
+    const resultado = await this.uploadModel
+      .updateMany(
+        { produtoId, estado: { $in: ["pendente", "confirmando", "confirmado"] } },
+        { $set: { estado: "removido", removidoEm: em, tokenReserva: null, reservadoEm: null } },
+      )
+      .session(sessao)
+      .exec();
+    return resultado.modifiedCount;
+  }
+
+  /**
+   * Aquisições (ajuste A-5) — apaga o REGISTRO de um upload só depois que o objeto foi confirmadamente excluído do R2
+   * (`objetoExcluidoEm` preenchido). Usado quando o produto não existe mais: nada mais precisa do registro.
+   */
+  async removerRegistroComObjetoExcluido(uploadId: string): Promise<boolean> {
+    const resultado = await this.uploadModel.deleteOne({ _id: uploadId, estado: "removido", objetoExcluidoEm: { $ne: null } }).exec();
+    return resultado.deletedCount === 1;
   }
 
   /** `pendente` → `descartado`: a assinatura falhou e a URL nunca chegou ao cliente. */

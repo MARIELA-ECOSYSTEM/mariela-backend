@@ -9,6 +9,8 @@ import { BaixarParcelaDto } from "./dto/baixar-parcela.dto.js";
 import { CancelamentoDto } from "./dto/cancelamento.dto.js";
 import { ListarVendasQueryDto } from "./dto/listar-vendas-query.dto.js";
 import { RegistrarRecebimentoDto } from "./dto/registrar-recebimento.dto.js";
+import { FotosExibicaoService } from "../media/fotos-historicas/fotos-exibicao.service.js";
+import type { VendaDocument } from "./schemas/venda.schema.js";
 
 /**
  * Controller fino, SOMENTE CONSULTA + as duas ações administrativas já
@@ -24,7 +26,28 @@ import { RegistrarRecebimentoDto } from "./dto/registrar-recebimento.dto.js";
 @Roles("ADMIN")
 @Controller("vendas")
 export class VendasController {
-  constructor(private readonly vendasService: VendasService) {}
+  constructor(
+    private readonly vendasService: VendasService,
+    private readonly fotos: FotosExibicaoService,
+  ) {}
+
+  /**
+   * Aquisições (spec v3, seção 13) — a foto de cada item é resolvida na LEITURA: capa atual do produto, ou a foto
+   * histórica depois da exclusão física. Nenhuma cópia por venda; o `foto` gravado na venda é só o fallback.
+   */
+  private async comFotos(vendas: VendaDocument[]): Promise<Record<string, unknown>[]> {
+    const ids = vendas.flatMap((venda) => venda.itens.map((item) => item.produtoId));
+    const resolvidas = await this.fotos.resolver(ids);
+    return vendas.map((venda) => {
+      const json = venda.toJSON() as unknown as Record<string, unknown> & { itens: Record<string, unknown>[] };
+      json.itens = json.itens.map((item) => ({ ...item, foto: resolvidas.get(String(item["produtoId"])) ?? (item["foto"] as string | null) ?? null }));
+      return json;
+    });
+  }
+
+  private async comFoto(venda: VendaDocument): Promise<Record<string, unknown>> {
+    return (await this.comFotos([venda]))[0]!;
+  }
 
   /**
    * Fase 8.6 (G-06) — SEMPRE o contrato paginado/facetado (`page`/`limit` com padrão 1/20, máximo 100). O contrato
@@ -34,7 +57,8 @@ export class VendasController {
   @Get()
   @ApiOperation({ summary: "Lista vendas paginadas, com busca, facetas e ordenação (padrão: página 1, 20 por página)." })
   async listar(@Query() query: ListarVendasQueryDto) {
-    return this.vendasService.listar(query);
+    const resultado = await this.vendasService.listar(query);
+    return { ...resultado, data: await this.comFotos(resultado.data) };
   }
 
   @Get("estatisticas")
@@ -64,7 +88,7 @@ export class VendasController {
   @Get(":id")
   @ApiOperation({ summary: "Detalhe da venda: itens, pagamentos, parcelas e histórico." })
   async obter(@Param("id") id: string) {
-    return { data: await this.vendasService.obterPorId(id) };
+    return { data: await this.comFoto(await this.vendasService.obterPorId(id)) };
   }
 
   @Post(":id/parcelas/:parcelaId/baixa")
@@ -73,21 +97,20 @@ export class VendasController {
     @Param("id") id: string,
     @Param("parcelaId") parcelaId: string,
     @Body() dto: BaixarParcelaDto,
-    @CurrentUser("sub") usuarioId: string,
   ) {
-    return { data: await this.vendasService.baixarParcela(id, parcelaId, dto, usuarioId) };
+    return { data: await this.comFoto(await this.vendasService.baixarParcela(id, parcelaId, dto)) };
   }
 
   @Post(":id/recebimentos")
   @ApiOperation({ summary: "Registra um recebimento posterior contra o saldo pendente de uma venda EM_PAGAMENTO." })
-  async receberPagamento(@Param("id") id: string, @Body() dto: RegistrarRecebimentoDto, @CurrentUser("sub") usuarioId: string) {
-    return { data: await this.vendasService.receberPagamento(id, dto, usuarioId) };
+  async receberPagamento(@Param("id") id: string, @Body() dto: RegistrarRecebimentoDto) {
+    return { data: await this.comFoto(await this.vendasService.receberPagamento(id, dto)) };
   }
 
   @Post(":id/cancelamento")
   @ApiOperation({ summary: "Cancela a venda (integral) ou registra devolução parcial de itens — nunca apaga o histórico." })
   async cancelar(@Param("id") id: string, @Body() dto: CancelamentoDto, @CurrentUser("sub") usuarioId: string) {
-    return { data: await this.vendasService.cancelar(id, dto, usuarioId) };
+    return { data: await this.comFoto(await this.vendasService.cancelar(id, dto, usuarioId)) };
   }
 
   /**
@@ -100,15 +123,15 @@ export class VendasController {
   @Post(":id/efeitos-pendentes/conclusao")
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: "Conclui os efeitos pendentes de cancelamentos/devoluções da venda (operador)." })
-  async concluirEfeitosPendentes(@Param("id") id: string, @CurrentUser("sub") usuarioId: string) {
-    return { data: await this.vendasService.concluirEfeitosPendentes(id, usuarioId) };
+  async concluirEfeitosPendentes(@Param("id") id: string) {
+    return { data: await this.comFoto(await this.vendasService.concluirEfeitosPendentes(id)) };
   }
 
   @Post(":id/restauracao-estoque/reconciliacao")
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: "Tenta novamente devolver ao estoque os itens cancelados/devolvidos ainda pendentes (operador)." })
-  async reconciliarRestauracaoEstoque(@Param("id") id: string, @CurrentUser("sub") usuarioId: string) {
-    return { data: await this.vendasService.reconciliarRestauracaoEstoque(id, usuarioId) };
+  async reconciliarRestauracaoEstoque(@Param("id") id: string) {
+    return { data: await this.comFoto(await this.vendasService.reconciliarRestauracaoEstoque(id)) };
   }
 }
 

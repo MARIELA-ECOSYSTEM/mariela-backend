@@ -208,7 +208,7 @@ try {
     // Integridade: aplica UMA modificação (como root, com bypass) e guarda o original para reverter exatamente.
     case "modificar": {
       const [caso, arquivoEstado] = args as [string, string];
-      const ev = "eventos_auth";
+      const ev = "movimentacoes_estoque";
       const docs = await db.collection(ev).find({ tipoTeste: { $exists: true } }, BRUTO).toArray();
       const porTipo = (t: string) => docs.find((d) => (d["tipoTeste"] as string) === t)!;
       const salvar = (col: string, original: Document | null, novoId?: unknown) =>
@@ -269,7 +269,7 @@ try {
       const [arquivoEstado] = args as [string];
       const e = JSON.parse(readFileSync(arquivoEstado, "utf8")) as { col?: string; original?: string | null; novoId?: string | null; indice?: string };
       if (e.indice) {
-        await db.collection("eventos_auth").dropIndex(e.indice);
+        await db.collection("movimentacoes_estoque").dropIndex(e.indice);
       } else {
         const col = db.collection(e.col!);
         if (e.novoId) await col.deleteOne({ _id: BSON.deserialize(Buffer.from(e.novoId, "base64"), BRUTO)["v"] }, {});

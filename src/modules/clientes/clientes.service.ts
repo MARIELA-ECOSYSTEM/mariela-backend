@@ -1,6 +1,4 @@
 import { Injectable } from "@nestjs/common";
-import { InjectModel } from "@nestjs/mongoose";
-import type { Model, Types } from "mongoose";
 import { ApiException } from "../../common/exceptions/api.exception.js";
 import type { ApiFacets, ApiMeta } from "../../common/types/api-response.interface.js";
 import { SequenciasService } from "../sequencias/sequencias.service.js";
@@ -12,7 +10,6 @@ import { ClientesRepository } from "./clientes.repository.js";
 import type { AtualizarClienteDto } from "./dto/atualizar-cliente.dto.js";
 import type { CriarClienteDto } from "./dto/criar-cliente.dto.js";
 import type { ListarClientesQueryDto } from "./dto/listar-clientes-query.dto.js";
-import { EventoCliente, type EventoClienteDocument } from "./schemas/evento-cliente.schema.js";
 import type { ClienteDocument } from "./schemas/cliente.schema.js";
 import { normalizarEndereco, normalizarTelefone } from "./utils/normalizacao.util.js";
 import type { VendaResumoDoCliente } from "./clientes.types.js";
@@ -29,10 +26,9 @@ export class ClientesService {
     private readonly clientesRepository: ClientesRepository,
     private readonly sequenciasService: SequenciasService,
     private readonly vendasRepository: VendasRepository,
-    @InjectModel(EventoCliente.name) private readonly eventoModel: Model<EventoClienteDocument>,
   ) {}
 
-  async criar(dto: CriarClienteDto, usuarioId: string | null): Promise<ClienteDocument> {
+  async criar(dto: CriarClienteDto): Promise<ClienteDocument> {
     const telefoneNormalizado = this.validarTelefone(dto.telefone);
     await this.garantirTelefoneDisponivel(telefoneNormalizado);
 
@@ -57,7 +53,6 @@ export class ClientesService {
       excluidoEm: null,
     });
 
-    await this.registrarEvento(cliente.id, "cliente.criado", usuarioId, { codigo });
     return cliente;
   }
 
@@ -107,7 +102,7 @@ export class ClientesService {
     return this.clientesRepository.encontrarPorIdOuFalhar(id);
   }
 
-  async atualizar(id: string, dto: AtualizarClienteDto, usuarioId: string | null): Promise<ClienteDocument> {
+  async atualizar(id: string, dto: AtualizarClienteDto): Promise<ClienteDocument> {
     const telefoneNormalizado = this.validarTelefone(dto.telefone);
     await this.garantirTelefoneDisponivel(telefoneNormalizado, id);
     const endereco = normalizarEndereco(dto.endereco);
@@ -123,15 +118,13 @@ export class ClientesService {
       documento.endereco = endereco;
     });
 
-    await this.registrarEvento(cliente.id, "cliente.atualizado", usuarioId, {});
     return cliente;
   }
 
-  async excluir(id: string, usuarioId: string | null): Promise<void> {
+  async excluir(id: string): Promise<void> {
     const cliente = await this.clientesRepository.encontrarPorIdOuFalhar(id);
     cliente.excluidoEm = new Date();
     await cliente.save();
-    await this.registrarEvento(cliente.id, "cliente.excluido", usuarioId, {});
   }
 
   /**
@@ -203,12 +196,4 @@ export class ClientesService {
     }
   }
 
-  private async registrarEvento(
-    clienteId: string | Types.ObjectId,
-    tipo: string,
-    usuarioId: string | null,
-    detalhes: Record<string, unknown>,
-  ): Promise<void> {
-    await this.eventoModel.create({ clienteId, tipo, usuarioId, detalhes });
-  }
 }

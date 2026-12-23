@@ -111,18 +111,21 @@ export const LIMITE_REQUISICOES_UPLOAD: Record<OperacaoUploadLimitada, { limite:
 export const CACHE_CONTROL_MIDIA = "public, max-age=300";
 
 /**
- * Fase 7.1 — prefixo das CÓPIAS REDUZIDAS gravadas no momento da venda (`sales-snapshots/{vendaId}/{itemId}.webp`).
- * Fica FORA de `products/`: nenhum fluxo da galeria (exclusão, substituição) nem a limpeza de uploads abandonados
- * exclui objetos fora de `products/{produtoId}/`.
+ * Prefixo das antigas cópias por venda (Fase 7.1, removidas nas Aquisições). Continua RESERVADO: nenhum prefixo de
+ * ambiente pode começar por ele (objetos antigos de homologação podem existir).
  */
 export const PREFIXO_CHAVE_SNAPSHOTS_VENDA = "sales-snapshots";
 
 /**
- * Fase 7.1 — cache das cópias da venda: longo e `immutable`, de propósito diferente da galeria. Cada chave é de UM item
- * de venda, é gravada uma única vez (só enquanto o item está `pendente`) e nunca é excluída nem trocada por outra
- * foto — uma eventual regravação (retentativa depois de falha no registro) produz a mesma imagem na mesma chave.
+ * Aquisições (spec v3, seção 13; ajuste A-1) — FOTO HISTÓRICA do produto excluído fisicamente:
+ * `[prefixo/]historico/{produtoId}-v{versao}-{tentativa}.webp`. A versão (`__v` lido na exclusão) liga a imagem à versão
+ * efetivamente excluída; a tentativa (aleatória) torna cada chave única — nunca regravada, nunca reaproveitada. A chave
+ * efetiva fica em `fotos_historicas` (riscos 9.2/9.3 do relatório pré-release).
  */
-export const CACHE_CONTROL_SNAPSHOT_VENDA = "public, max-age=31536000, immutable";
+export const PREFIXO_CHAVE_HISTORICO = "historico";
+
+/** Cache das fotos históricas: cada chave é de UMA tentativa de UMA versão e nunca é regravada (chave única). */
+export const CACHE_CONTROL_FOTO_HISTORICA = "public, max-age=31536000, immutable";
 
 /**
  * Prazo do REGISTRO pendente em `uploads_midia` (24 h), distinto da validade da URL assinada

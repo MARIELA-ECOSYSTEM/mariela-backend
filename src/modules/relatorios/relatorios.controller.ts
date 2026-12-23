@@ -1,4 +1,4 @@
-import { Controller, Get, UseGuards } from "@nestjs/common";
+import { Controller, Get, Query, UseGuards } from "@nestjs/common";
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
 import { Roles } from "../../common/decorators/roles.decorator.js";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard.js";
@@ -6,9 +6,8 @@ import { RolesGuard } from "../../common/guards/roles.guard.js";
 import { RelatoriosService } from "./relatorios.service.js";
 
 /**
- * Somente leitura — nenhum evento de auditoria é gerado aqui (mesmo
- * critério de `DashboardController`: auditoria cobre operações
- * administrativas, não consultas).
+ * Somente leitura. Aquisições (spec v3, seção 15) — uma rota por aba; `de`/`ate` (AAAA-MM-DD, Brasília; padrão: mês
+ * corrente). Receita realizada, receita potencial, valor de estoque e resultado bruto nunca são misturados.
  */
 @ApiTags("Relatórios")
 @ApiBearerAuth()
@@ -24,9 +23,33 @@ export class RelatoriosController {
     return { data: await this.relatoriosService.contasAReceber() };
   }
 
-  @Get("resumo")
-  @ApiOperation({ summary: "Indicadores consolidados de catálogo e estoque para a tela de Relatórios." })
-  async resumo() {
-    return { data: await this.relatoriosService.resumo() };
+  @Get("visao-geral")
+  @ApiOperation({ summary: "Visão geral: vendas e aquisições do período, estoque atual (custo real × estimado) e resultado bruto (custo real)." })
+  async visaoGeral(@Query("de") de?: string, @Query("ate") ate?: string) {
+    return { data: await this.relatoriosService.visaoGeral(de, ate) };
+  }
+
+  @Get("aquisicoes")
+  @ApiOperation({ summary: "Por aquisição e por local: investimento, desembolso, adquiridas, em estoque, vendidas, % vendido, receitas." })
+  async aquisicoes(@Query("de") de?: string, @Query("ate") ate?: string) {
+    return { data: await this.relatoriosService.aquisicoes(de, ate) };
+  }
+
+  @Get("estoque")
+  @ApiOperation({ summary: "Estoque atual: valor a custo real e estimado, composição e entradas/saídas por mês." })
+  async estoque() {
+    return { data: await this.relatoriosService.estoque() };
+  }
+
+  @Get("vendas")
+  @ApiOperation({ summary: "Vendas do período: receita, evolução, por categoria/produto, vendedores e resultado bruto." })
+  async vendas(@Query("de") de?: string, @Query("ate") ate?: string) {
+    return { data: await this.relatoriosService.vendas(de, ate) };
+  }
+
+  @Get("produtos")
+  @ApiOperation({ summary: "Desempenho de produtos no período: maior e menor giro, por categoria." })
+  async produtos(@Query("de") de?: string, @Query("ate") ate?: string) {
+    return { data: await this.relatoriosService.produtos(de, ate) };
   }
 }

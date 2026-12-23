@@ -18,6 +18,7 @@ import { PdvAuthService } from "../pdv-auth/pdv-auth.service.js";
 import { ProdutosService } from "../produtos/produtos.service.js";
 import { VendedoresService } from "../vendedores/vendedores.service.js";
 import type { Sequencia } from "../sequencias/schemas/sequencia.schema.js";
+import { excluirProdutoParaTeste } from "../../test-utils/produtos-teste.util.js";
 
 /**
  * Sobe a aplicação HTTP DE VERDADE contra o banco de teste isolado
@@ -80,15 +81,11 @@ describe("HTTP — PDV Produtos (integração — servidor real)", () => {
 
   afterAll(async () => {
     await connection.collection("produtos").deleteMany({});
-    await connection.collection("eventos_produto").deleteMany({});
     await connection.collection("vendedores").deleteMany({});
-    await connection.collection("eventos_vendedor").deleteMany({});
     await connection.collection("vendedor_refresh_tokens").deleteMany({});
-    await connection.collection("eventos_pdv_auth").deleteMany({});
     await connection.collection<Sequencia>("sequencias").deleteMany({ _id: { $in: ["produto", "vendedor", "usuario"] } });
     await connection.collection("usuarios").deleteMany({});
     await connection.collection("refresh_tokens").deleteMany({});
-    await connection.collection("eventos_auth").deleteMany({});
     await app.close();
   });
 
@@ -103,18 +100,18 @@ describe("HTTP — PDV Produtos (integração — servidor real)", () => {
   async function criarELogarVendedor(ativo = true): Promise<{ id: string; codigo: string; accessToken: string }> {
     const vendedoresService = app.get(VendedoresService);
     const pdvAuthService = app.get(PdvAuthService);
-    const vendedor = await vendedoresService.criar({ nome: "Vendedora HTTP PDV Produtos", telefone: telefoneUnico(), ativo: true, senha: "senha123" }, null);
+    const vendedor = await vendedoresService.criar({ nome: "Vendedora HTTP PDV Produtos", telefone: telefoneUnico(), ativo: true, senha: "senha123" });
     const login = await pdvAuthService.login({ codigo: vendedor.codigo, senha: "senha123" }, { ip: null, userAgent: null });
 
-    if (!ativo) await vendedoresService.alterarStatus(vendedor.id, { ativo: false }, null);
+    if (!ativo) await vendedoresService.alterarStatus(vendedor.id, { ativo: false });
 
     return { id: vendedor.id, codigo: vendedor.codigo, accessToken: login.accessToken };
   }
 
   async function criarProdutoComEstoque(nome: string, precoVenda = 150, quantidade = 5) {
     const produtosService = app.get(ProdutosService);
-    const produto = await produtosService.criar({ nome, categoria: "Vestidos", precoCusto: 60, precoVenda, ehNovidade: false }, null);
-    const variante = await produtosService.adicionarVariante(produto.id, { cor: "Azul" }, null);
+    const produto = await produtosService.criar({ nome, categoria: "Vestidos", precoVenda, ehNovidade: false });
+    const variante = await produtosService.adicionarVariante(produto.id, { cor: "Azul" });
     await produtosService.adicionarTamanho(produto.id, String(variante._id), { tamanho: "M", quantidade }, null);
     return produto;
   }
@@ -188,13 +185,12 @@ describe("HTTP — PDV Produtos (integração — servidor real)", () => {
 
   it("produto excluído não aparece na listagem nem no detalhe (404)", async () => {
     const vendedor = await criarELogarVendedor();
-    const produtosService = app.get(ProdutosService);
     // Fase 8.1 (DT-01) — produto com saldo não pode mais ser excluído. Sem saldo ele continua no catálogo do PDV
     // (`disponivel: false`), então o teste segue provando que é a EXCLUSÃO que o esconde (conferido antes dela).
     const produto = await criarProdutoComEstoque(`Excluído HTTP ${Date.now()}`, 150, 0);
     const antes = await fetch(`${baseUrl}/api/v1/pdv/produtos?busca=${encodeURIComponent(produto.nome)}`, { headers: jsonHeaders(vendedor.accessToken) });
     expect(((await antes.json()) as { data: unknown[] }).data).toHaveLength(1);
-    await produtosService.excluir(produto.id, null);
+    await excluirProdutoParaTeste(connection, produto.id);
 
     const respostaLista = await fetch(`${baseUrl}/api/v1/pdv/produtos?busca=${encodeURIComponent(produto.nome)}`, { headers: jsonHeaders(vendedor.accessToken) });
     const corpoLista = (await respostaLista.json()) as { data: unknown[] };
@@ -218,7 +214,7 @@ describe("HTTP — PDV Produtos (integração — servidor real)", () => {
   it("vendedor excluído (soft delete) é rejeitado (401)", async () => {
     const vendedoresService = app.get(VendedoresService);
     const vendedor = await criarELogarVendedor();
-    await vendedoresService.excluir(vendedor.id, null);
+    await vendedoresService.excluir(vendedor.id);
 
     const resposta = await fetch(`${baseUrl}/api/v1/pdv/produtos`, { headers: jsonHeaders(vendedor.accessToken) });
     expect(resposta.status).toBe(401);

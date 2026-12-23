@@ -10,11 +10,13 @@ import { ProdutosService } from "../produtos/produtos.service.js";
 import type { ProdutoDocument } from "../produtos/schemas/produto.schema.js";
 import { urlCapaDoProduto, urlsImagensDoProduto } from "../produtos/utils/midias.util.js";
 import { normalizarTamanho } from "../produtos/utils/normalizacao.util.js";
+import type { CustoAberturaDto } from "../produtos/dto/custo-abertura.dto.js";
 import type { EntradaEstoqueDto } from "./dto/entrada-estoque.dto.js";
 import type { ListarEstoqueQueryDto } from "./dto/listar-estoque-query.dto.js";
 import type { ListarMovimentacoesQueryDto } from "./dto/listar-movimentacoes-query.dto.js";
 import type { SaidaEstoqueDto } from "./dto/saida-estoque.dto.js";
-import { registrarMovimentacaoEstoque } from "./registrar-movimentacao-estoque.js";
+import { acumularLinha, contadoresVazios, situacaoDe, somarContadores, type ContadoresTamanho, type SituacaoEstoque } from "./contadores-estoque.js";
+import { registrarMovimentacaoEstoque, snapshotDoLedger } from "./registrar-movimentacao-estoque.js";
 import {
   MovimentacaoEstoque,
   type MovimentacaoEstoqueDocument,
@@ -38,6 +40,10 @@ export interface MovimentacaoSolicitada {
   usuarioId: string | null;
   origem: OrigemMovimentacaoEstoque;
   vendaId?: string | null;
+  /** Aquisições — aquisição de origem (`aquisicao`/`aquisicao_ajuste`). */
+  aquisicaoId?: string | null;
+  /** Aquisições — custo da abertura na 1ª entrada de produto sem aquisição (padrão: estimado). */
+  custoAbertura?: CustoAberturaDto;
   /** Repassado a `ajustarQuantidadeTamanho` (Fase 54.2): só a entrada manual exige o tamanho nas configurações. */
   exigirTamanhoCadastrado?: boolean;
   idempotencyKey?: string;
@@ -70,8 +76,28 @@ export interface MovimentacaoEstoqueResumo {
   usuarioId: string | null;
   origem: OrigemMovimentacaoEstoque;
   vendaId: string | null;
+  /** Aquisições — aquisição de origem e snapshot do item (legíveis mesmo depois da exclusão física do produto). */
+  aquisicaoId: string | null;
+  codProduto: string | null;
+  nomeProduto: string | null;
+  cor: string | null;
+  tamanho: string | null;
   /** ISO 8601 (UTC). */
   criadoEm: string;
+}
+
+/** Aquisições — contadores de um tamanho (ledger) com o saldo atual e a situação calculada. */
+export interface ContadoresTamanhoResposta extends ContadoresTamanho {
+  tamanhoId: string;
+  tamanho: string;
+  disponivel: number;
+  situacao: SituacaoEstoque;
+}
+
+export interface ContadoresProdutoResposta {
+  produtoId: string;
+  totais: ContadoresTamanho & { disponivel: number; situacao: SituacaoEstoque };
+  variantes: { varianteId: string; cor: string; tamanhos: ContadoresTamanhoResposta[] }[];
 }
 
 export interface PaginaMovimentacoes {
@@ -129,6 +155,8 @@ export class EstoqueService implements OnModuleInit {
     if (query.varianteId) filtro["varianteId"] = query.varianteId;
     if (query.tamanhoId) filtro["tamanhoId"] = query.tamanhoId;
     if (query.tipo) filtro["tipo"] = query.tipo;
+    if (query.origem) filtro["origem"] = query.origem === "abertura" ? { $in: ["abertura", "cadastro"] } : query.origem;
+    if (query.aquisicaoId) filtro["aquisicaoId"] = new Types.ObjectId(query.aquisicaoId);
 
     const inicio = query.de ? dataDoFiltro(query.de, "de") : null;
     const fimInclusivo = query.ate ? dataDoFiltro(query.ate, "ate") : null;
@@ -156,6 +184,45 @@ export class EstoqueService implements OnModuleInit {
     return {
       data: linhas.map(mapearMovimentacao),
       meta: { total, page: query.page, limit: query.limit, totalPages: Math.max(1, Math.ceil(total / query.limit)) },
+    };
+  }
+
+  /**
+   * Aquisições — contadores por variante/tamanho do produto (adquirida, vendida, devolvida, outras entradas/saídas),
+   * calculados a partir do ledger, mais o saldo atual e a situação. Só leitura.
+   */
+  async contadoresDoProduto(produtoId: string): Promise<ContadoresProdutoResposta> {
+    const produto = await this.produtosRepository.encontrarPorIdOuFalhar(produtoId);
+    const linhas = await this.movimentacaoModel
+      .find({ produtoId: produto._id }, { tamanhoId: 1, tipo: 1, origem: 1, quantidade: 1 })
+      .lean<{ tamanhoId: string; tipo: TipoMovimentacaoEstoque; origem?: OrigemMovimentacaoEstoque; quantidade: number }[]>()
+      .exec();
+    const porTamanho = new Map<string, ContadoresTamanho>();
+    for (const linha of linhas) {
+      const contadores = porTamanho.get(linha.tamanhoId) ?? contadoresVazios();
+      acumularLinha(contadores, linha);
+      porTamanho.set(linha.tamanhoId, contadores);
+    }
+    const totais = contadoresVazios();
+    const variantes = produto.variantes.map((variante) => ({
+      varianteId: String(variante._id),
+      cor: variante.cor,
+      tamanhos: variante.tamanhos.map((tamanho) => {
+        const contadores = porTamanho.get(String(tamanho._id)) ?? contadoresVazios();
+        somarContadores(totais, contadores);
+        return {
+          ...contadores,
+          tamanhoId: String(tamanho._id),
+          tamanho: tamanho.tamanho,
+          disponivel: tamanho.quantidade,
+          situacao: situacaoDe(tamanho.quantidade, contadores),
+        };
+      }),
+    }));
+    return {
+      produtoId: produto.id,
+      totais: { ...totais, disponivel: produto.quantidadeTotal, situacao: situacaoDe(produto.quantidadeTotal, totais) },
+      variantes,
     };
   }
 
@@ -201,6 +268,7 @@ export class EstoqueService implements OnModuleInit {
         // Saída nunca cria tamanho; entrada pode criá-lo pelo nome (comportamento já existente).
         exigirExistente: dados.tipo === "saida",
         exigirTamanhoCadastrado: dados.exigirTamanhoCadastrado ?? false,
+        custoAbertura: dados.custoAbertura,
       },
       sessao,
     );
@@ -218,6 +286,8 @@ export class EstoqueService implements OnModuleInit {
         usuarioId: dados.usuarioId,
         origem: dados.origem,
         vendaId: dados.vendaId ?? null,
+        aquisicaoId: dados.aquisicaoId ?? null,
+        snapshot: snapshotDoLedger(produto, dados.varianteId, tamanhoId),
         idempotencyKey: dados.idempotencyKey,
         idempotencyAssinatura: dados.idempotencyAssinatura,
       },
@@ -243,6 +313,7 @@ export class EstoqueService implements OnModuleInit {
         // pode ser digitado como texto livre, criando-o na hora) exige que
         // ele já esteja em `configuracoes.tamanhos`.
         exigirTamanhoCadastrado: true,
+        custoAbertura: dto.custoAbertura,
       },
       dto.idempotencyKey,
     );
@@ -320,6 +391,7 @@ function assinaturaDaOperacaoManual(dados: MovimentacaoSolicitada): string {
     tamanho: dados.tamanho?.trim() ? normalizarTamanho(dados.tamanho) : null,
     quantidade: dados.quantidade,
     motivo: dados.motivo?.trim() ?? null,
+    custoAbertura: dados.custoAbertura ? { modo: dados.custoAbertura.modo, unitario: dados.custoAbertura.unitario ?? null } : null,
   });
 }
 
@@ -344,6 +416,11 @@ interface LinhaDoLedger {
   usuarioId?: string | null;
   origem?: OrigemMovimentacaoEstoque;
   vendaId?: string | null;
+  aquisicaoId?: Types.ObjectId | null;
+  codProduto?: string | null;
+  nomeProduto?: string | null;
+  cor?: string | null;
+  tamanho?: string | null;
   criadoEm: Date;
 }
 
@@ -360,6 +437,11 @@ function mapearMovimentacao(linha: LinhaDoLedger): MovimentacaoEstoqueResumo {
     usuarioId: linha.usuarioId ?? null,
     origem: linha.origem ?? "manual",
     vendaId: linha.vendaId ?? null,
+    aquisicaoId: linha.aquisicaoId ? String(linha.aquisicaoId) : null,
+    codProduto: linha.codProduto ?? null,
+    nomeProduto: linha.nomeProduto ?? null,
+    cor: linha.cor ?? null,
+    tamanho: linha.tamanho ?? null,
     criadoEm: linha.criadoEm.toISOString(),
   };
 }

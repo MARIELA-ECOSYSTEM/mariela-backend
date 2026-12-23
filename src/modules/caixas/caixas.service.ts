@@ -1,6 +1,5 @@
 import { Injectable } from "@nestjs/common";
-import { InjectModel } from "@nestjs/mongoose";
-import type { ClientSession, Model, Types } from "mongoose";
+import type { ClientSession } from "mongoose";
 import { ApiException } from "../../common/exceptions/api.exception.js";
 import type { ApiFacets, ApiMeta } from "../../common/types/api-response.interface.js";
 import { SequenciasService } from "../sequencias/sequencias.service.js";
@@ -41,7 +40,6 @@ import type { SaidaCaixaDto } from "./dto/saida-caixa.dto.js";
 import type { FechamentoCaixaDto } from "./dto/fechamento-caixa.dto.js";
 import type { ListarCaixasQueryDto } from "./dto/listar-caixas-query.dto.js";
 import type { ListarMovimentosQueryDto } from "./dto/listar-movimentos-query.dto.js";
-import { EventoCaixa, type EventoCaixaDocument } from "./schemas/evento-caixa.schema.js";
 import type { Caixa, CaixaDocument } from "./schemas/caixa.schema.js";
 import type { MovimentoCaixaDocument } from "./schemas/movimento-caixa.schema.js";
 import type { ResumoCaixaCalculado, VendaResumoDoCaixa } from "./caixas.types.js";
@@ -160,7 +158,6 @@ export class CaixasService {
     private readonly movimentosRepository: MovimentosCaixaRepository,
     private readonly vendasRepository: VendasRepository,
     private readonly sequenciasService: SequenciasService,
-    @InjectModel(EventoCaixa.name) private readonly eventoModel: Model<EventoCaixaDocument>,
   ) {}
 
   /**
@@ -170,7 +167,7 @@ export class CaixasService {
    * `autorId` só alimenta o evento de auditoria (`caixa.aberto`), nunca o
    * documento financeiro.
    */
-  async abrir(dto: AbrirCaixaDto, autorId: string | null): Promise<CaixaDetalheResposta> {
+  async abrir(dto: AbrirCaixaDto): Promise<CaixaDetalheResposta> {
     const codigo = await this.sequenciasService.proximoCodigo(CHAVE_SEQUENCIA_CAIXA, PREFIXO_CODIGO_CAIXA, DIGITOS_CODIGO_CAIXA);
 
     const caixa = await this.caixasRepository.criar({
@@ -186,7 +183,6 @@ export class CaixasService {
       observacaoFechamento: "",
     });
 
-    await this.registrarEvento(caixa.id, "caixa.aberto", autorId, { codigo });
     return this.obterDetalhe(caixa.id);
   }
 
@@ -442,7 +438,6 @@ export class CaixasService {
     caixaId: string,
     rota: "entrada" | "saida",
     dto: EntradaCaixaDto | SaidaCaixaDto,
-    usuarioId: string | null,
   ): Promise<CaixaDetalheResposta> {
     const tipo: TipoMovimentacaoCaixa = rota === "entrada" ? "injecao" : "sangria";
     const caixa = await this.caixasRepository.encontrarPorIdOuFalhar(caixaId);
@@ -476,9 +471,6 @@ export class CaixasService {
 
     await this.garantirCaixaAindaAbertoOuReverter(caixaId, movimento, duplicado);
 
-    if (!duplicado) {
-      await this.registrarEvento(caixaId, "caixa.movimento_criado", usuarioId, { tipo, valor: movimento.valor });
-    }
 
     return this.obterDetalhe(caixaId);
   }
@@ -552,7 +544,7 @@ export class CaixasService {
    * físico esperado (`dinheiroEsperado`: abertura + movimentos em "Dinheiro"). Antes era o saldo de todas as formas, e
    * todo PIX/cartão virava "falta de caixa". Caixas já fechados mantêm os valores gravados (nada é recalculado).
    */
-  async fechar(id: string, dto: FechamentoCaixaDto, usuarioId: string | null): Promise<CaixaDetalheResposta> {
+  async fechar(id: string, dto: FechamentoCaixaDto): Promise<CaixaDetalheResposta> {
     const caixa = await this.caixasRepository.encontrarPorIdOuFalhar(id);
     this.exigirAberto(caixa);
 
@@ -579,7 +571,6 @@ export class CaixasService {
       throw ApiException.conflict("Este caixa já está fechado.");
     }
 
-    await this.registrarEvento(id, "caixa.fechado", usuarioId, { diferenca });
     return this.obterDetalhe(id);
   }
 
@@ -764,14 +755,6 @@ export class CaixasService {
     };
   }
 
-  private async registrarEvento(
-    caixaId: string | Types.ObjectId,
-    tipo: string,
-    usuarioId: string | null,
-    detalhes: Record<string, unknown>,
-  ): Promise<void> {
-    await this.eventoModel.create({ caixaId, tipo, usuarioId, detalhes });
-  }
 }
 
 // Re-exportado para os specs — evita repetir a lógica de arredondamento nos testes.

@@ -153,6 +153,7 @@ export const CODIGOS_REFERENCIA_AUSENTE = [
   "PRODUTO_EXCLUIDO_OU_INEXISTENTE",
   "VARIANTE_INEXISTENTE",
   "TAMANHO_INEXISTENTE",
+  "SEM_DADOS_PARA_RECONSTRUIR",
 ] as const;
 export type CodigoReferenciaAusente = (typeof CODIGOS_REFERENCIA_AUSENTE)[number];
 
@@ -162,6 +163,8 @@ const MENSAGENS_REFERENCIA_AUSENTE: Record<CodigoReferenciaAusente, string> = {
   PRODUTO_EXCLUIDO_OU_INEXISTENTE: "O produto foi excluído ou não existe.",
   VARIANTE_INEXISTENTE: "A variante do item não existe mais no produto.",
   TAMANHO_INEXISTENTE: "O tamanho do item não existe mais na variante (não é recriado automaticamente).",
+  SEM_DADOS_PARA_RECONSTRUIR:
+    "O produto foi excluído e a venda é anterior às Aquisições (sem os dados necessários para reconstruir o cadastro).",
 };
 
 export class ReferenciaDeEstoqueAusenteErro extends Error {

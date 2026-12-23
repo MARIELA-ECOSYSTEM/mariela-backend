@@ -19,7 +19,7 @@ export async function garantirItemConfiguracao(
   valor: string,
 ): Promise<void> {
   try {
-    await configuracoesService.adicionarItem(lista, valor, null);
+    await configuracoesService.adicionarItem(lista, valor);
   } catch {
     // Já cadastrado (ou cadastrado por outra chamada concorrente/anterior do
     // mesmo arquivo de teste) — não é uma falha para quem só quer o pré-requisito.

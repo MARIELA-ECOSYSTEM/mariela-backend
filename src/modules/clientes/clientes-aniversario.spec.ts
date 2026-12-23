@@ -145,7 +145,7 @@ describe("ClientesService — filtro de aniversário no MongoDB real (29/02 e Br
     connection = moduleRef.get(getConnectionToken());
     for (const [nome, dataNascimento] of Object.entries(NASCIMENTOS)) {
       telefone += 1;
-      await service.criar({ nome: `${prefixo} ${nome}`, telefone: `8481${String(telefone).padStart(6, "0")}`, dataNascimento }, null);
+      await service.criar({ nome: `${prefixo} ${nome}`, telefone: `8481${String(telefone).padStart(6, "0")}`, dataNascimento });
     }
   });
 
@@ -157,7 +157,6 @@ describe("ClientesService — filtro de aniversário no MongoDB real (29/02 e Br
     setSystemTime();
     await connection.collection("clientes").deleteMany({ nome: { $regex: `^${prefixo}` } });
     await connection.collection<Sequencia>("sequencias").deleteMany({ _id: "cliente" });
-    await connection.collection("eventos_cliente").deleteMany({});
     await moduleRef.close();
   });
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { fixtureDeMidia, FIXTURES_MIDIA } from "../../../test-utils/media-storage-falso.util.js";
-import { FOTO_VENDA, reduzirFotoParaVenda, removerMetadadosWebp } from "./reduzir-foto-venda.js";
+import { fixtureDeMidia, FIXTURES_MIDIA } from "../../test-utils/media-storage-falso.util.js";
+import { FOTO_VENDA, reduzirFotoParaVenda, removerMetadadosWebp } from "./reduzir-foto.js";
 
 const ASCII = (texto: string) => new Uint8Array([...texto].map((c) => c.charCodeAt(0)));
 const le32 = (valor: number) => {

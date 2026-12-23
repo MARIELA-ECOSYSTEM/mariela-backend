@@ -121,7 +121,6 @@ describe("Candidato órfão na rotação (Fase 22.8.7.5 — F5, integração Mon
 
   afterAll(async () => {
     await tokens().deleteMany({ usuarioId: { $in: criados } });
-    await connection.collection("eventos_auth").deleteMany({ usuarioId: { $in: criados } });
     await connection.collection("usuarios").deleteMany({ _id: { $in: criados } });
     await moduleRef.close();
     if (segredoAnterior === undefined) delete process.env["REFRESH_IDEMPOTENCIA_HMAC_SECRET"];

@@ -86,21 +86,17 @@ describe("HTTP — Configurações (integração — servidor real)", () => {
 
   afterAll(async () => {
     await connection.collection<Configuracao>("configuracoes").deleteMany({});
-    await connection.collection("eventos_configuracao").deleteMany({});
     await connection.collection("vendedores").deleteMany({});
-    await connection.collection("eventos_vendedor").deleteMany({});
     await connection.collection("vendedor_refresh_tokens").deleteMany({});
-    await connection.collection("eventos_pdv_auth").deleteMany({});
     await connection.collection<Sequencia>("sequencias").deleteMany({ _id: { $in: ["vendedor", "usuario"] } });
     await connection.collection("usuarios").deleteMany({});
     await connection.collection("refresh_tokens").deleteMany({});
-    await connection.collection("eventos_auth").deleteMany({});
     await app.close();
   });
 
   async function criarELogarVendedorPdv(): Promise<string> {
     const vendedoresService = app.get(VendedoresService);
-    const vendedor = await vendedoresService.criar({ nome: "Vendedora HTTP Configurações", telefone: telefoneUnico(), ativo: true, senha: "senha123" }, null);
+    const vendedor = await vendedoresService.criar({ nome: "Vendedora HTTP Configurações", telefone: telefoneUnico(), ativo: true, senha: "senha123" });
     const resposta = await fetch(`${baseUrl}/api/v1/pdv/auth/login`, {
       method: "POST",
       headers: jsonHeaders(),
@@ -197,53 +193,12 @@ describe("HTTP — Configurações (integração — servidor real)", () => {
     });
   });
 
-  describe("auditoria via HTTP", () => {
-    function subDoToken(token: string): string {
-      const payload = JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString("utf8")) as { sub: string };
-      return payload.sub;
-    }
+  describe("respostas de erro via HTTP", () => {
 
-    it("PUT loja, POST e DELETE de lista gravam eventos_configuracao com o ADMIN autenticado como ator e sem alterar o contrato de resposta", async () => {
-      const adminId = subDoToken(adminAccessToken);
-      const valor = `Auditoria HTTP ${Date.now()}`;
-      await connection.collection("eventos_configuracao").deleteMany({});
 
-      const loja = await fetch(`${baseUrl}/api/v1/configuracoes/loja`, {
-        method: "PUT",
-        headers: jsonHeaders(adminAccessToken),
-        body: JSON.stringify(lojaValida({ nome: "Loja Auditada HTTP" })),
-      });
-      expect(loja.status).toBe(200);
-      const adicionar = await fetch(`${baseUrl}/api/v1/configuracoes/categorias`, {
-        method: "POST",
-        headers: jsonHeaders(adminAccessToken),
-        body: JSON.stringify({ valor }),
-      });
-      expect(adicionar.status).toBe(201);
-      const remover = await fetch(`${baseUrl}/api/v1/configuracoes/categorias/${encodeURIComponent(valor)}`, {
-        method: "DELETE",
-        headers: jsonHeaders(adminAccessToken),
-      });
-      expect(remover.status).toBe(200);
-      const corpoRemover = (await remover.json()) as { data: Record<string, unknown> };
-      expect(Object.keys(corpoRemover.data).sort()).toEqual(["atualizadoEm", "categorias", "cores", "loja", "mensagensWhatsapp", "tamanhos"].sort());
-
-      const eventos = await connection.collection("eventos_configuracao").find({}).sort({ criadoEm: 1 }).toArray();
-      expect(eventos.map((evento) => evento["tipo"])).toEqual([
-        "configuracao.loja_atualizada",
-        "configuracao.item_adicionado",
-        "configuracao.item_removido",
-      ]);
-      expect(eventos.every((evento) => evento["usuarioId"] === adminId)).toBe(true);
-      expect(eventos[1]!["detalhes"]).toEqual({ lista: "categorias", valor });
-      expect(eventos[2]!["detalhes"]).toEqual({ lista: "categorias", valor });
-    });
-
-    it("requisição rejeitada (400/409/404) não grava evento", async () => {
-      await connection.collection("eventos_configuracao").deleteMany({});
+    it("requisição rejeitada responde 409/400/404/401", async () => {
       const valor = `SemEventoHTTP ${Date.now()}`;
       await fetch(`${baseUrl}/api/v1/configuracoes/cores`, { method: "POST", headers: jsonHeaders(adminAccessToken), body: JSON.stringify({ valor }) });
-      await connection.collection("eventos_configuracao").deleteMany({}); // descarta o evento do POST bem-sucedido acima
 
       const duplicado = await fetch(`${baseUrl}/api/v1/configuracoes/cores`, { method: "POST", headers: jsonHeaders(adminAccessToken), body: JSON.stringify({ valor }) });
       const vazio = await fetch(`${baseUrl}/api/v1/configuracoes/cores`, { method: "POST", headers: jsonHeaders(adminAccessToken), body: JSON.stringify({ valor: "" }) });
@@ -254,7 +209,6 @@ describe("HTTP — Configurações (integração — servidor real)", () => {
       const semToken = await fetch(`${baseUrl}/api/v1/configuracoes/cores`, { method: "POST", headers: jsonHeaders(), body: JSON.stringify({ valor: "SemToken" }) });
       expect([duplicado.status, vazio.status, inexistente.status, semToken.status]).toEqual([409, 400, 404, 401]);
 
-      expect(await connection.collection("eventos_configuracao").countDocuments({})).toBe(0);
     });
   });
 
@@ -370,7 +324,6 @@ describe("HTTP — Configurações (integração — servidor real)", () => {
     it("cria (201), edita (200) e exclui (200) com persistência; auditoria só com o id (nunca o texto)", async () => {
       await resetarParaLegado();
       await obterMensagens();
-      await connection.collection("eventos_configuracao").deleteMany({});
 
       const criada = await criar({ titulo: "  Troca disponível  ", conteudo: "  Olá! A troca do seu produto já está disponível.  " });
       expect(criada.status).toBe(201);
@@ -386,14 +339,6 @@ describe("HTTP — Configurações (integração — servidor real)", () => {
       expect((await excluir(nova.id)).status).toBe(200);
       expect((await obterMensagens()).some((m) => m.id === nova.id)).toBe(false);
       expect((await excluir(nova.id)).status).toBe(404);
-
-      const eventos = await connection.collection("eventos_configuracao").find({}).sort({ criadoEm: 1 }).toArray();
-      expect(eventos.map((e) => e["tipo"])).toEqual([
-        "configuracao.mensagem_whatsapp_criada",
-        "configuracao.mensagem_whatsapp_atualizada",
-        "configuracao.mensagem_whatsapp_excluida",
-      ]);
-      expect(eventos.every((e) => JSON.stringify(e["detalhes"]) === JSON.stringify({ id: nova.id }))).toBe(true);
     });
 
     it("validação: vazio/espaços (400), longo demais (400), campo extra (400), id não-UUID (400), id inexistente (404)", async () => {

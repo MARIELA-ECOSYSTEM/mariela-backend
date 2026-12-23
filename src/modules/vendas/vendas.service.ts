@@ -13,9 +13,9 @@ import { CaixasService } from "../caixas/caixas.service.js";
 import { ClientesRepository } from "../clientes/clientes.repository.js";
 import { ProdutosRepository } from "../produtos/produtos.repository.js";
 import { ProdutosService } from "../produtos/produtos.service.js";
-import { midiaPrincipalDaVariante } from "../produtos/utils/midias.util.js";
-import { FotosVendaService } from "./fotos/fotos-venda.service.js";
-import { normalizarTamanho } from "../produtos/utils/normalizacao.util.js";
+import { urlCapaDoProduto } from "../produtos/utils/midias.util.js";
+import { formatarCodigoVariante, normalizarCor, normalizarTamanho } from "../produtos/utils/normalizacao.util.js";
+import type { ProdutoDocument } from "../produtos/schemas/produto.schema.js";
 import { precoEfetivo } from "../produtos/utils/precos.util.js";
 import { SequenciasService } from "../sequencias/sequencias.service.js";
 import { VendedoresRepository } from "../vendedores/vendedores.repository.js";
@@ -71,9 +71,9 @@ import {
 import type { BaixarParcelaDto } from "./dto/baixar-parcela.dto.js";
 import type { CancelamentoDto } from "./dto/cancelamento.dto.js";
 import type { ListarVendasQueryDto } from "./dto/listar-vendas-query.dto.js";
-import { EventoVenda, type EventoVendaDocument } from "./schemas/evento-venda.schema.js";
 import type { CancelamentoVenda, EfeitoPosCancelamento, ItemDevolvido, ItemVenda, PagamentoVenda, VendaDocument } from "./schemas/venda.schema.js";
 import type { DadosCriarVenda, DadosPersistirVenda, DadosReceberPagamento, Desconto, PagamentoSolicitado, TarifaAplicada } from "./vendas.types.js";
+import { registrarMovimentacaoEstoque, snapshotDoLedger, type SnapshotDoLedger } from "../estoque/registrar-movimentacao-estoque.js";
 
 export interface ResultadoListaVendas {
   data: VendaDocument[];
@@ -158,12 +158,6 @@ function detalheVazio(): DetalheRestauracaoEstoque {
     adiadasNaTransacao: 0,
     indeterminadasNaTransacao: 0,
   };
-}
-
-/** Fase 60.4.3.4.19.5 — só os campos históricos: o payload do evento de auditoria (`eventos_venda`) não muda. */
-function resumoDeRestauracao(detalhe: DetalheRestauracaoEstoque): ResultadoRestauracaoEstoque {
-  const { tentadas, concluidas, jaConcluidas, falhas, adiadas, indeterminadas } = detalhe;
-  return { tentadas, concluidas, jaConcluidas, falhas, adiadas, indeterminadas };
 }
 
 export interface PendenciaRestauracaoEstoque {
@@ -270,14 +264,12 @@ export class VendasService {
     private readonly caixasService: CaixasService,
     private readonly sequenciasService: SequenciasService,
     private readonly adquirentesService: AdquirentesService,
-    @InjectModel(EventoVenda.name) private readonly eventoModel: Model<EventoVendaDocument>,
     // Fase 60.4.3.4.15 (F04) — ledger de estoque e conexão (sessões/transações).
     @InjectModel(MovimentacaoEstoque.name) private readonly movimentacaoEstoqueModel: Model<MovimentacaoEstoqueDocument>,
     @InjectConnection() private readonly conexao: Connection,
     // Fase 60.4.3.4.18 — limites/backoff da reconciliação de estoque (ver `reconciliacao-estoque.config.ts`).
     @Inject(RECONCILIACAO_ESTOQUE_CONFIG) private readonly configReconciliacao: ReconciliacaoEstoqueConfig,
     // Fase 7.1 — cópia reduzida da foto vendida (gerada DEPOIS da transação, sem afetar a venda).
-    private readonly fotosVenda: FotosVendaService,
   ) {}
 
   /**
@@ -355,7 +347,6 @@ export class VendasService {
     // Pré-checagem de saldo de TODOS os itens antes de baixar qualquer
     // estoque — reduz (não elimina, sem transações multi-documento) a chance
     // de baixar parte dos itens e falhar no meio da venda por outro item.
-    const dataVendaItens = new Date();
     const produtosCache = new Map<string, Awaited<ReturnType<typeof this.produtosRepository.encontrarPorIdOuFalhar>>>();
     const itensMontados: ItemVenda[] = [];
     for (const solicitado of dados.itens) {
@@ -386,9 +377,8 @@ export class VendasService {
       const valorBrutoItem = arredondar(precoPraticado * solicitado.quantidade);
       const descontoItem = this.resolverDesconto(solicitado.desconto, valorBrutoItem, "itens");
       const subtotalItem = arredondar(valorBrutoItem - descontoItem);
-      // Fase 7: foto da principal da variante VENDIDA (nunca de outra variante). Fase 7.1: a mesma mídia vira a origem
-      // da cópia reduzida preservada com a venda (`pendente` até o arquivo existir; sem foto, nenhuma cópia).
-      const principal = midiaPrincipalDaVariante(produto, variante);
+      // Referência à capa do produto no momento da venda (a exibição usa a foto resolvida na leitura).
+      const capa = urlCapaDoProduto(produto);
 
       itensMontados.push({
         produtoId: produto.id,
@@ -399,25 +389,7 @@ export class VendasService {
         codVariante: variante.codVariante,
         cor: variante.cor,
         tamanho: tamanho.tamanho,
-        // Foto histórica copiada no item: principal da galeria da variante vendida (Fase 7), ou `null`.
-        foto: principal?.url ?? null,
-        fotoSnapshot: principal
-          ? {
-              estado: "pendente",
-              origemMidiaId: principal._id,
-              origemChave: principal.chave,
-              chave: null,
-              url: null,
-              largura: null,
-              altura: null,
-              tamanho: null,
-              contentType: null,
-              tentativas: 0,
-              ultimoErro: null,
-              geradaEm: null,
-              atualizadoEm: dataVendaItens,
-            }
-          : null,
+        foto: capa,
         quantidade: solicitado.quantidade,
         precoOriginal,
         precoPraticado,
@@ -425,6 +397,13 @@ export class VendasService {
         descontoItem,
         subtotal: subtotalItem,
         quantidadeDevolvida: 0,
+        // Aquisições — snapshots (o custo é reconfirmado dentro da transação, sobre o produto baixado).
+        tamanhoId: String(tamanho._id),
+        aquisicaoId: produto.aquisicaoId ? String(produto.aquisicaoId) : null,
+        fornecedorId: produto.fornecedorId ?? null,
+        custoUnitario: produto.custo?.unitario ?? null,
+        custoClassificacao: produto.custo?.classificacao ?? null,
+        receitaLiquida: null,
       } as ItemVenda);
     }
 
@@ -439,6 +418,7 @@ export class VendasService {
     const subtotalVenda = arredondar(itensMontados.reduce((total, item) => total + item.subtotal, 0));
     const descontoVenda = this.resolverDesconto(dados.descontoVenda, subtotalVenda, "descontoVenda");
     const valorFinal = arredondar(subtotalVenda - descontoVenda);
+    ratearReceitaLiquida(itensMontados, descontoVenda);
 
     // Validação de pagamentos (Etapa 10.4: inclui modalidade/adquirente/
     // parcelamento estruturados) ANTES de qualquer baixa de estoque — nunca
@@ -502,15 +482,27 @@ export class VendasService {
     let venda: VendaDocument;
     try {
       venda = await executarEmTransacao(this.conexao, async (sessao) => {
-        const baixas: { produtoId: string; varianteId: string; tamanhoId: string; quantidade: number; saldoResultante: number }[] = [];
-        for (const solicitado of dados.itens) {
-          const { tamanhoId, saldoResultante } = await this.produtosService.ajustarQuantidadeTamanho(
+        const baixas: { produtoId: string; varianteId: string; tamanhoId: string; quantidade: number; saldoResultante: number; snapshot: SnapshotDoLedger }[] = [];
+        for (const [indice, solicitado] of dados.itens.entries()) {
+          const { produto: produtoBaixado, tamanhoId, saldoResultante } = await this.produtosService.ajustarQuantidadeTamanho(
             solicitado.produtoId,
             solicitado.varianteId,
             { tamanhoId: solicitado.tamanhoId, delta: -solicitado.quantidade, exigirExistente: true },
             sessao,
           );
-          baixas.push({ produtoId: solicitado.produtoId, varianteId: solicitado.varianteId, tamanhoId, quantidade: solicitado.quantidade, saldoResultante });
+          baixas.push({
+            produtoId: solicitado.produtoId,
+            varianteId: solicitado.varianteId,
+            tamanhoId,
+            quantidade: solicitado.quantidade,
+            saldoResultante,
+            snapshot: snapshotDoLedger(produtoBaixado, solicitado.varianteId, tamanhoId),
+          });
+          // Aquisições — custo do lote lido na MESMA transação que baixa o saldo (snapshot fiel ao momento da venda).
+          const item = itensMontados[indice]!;
+          item.custoUnitario = produtoBaixado.custo?.unitario ?? null;
+          item.custoClassificacao = produtoBaixado.custo?.classificacao ?? null;
+          item.aquisicaoId = produtoBaixado.aquisicaoId ? String(produtoBaixado.aquisicaoId) : null;
         }
 
         if (!(await this.caixasRepository.travarAbertoNaTransacao(caixa.id, sessao))) {
@@ -567,31 +559,31 @@ export class VendasService {
           sessao,
         );
 
-        // Ledger de estoque: uma saída por item, com o saldo resultante da MESMA transação.
-        await this.movimentacaoEstoqueModel.create(
-          baixas.map((baixa) => ({
-            produtoId: new Types.ObjectId(baixa.produtoId),
-            varianteId: baixa.varianteId,
-            tamanhoId: baixa.tamanhoId,
-            tipo: "saida" as const,
-            quantidade: baixa.quantidade,
-            saldoResultante: baixa.saldoResultante,
-            motivo: `Venda ${codigo}`,
-            usuarioId,
-            origem: "venda" as const,
-            vendaId: criada.id,
-          })),
-          // Fase 60.4.3.4.16 — o Mongoose recusa `create()` com sessão e VÁRIOS documentos sem `ordered: true`
-          // (venda com mais de um item). Com `ordered: true` os inserts são sequenciais e o primeiro erro interrompe e
-          // propaga — abortando a transação inteira, como as demais escritas dela.
-          { session: sessao, ordered: true },
-        );
+        // Ledger de estoque: uma saída por item, com o saldo resultante da MESMA transação (e o snapshot do item).
+        for (const baixa of baixas) {
+          await registrarMovimentacaoEstoque(
+            this.movimentacaoEstoqueModel,
+            {
+              produtoId: new Types.ObjectId(baixa.produtoId),
+              varianteId: baixa.varianteId,
+              tamanhoId: baixa.tamanhoId,
+              tipo: "saida",
+              quantidade: baixa.quantidade,
+              saldoResultante: baixa.saldoResultante,
+              motivo: `Venda ${codigo}`,
+              usuarioId,
+              origem: "venda",
+              vendaId: criada.id,
+              snapshot: baixa.snapshot,
+            },
+            sessao,
+          );
+        }
 
         // Etapa 10.6: 1 movimento de caixa POR PAGAMENTO (nunca mais um único
         // agregado usando só a primeira forma) — ver `garantirMovimentosDeCaixa`.
         await this.garantirMovimentosDeCaixa(criada, sessao);
         await this.atualizarAgregadosNaCriacao(criada, sessao);
-        await this.registrarEvento(criada.id, "venda.criada", usuarioId, { codigo, valorFinal }, sessao);
         return criada;
       });
     } catch (erro) {
@@ -608,9 +600,6 @@ export class VendasService {
       }
       throw erro;
     }
-    // Fase 7.1 — só depois da transação CONFIRMADA: a cópia reduzida da foto é gerada em segundo plano. A resposta
-    // não espera o R2 e nenhuma falha da geração chega aqui (`agendar` nunca lança).
-    this.fotosVenda.agendar(venda);
     return venda;
   }
 
@@ -726,7 +715,7 @@ export class VendasService {
    * nunca resultam em dois pagamentos (a segunda encontra `pagoEm` já
    * setado e é rejeitada).
    */
-  async baixarParcela(vendaId: string, parcelaId: string, dto: BaixarParcelaDto, usuarioId: string | null): Promise<VendaDocument> {
+  async baixarParcela(vendaId: string, parcelaId: string, dto: BaixarParcelaDto): Promise<VendaDocument> {
     const vendaAtual = await this.vendasRepository.encontrarPorIdOuFalhar(vendaId);
     if (vendaAtual.status === "cancelada") throw ApiException.validation("Venda cancelada não aceita novas baixas.");
 
@@ -874,7 +863,6 @@ export class VendasService {
       await this.garantirMovimentoDeBaixaParcela(caixaAtual.id, venda, dto.idempotencyKey, pagamentoAplicado, parcelaAtual.numero, parcelaAtual.total);
     }
 
-    await this.registrarEvento(venda.id, "venda.parcela_baixada", usuarioId, { parcelaId, valor: saldoParcela });
     return venda;
   }
 
@@ -936,7 +924,7 @@ export class VendasService {
    * mesma `idempotencyKey` — mesma classe de limitação já aceita em toda
    * operação financeira deste serviço sem transação multi-documento.
    */
-  async receberPagamento(vendaId: string, dados: DadosReceberPagamento, usuarioId: string | null): Promise<VendaDocument> {
+  async receberPagamento(vendaId: string, dados: DadosReceberPagamento): Promise<VendaDocument> {
     const vendaAtual = await this.vendasRepository.encontrarPorIdOuFalhar(vendaId);
     if (vendaAtual.status === "cancelada") {
       throw ApiException.validation("Venda cancelada não aceita novos recebimentos.");
@@ -1053,7 +1041,6 @@ export class VendasService {
       await this.garantirMovimentoDeRecebimento(caixaAtual.id, venda, dados.idempotencyKey, pagamentoAplicado);
     }
 
-    await this.registrarEvento(venda.id, "venda.recebimento_registrado", usuarioId, { valor, idempotencyKey: dados.idempotencyKey ?? null });
     return venda;
   }
 
@@ -1260,10 +1247,11 @@ export class VendasService {
       }
 
       // Fase 22.6.2 — os efeitos posteriores nascem PENDENTES na mesma escrita do evento: se a requisição falhar
-      // depois daqui (caixa fechado, conflito, falha de auditoria, processo derrubado), a pendência fica gravada e é
+      // depois daqui (caixa fechado, conflito, processo derrubado), a pendência fica gravada e é
       // retomada pela repetição com a mesma chave — nunca some sem rastro. Agregados só na transição para cancelada
       // (mesma regra de antes: devolução parcial que mantém a venda ativa não mexe nos agregados).
-      const pendentes: EfeitoPosCancelamento[] = transitouParaCancelada ? ["caixa", "agregados", "auditoria"] : ["caixa", "auditoria"];
+      // Aquisições (spec v3, seção 14) — a auditoria genérica saiu: não existe mais o efeito "auditoria".
+      const pendentes: EfeitoPosCancelamento[] = transitouParaCancelada ? ["caixa", "agregados"] : ["caixa"];
       for (const efeito of pendentes) {
         documento.efeitosPendentesCancelamento.push({ efeito, eventoId, usuarioId, registradoEm: agora } as never);
       }
@@ -1276,7 +1264,7 @@ export class VendasService {
     // `ReconciliacaoEstoqueWorker` a retoma.
     await this.restaurarEstoquePendente(venda.id, { modo: "manual" });
 
-    // Fase 22.6.2 — caixa, agregados e auditoria: cada pendência da venda (desta chamada e de anteriores) é concluída
+    // Fase 22.6.2 — caixa e agregados: cada pendência da venda (desta chamada e de anteriores) é concluída
     // com o próprio controle de idempotência. Também cobre a corrida "perdi a gravação, mas a operação é minha" (replay
     // concorrente com a mesma chave): as pendências gravadas pela outra chamada são concluídas uma única vez, por quem
     // chegar primeiro. Qualquer falha é PROPAGADA (nunca vira sucesso) depois de tentar as demais; a pendência que
@@ -1354,8 +1342,9 @@ export class VendasService {
    * Cada efeito tem o próprio controle — nunca "executar tudo de novo":
    *   - caixa: chave idempotente global do movimento (índice único) e só então a pendência é retirada; evento sem
    *     `idempotencyKey` (sem deduplicação possível) retira a pendência ANTES de lançar — no máximo uma vez, como antes;
-   *   - agregados e auditoria: uma transação retira a pendência (CAS) e aplica o efeito juntos — exatamente uma vez,
-   *     mesmo com chamadas concorrentes.
+   *   - agregados: uma transação retira a pendência (CAS) e aplica o efeito juntos — exatamente uma vez, mesmo com
+   *     chamadas concorrentes;
+   *   - "auditoria" (só em vendas gravadas antes da remoção da auditoria genérica): a pendência é apenas retirada.
    * Tenta todas as pendências; se alguma falhar, as demais seguem e a PRIMEIRA falha é propagada ao chamador com o
    * status original (400/409/500) — nunca vira sucesso. O que falhou continua gravado e é retomado depois.
    */
@@ -1368,7 +1357,7 @@ export class VendasService {
       try {
         if (pendente.efeito === "caixa") await this.concluirEfeitoCaixa(venda, entradaId, pendente.eventoId);
         else if (pendente.efeito === "agregados") await this.concluirEfeitoAgregados(venda.id, entradaId, pendente.eventoId);
-        else await this.concluirEfeitoAuditoria(venda.id, entradaId, pendente.eventoId, pendente.usuarioId);
+        else await this.vendasRepository.retirarEfeitoPendente(venda.id, entradaId);
       } catch (erro) {
         primeiraFalha ??= { erro };
         const falha = descreverFalhaDeRestauracao(erro);
@@ -1423,16 +1412,6 @@ export class VendasService {
     if (resultado && (resultado.vendedor === "inexistente" || resultado.cliente === "inexistente")) {
       emitirSeguro(this.logger, "warn", { evento: "cancelamento.agregados.registro_inexistente", vendaId, eventoId, ...resultado });
     }
-  }
-
-  private async concluirEfeitoAuditoria(vendaId: string, entradaId: string, eventoId: string, usuarioId: string | null): Promise<void> {
-    await executarEmTransacao(this.conexao, async (sessao) => {
-      if (!(await this.vendasRepository.retirarEfeitoPendente(vendaId, entradaId, sessao))) return;
-      const venda = await this.vendasRepository.encontrarPorIdOuFalhar(vendaId, sessao);
-      const evento = venda.cancelamentos.find((registro) => String(registro._id) === eventoId);
-      if (!evento) return; // defensivo: eventos são append-only.
-      await this.registrarEvento(venda.id, evento.tipo === "integral" ? "venda.cancelada" : "venda.devolvida", usuarioId, { valorDevolvido: evento.valorDevolvido }, sessao);
-    });
   }
 
   /**
@@ -1585,14 +1564,73 @@ export class VendasService {
    */
   private async resolverDestinoDaDevolucao(item: ItemVenda, sessao: ClientSession): Promise<string> {
     if (!item.varianteId) throw new ReferenciaDeEstoqueAusenteErro("ITEM_SEM_VARIANTE");
-    const produto = await this.produtosRepository.encontrarPorId(item.produtoId, sessao); // ignora excluídos (`excluidoEm`)
-    if (!produto) throw new ReferenciaDeEstoqueAusenteErro("PRODUTO_EXCLUIDO_OU_INEXISTENTE");
-    const variante = produto.variantes.find((registro) => String(registro._id) === item.varianteId);
-    if (!variante) throw new ReferenciaDeEstoqueAusenteErro("VARIANTE_INEXISTENTE");
+    let produto: ProdutoDocument = (await this.produtosRepository.encontrarPorId(item.produtoId, sessao)) ?? (await this.reconstruirProdutoDaVenda(item, sessao));
+    // Aquisições (seção 12.5; ajuste A-2) — produto excluído fisicamente: o cadastro mínimo é RECONSTRUÍDO a partir do
+    // snapshot do item (mesmo `_id`, código, cor e tamanho), sem nova aquisição nem abertura; a devolução em si continua
+    // sendo a entrada `cancelamento` vinculada à venda (feita por `devolverAoEstoque`).
+    let variante = produto.variantes.find((registro) => String(registro._id) === item.varianteId);
     const nomeTamanho = item.tamanho ? normalizarTamanho(item.tamanho) : null;
+    // Num produto já reconstruído, outra cor/tamanho vendido também é recriado pelo snapshot. Num produto normal, uma
+    // cor/tamanho removido pelo administrador continua indo para intervenção (regra da Fase 60.4.3.4.18.3).
+    if ((!variante || !variante.tamanhos.some((t) => normalizarTamanho(t.tamanho) === nomeTamanho)) && produto.reconstruidoEm) {
+      produto = await this.recriarVarianteDoSnapshot(produto, item, sessao);
+      variante = produto.variantes.find((registro) => String(registro._id) === item.varianteId);
+    }
+    if (!variante) throw new ReferenciaDeEstoqueAusenteErro("VARIANTE_INEXISTENTE");
     const tamanho = nomeTamanho === null ? undefined : variante.tamanhos.find((registro) => normalizarTamanho(registro.tamanho) === nomeTamanho);
     if (!tamanho) throw new ReferenciaDeEstoqueAusenteErro("TAMANHO_INEXISTENTE");
     return String(tamanho._id);
+  }
+
+  /**
+   * Recria o cadastro mínimo do produto excluído (seção 12.5): `_id`, código, nome, categoria, preço de tabela da venda,
+   * custo e aquisição do snapshot, fornecedor, e só a cor/tamanho devolvidos (com os ids originais). Descrição, coleção,
+   * campanha e galeria não são reconstruídas (lacuna documentada); `reconstruidoEm` marca o cadastro para revisão.
+   */
+  private async reconstruirProdutoDaVenda(item: ItemVenda, sessao: ClientSession): Promise<ProdutoDocument> {
+    if (!item.tamanhoId || !item.varianteId || !item.cor || !item.tamanho) throw new ReferenciaDeEstoqueAusenteErro("SEM_DADOS_PARA_RECONSTRUIR");
+    const agora = new Date();
+    const produto = await this.produtosRepository.reconstruir(
+      {
+        _id: new Types.ObjectId(item.produtoId),
+        codProduto: item.codProduto,
+        nome: item.nome,
+        descricao: "",
+        categoria: item.categoria,
+        colecaoId: null,
+        campanhaId: null,
+        fornecedorId: item.fornecedorId ?? null,
+        precoVenda: item.precoOriginal,
+        aquisicaoId: item.aquisicaoId ? new Types.ObjectId(item.aquisicaoId) : null,
+        custo: { unitario: item.custoUnitario ?? null, classificacao: item.custoClassificacao ?? "desconhecido", definidoEm: agora },
+        reconstruidoEm: agora,
+        ehNovidade: false,
+        ehPromocao: false,
+        precoPromocional: null,
+        quantidadeTotal: 0,
+        estoqueZeradoEm: null,
+        variantes: [varianteDoSnapshot(item)],
+        midias: [],
+      },
+      sessao,
+    );
+    emitirSeguro(this.logger, "log", { evento: "produto.reconstruido_na_devolucao", produtoId: item.produtoId, codProduto: item.codProduto });
+    return produto;
+  }
+
+  /** Produto já reconstruído: acrescenta a cor (ou o tamanho) do item pelo snapshot, com os ids originais. */
+  private async recriarVarianteDoSnapshot(produto: ProdutoDocument, item: ItemVenda, sessao: ClientSession): Promise<ProdutoDocument> {
+    if (!item.tamanhoId || !item.cor || !item.tamanho) throw new ReferenciaDeEstoqueAusenteErro("SEM_DADOS_PARA_RECONSTRUIR");
+    return this.produtosRepository.salvarComRetentativa(produto.id, (documento) => {
+      const variante = documento.variantes.find((registro) => String(registro._id) === item.varianteId);
+      if (!variante) {
+        documento.variantes.push(varianteDoSnapshot(item) as never);
+        return;
+      }
+      if (!variante.tamanhos.some((t) => normalizarTamanho(t.tamanho) === normalizarTamanho(item.tamanho!))) {
+        variante.tamanhos.push({ _id: new Types.ObjectId(item.tamanhoId!), tamanho: normalizarTamanho(item.tamanho!), quantidade: 0 } as never);
+      }
+    }, 3, sessao);
   }
 
   /**
@@ -1674,10 +1712,9 @@ export class VendasService {
    * `requer_intervencao` — sem repetir o cancelamento, sem chave nova, sem tocar caixa ou agregados. Uma linha que
    * falhar de novo continua registrada (e, se já tinha esgotado o limite, permanece `requer_intervencao`).
    */
-  async reconciliarRestauracaoEstoque(vendaId: string, usuarioId: string | null): Promise<VendaDocument> {
+  async reconciliarRestauracaoEstoque(vendaId: string): Promise<VendaDocument> {
     const venda = await this.vendasRepository.encontrarPorIdOuFalhar(vendaId);
-    const resultado = await this.restaurarEstoquePendente(venda.id, { modo: "manual" });
-    await this.registrarEvento(venda.id, "venda.restauracao_estoque_reconciliada", usuarioId, { ...resumoDeRestauracao(resultado) });
+    await this.restaurarEstoquePendente(venda.id, { modo: "manual" });
     return this.vendasRepository.encontrarPorIdOuFalhar(venda.id);
   }
 
@@ -1754,10 +1791,9 @@ export class VendasService {
    * a mesma rotina do replay (`concluirEfeitosPosCancelamento`), em que cada efeito tem o próprio controle de
    * "exatamente uma vez". O que falhar de novo continua pendente e o erro original é devolvido (nunca vira sucesso).
    */
-  async concluirEfeitosPendentes(vendaId: string, usuarioId: string | null): Promise<VendaDocument> {
+  async concluirEfeitosPendentes(vendaId: string): Promise<VendaDocument> {
     const venda = await this.vendasRepository.encontrarPorIdOuFalhar(vendaId);
     await this.concluirEfeitosPosCancelamento(venda.id);
-    await this.registrarEvento(venda.id, "venda.efeitos_pendentes_concluidos", usuarioId, {});
     return this.vendasRepository.encontrarPorIdOuFalhar(venda.id);
   }
 
@@ -2225,28 +2261,28 @@ export class VendasService {
    */
   private async devolverAoEstoque(item: ItemVenda, tamanhoIdDestino: string, quantidade: number, venda: VendaDocument, sessao: ClientSession): Promise<void> {
     if (!item.varianteId) throw new ReferenciaDeEstoqueAusenteErro("ITEM_SEM_VARIANTE");
-    const { tamanhoId, saldoResultante } = await this.produtosService.ajustarQuantidadeTamanho(
+    const { produto, tamanhoId, saldoResultante } = await this.produtosService.ajustarQuantidadeTamanho(
       item.produtoId,
       item.varianteId,
       { tamanhoId: tamanhoIdDestino, delta: quantidade, exigirExistente: true },
       sessao,
     );
-    await this.movimentacaoEstoqueModel.create(
-      [
-        {
-          produtoId: new Types.ObjectId(item.produtoId),
-          varianteId: item.varianteId,
-          tamanhoId,
-          tipo: "entrada" as const,
-          quantidade,
-          saldoResultante,
-          motivo: `Cancelamento/devolução da venda ${venda.codigo}`,
-          usuarioId: null,
-          origem: "cancelamento" as const,
-          vendaId: venda.id,
-        },
-      ],
-      { session: sessao, ordered: true },
+    await registrarMovimentacaoEstoque(
+      this.movimentacaoEstoqueModel,
+      {
+        produtoId: new Types.ObjectId(item.produtoId),
+        varianteId: item.varianteId,
+        tamanhoId,
+        tipo: "entrada",
+        quantidade,
+        saldoResultante,
+        motivo: `Cancelamento/devolução da venda ${venda.codigo}`,
+        usuarioId: null,
+        origem: "cancelamento",
+        vendaId: venda.id,
+        snapshot: snapshotDoLedger(produto, item.varianteId, tamanhoId),
+      },
+      sessao,
     );
   }
 
@@ -2315,21 +2351,6 @@ export class VendasService {
     return { vendedor: resultadoVendedor, cliente: "revertido" };
   }
 
-  private async registrarEvento(
-    vendaId: string | Types.ObjectId,
-    tipo: string,
-    usuarioId: string | null,
-    detalhes: Record<string, unknown>,
-    sessao?: ClientSession,
-  ): Promise<void> {
-    // Fase 60.4.3.4.15 (F04) — com `sessao`, o evento só existe se a operação for confirmada (nunca um evento de uma
-    // venda abortada); `create` com sessão exige a forma de lista.
-    if (sessao) {
-      await this.eventoModel.create([{ vendaId, tipo, usuarioId, detalhes }], { session: sessao, ordered: true });
-      return;
-    }
-    await this.eventoModel.create({ vendaId, tipo, usuarioId, detalhes });
-  }
 }
 
 /**
@@ -2364,4 +2385,34 @@ function exigirItensDistintosNaDevolucao(dto: Pick<CancelamentoDto, "tipo" | "it
     }
     vistos.add(item.itemId);
   }
+}
+
+/**
+ * Aquisições — rateia o desconto da VENDA entre os itens, proporcional ao subtotal, em centavos inteiros; o resíduo de
+ * arredondamento vai para o último item. `receitaLiquida` = subtotal − parcela do desconto (nunca negativa).
+ */
+export function ratearReceitaLiquida(itens: Pick<ItemVenda, "subtotal" | "receitaLiquida">[], descontoVenda: number): void {
+  const subtotaisC = itens.map((item) => Math.round(item.subtotal * 100));
+  const totalC = subtotaisC.reduce((soma, valor) => soma + valor, 0);
+  const descontoC = Math.round(descontoVenda * 100);
+  let distribuido = 0;
+  itens.forEach((item, indice) => {
+    const parcela =
+      indice === itens.length - 1 ? descontoC - distribuido : totalC > 0 ? Math.floor((descontoC * subtotaisC[indice]!) / totalC) : 0;
+    distribuido += parcela;
+    item.receitaLiquida = Math.max(0, subtotaisC[indice]! - parcela) / 100;
+  });
+}
+
+/** Variante mínima (cor + o tamanho vendido, saldo 0) a partir do snapshot do item — ids originais preservados. */
+function varianteDoSnapshot(item: ItemVenda): Record<string, unknown> {
+  return {
+    _id: new Types.ObjectId(item.varianteId!),
+    cor: item.cor!,
+    corNormalizada: normalizarCor(item.cor!),
+    codVariante: item.codVariante ?? formatarCodigoVariante(item.codProduto, item.cor!),
+    quantidadeVariante: 0,
+    midiaPrincipalId: null,
+    tamanhos: [{ _id: new Types.ObjectId(item.tamanhoId!), tamanho: normalizarTamanho(item.tamanho!), quantidade: 0 }],
+  };
 }

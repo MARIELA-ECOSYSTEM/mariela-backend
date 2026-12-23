@@ -14,70 +14,8 @@ import {
 } from "../vendas.constants.js";
 import { resumoRestauracao, type ResumoRestauracaoVenda } from "../restauracao-estoque.util.js";
 import { anotarParcelasSerializadas } from "../parcelas-fiado.js";
+import { CLASSIFICACOES_CUSTO, type ClassificacaoCusto } from "../../produtos/schemas/custo-produto.schema.js";
 
-export const ESTADOS_FOTO_SNAPSHOT = ["pendente", "gerada", "falhou"] as const;
-export type EstadoFotoSnapshot = (typeof ESTADOS_FOTO_SNAPSHOT)[number];
-
-/**
- * Fase 7.1 — CÓPIA REDUZIDA da foto da variante vendida (WebP, até 640×640), gravada no R2 em
- * `sales-snapshots/{vendaId}/{itemId}.webp`, fora da galeria: excluir ou trocar a foto do produto não a afeta.
- *
- * - `null` = não há cópia a fazer: item vendido sem foto, ou venda anterior à Fase 7.1 (sem migração).
- * - `pendente` = a venda foi registrada com a origem fixada (`origemChave`); a cópia ainda não existe (geração em
- *   andamento ou falha passageira, que a retentativa refaz).
- * - `gerada` = o arquivo EXISTE no R2 — só então `url`/`chave`/dimensões são preenchidos (nunca uma referência a
- *   arquivo que não foi gravado).
- * - `falhou` = definitivo (origem ausente ou ilegível, transformação impossível, tentativas esgotadas): a interface
- *   mantém o fallback.
- *
- * `origemChave` e `chave` são internos (não saem no JSON). A origem é a principal da variante NO MOMENTO da venda:
- * a retentativa nunca usa uma foto posterior nem a de outra variante.
- */
-@Schema({ _id: false })
-export class FotoSnapshotItem {
-  @Prop({ type: String, required: true, enum: ESTADOS_FOTO_SNAPSHOT })
-  estado!: EstadoFotoSnapshot;
-
-  @Prop({ type: String, default: null })
-  origemMidiaId!: string | null;
-
-  @Prop({ type: String, required: true })
-  origemChave!: string;
-
-  @Prop({ type: String, default: null })
-  chave!: string | null;
-
-  @Prop({ type: String, default: null })
-  url!: string | null;
-
-  @Prop({ type: Number, default: null })
-  largura!: number | null;
-
-  @Prop({ type: Number, default: null })
-  altura!: number | null;
-
-  /** Bytes do WebP gravado. */
-  @Prop({ type: Number, default: null })
-  tamanho!: number | null;
-
-  @Prop({ type: String, default: null })
-  contentType!: string | null;
-
-  @Prop({ type: Number, default: 0 })
-  tentativas!: number;
-
-  /** Código curto da última falha (`origem_ausente`, `transformacao`, `storage_indisponivel`...), nunca detalhe do provedor. */
-  @Prop({ type: String, default: null })
-  ultimoErro!: string | null;
-
-  @Prop({ type: Date, default: null })
-  geradaEm!: Date | null;
-
-  @Prop({ type: Date, required: true })
-  atualizadoEm!: Date;
-}
-export const FotoSnapshotItemSchema = SchemaFactory.createForClass(FotoSnapshotItem);
-aplicarSerializacaoPadrao(FotoSnapshotItemSchema, ["origemChave", "chave"]);
 
 /**
  * Item vendido — SNAPSHOT histórico: preços, nome e categoria são copiados no
@@ -110,13 +48,13 @@ export class ItemVenda {
   @Prop({ type: String, default: null })
   tamanho!: string | null;
 
-  /** URL da foto da galeria no momento da venda (Fase 7). Pode deixar de existir se a foto for excluída depois. */
+  /**
+   * URL da capa do produto no momento da venda (referência; o arquivo pode deixar de existir). Aquisições — a foto
+   * exibida no histórico é resolvida na LEITURA: capa atual do produto, ou a foto histórica depois da exclusão física.
+   * Não há mais cópia de foto por venda.
+   */
   @Prop({ type: String, default: null })
   foto!: string | null;
-
-  /** Fase 7.1 — cópia reduzida preservada da foto acima (ver `FotoSnapshotItem`). */
-  @Prop({ type: FotoSnapshotItemSchema, default: null })
-  fotoSnapshot!: FotoSnapshotItem | null;
 
   @Prop({ type: Number, required: true, min: 1 })
   quantidade!: number;
@@ -146,6 +84,34 @@ export class ItemVenda {
   /** Quantidade já devolvida deste item — nunca excede `quantidade`. */
   @Prop({ type: Number, default: 0 })
   quantidadeDevolvida!: number;
+
+  /**
+   * Aquisições — SNAPSHOT para relatórios e para reconstruir o cadastro numa devolução depois da exclusão física do
+   * produto. Vendas anteriores não têm estes campos (`null`).
+   */
+  @Prop({ type: String, default: null })
+  tamanhoId!: string | null;
+
+  /** Aquisição de origem do lote vendido (`null` = estoque de abertura). */
+  @Prop({ type: String, default: null })
+  aquisicaoId!: string | null;
+
+  @Prop({ type: String, default: null })
+  fornecedorId!: string | null;
+
+  /** Custo unitário do lote NO MOMENTO da venda (nunca recalculado; correções posteriores valem só para vendas novas). */
+  @Prop({ type: Number, default: null })
+  custoUnitario!: number | null;
+
+  @Prop({ type: String, enum: [...CLASSIFICACOES_CUSTO, null], default: null })
+  custoClassificacao!: ClassificacaoCusto | null;
+
+  /**
+   * Receita do item depois de TODOS os descontos: subtotal − parcela proporcional do desconto da venda (rateio em
+   * centavos; o resíduo vai para o último item). Base da receita por produto/aquisição nos relatórios.
+   */
+  @Prop({ type: Number, default: null })
+  receitaLiquida!: number | null;
 }
 export const ItemVendaSchema = SchemaFactory.createForClass(ItemVenda);
 aplicarSerializacaoPadrao(ItemVendaSchema);
@@ -309,7 +275,7 @@ export class EventoHistoricoVenda {
   @Prop({ type: String, required: true })
   descricao!: string;
 
-  /** Nome de exibição (vendedor ou "Backoffice") — narrativa da venda, não auditoria técnica (ver `eventos_venda`). */
+  /** Nome de exibição (vendedor ou "Backoffice") — narrativa da venda. */
   @Prop({ type: String, required: true })
   autor!: string;
 }
@@ -516,7 +482,10 @@ export function situacaoDosEfeitosPosteriores(
   return "concluidos";
 }
 
-/** Fase 22.6.2 — efeitos de um evento de cancelamento/devolução executados DEPOIS da gravação do evento. */
+/**
+ * Fase 22.6.2 — efeitos de um evento de cancelamento/devolução executados DEPOIS da gravação do evento. "auditoria" só
+ * existe em vendas gravadas antes da remoção da auditoria genérica (spec v3, seção 14): é lido e apenas retirado.
+ */
 export const EFEITOS_POS_CANCELAMENTO = ["caixa", "agregados", "auditoria"] as const;
 export type EfeitoPosCancelamento = (typeof EFEITOS_POS_CANCELAMENTO)[number];
 
@@ -538,7 +507,7 @@ export class EfeitoPendenteCancelamento {
   @Prop({ type: String, required: true })
   eventoId!: string;
 
-  /** Autor da operação original — usado no evento de auditoria (`eventos_venda.usuarioId`). */
+  /** Autor da operação original (registros antigos; não é mais usado). */
   @Prop({ type: String, default: null })
   usuarioId!: string | null;
 
@@ -769,6 +738,4 @@ VendaSchema.index({ dataVenda: 1 });
 VendaSchema.index({ vendedorId: 1 });
 VendaSchema.index({ clienteId: 1 });
 VendaSchema.index({ caixaId: 1 });
-// Fase 7.1 — retentativa das cópias de foto: índice PARCIAL, só com itens `pendente` (vazio quase sempre).
-VendaSchema.index({ "itens.fotoSnapshot.atualizadoEm": 1 }, { partialFilterExpression: { "itens.fotoSnapshot.estado": "pendente" } });
 VendaSchema.index({ idempotencyKey: 1 }, { unique: true, partialFilterExpression: { idempotencyKey: { $type: "string" } } });

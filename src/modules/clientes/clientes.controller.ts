@@ -1,7 +1,6 @@
 import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Post, Put, Query, Req, UseGuards } from "@nestjs/common";
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
 import type { Request } from "express";
-import { CurrentUser } from "../../common/decorators/current-user.decorator.js";
 import { Roles } from "../../common/decorators/roles.decorator.js";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard.js";
 import { RolesGuard } from "../../common/guards/roles.guard.js";
@@ -28,8 +27,8 @@ export class ClientesController {
 
   @Post()
   @ApiOperation({ summary: "Cadastra um cliente." })
-  async criar(@Body() dto: CriarClienteDto, @CurrentUser("sub") usuarioId: string) {
-    return { data: await this.clientesService.criar(dto, usuarioId) };
+  async criar(@Body() dto: CriarClienteDto) {
+    return { data: await this.clientesService.criar(dto) };
   }
 
   /**
@@ -76,15 +75,15 @@ export class ClientesController {
 
   @Put(":id")
   @ApiOperation({ summary: "Atualiza os dados do cliente (substituição completa)." })
-  async atualizar(@Param("id") id: string, @Body() dto: AtualizarClienteDto, @CurrentUser("sub") usuarioId: string) {
-    return { data: await this.clientesService.atualizar(id, dto, usuarioId) };
+  async atualizar(@Param("id") id: string, @Body() dto: AtualizarClienteDto) {
+    return { data: await this.clientesService.atualizar(id, dto) };
   }
 
   @Delete(":id")
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: "Remove o cliente (soft delete — o histórico é preservado)." })
-  async excluir(@Param("id") id: string, @CurrentUser("sub") usuarioId: string) {
-    await this.clientesService.excluir(id, usuarioId);
+  async excluir(@Param("id") id: string) {
+    await this.clientesService.excluir(id);
     return { data: { id } };
   }
 }

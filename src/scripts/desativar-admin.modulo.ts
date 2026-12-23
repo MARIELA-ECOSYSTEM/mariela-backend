@@ -3,7 +3,6 @@ import { MongooseModule } from "@nestjs/mongoose";
 import type { Connection } from "mongoose";
 import { DesativacaoAdminService } from "../modules/auth/desativacao-admin.service.js";
 import { RefreshTokensRepository } from "../modules/auth/refresh-tokens.repository.js";
-import { EventoAuth, EventoAuthSchema } from "../modules/auth/schemas/evento-auth.schema.js";
 import { RefreshToken, RefreshTokenSchema } from "../modules/auth/schemas/refresh-token.schema.js";
 import { Usuario, UsuarioSchema } from "../modules/auth/schemas/usuario.schema.js";
 import { UsuariosRepository } from "../modules/auth/usuarios.repository.js";
@@ -42,7 +41,6 @@ export class ComandoDesativarAdminModule {
         MongooseModule.forFeature([
           { name: Usuario.name, schema: UsuarioSchema },
           { name: RefreshToken.name, schema: RefreshTokenSchema },
-          { name: EventoAuth.name, schema: EventoAuthSchema },
         ]),
       ],
       providers: [DesativacaoAdminService, UsuariosRepository, RefreshTokensRepository],

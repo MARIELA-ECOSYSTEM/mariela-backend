@@ -39,7 +39,7 @@ function payloadProduto(sufixo: string, extra: Partial<CriarProdutoDto> = {}): C
   return {
     nome: `Produto Teste ${sufixo}`,
     categoria: "Vestidos",
-    precoCusto: 50,
+    
     precoVenda: 100,
     ehNovidade: false,
     ...extra,
@@ -81,21 +81,20 @@ describe("CampanhasService (integração — MongoDB real)", () => {
     await connection.collection("campanhas").deleteMany({});
     await connection.collection("produtos").deleteMany({});
     await connection.collection<Sequencia>("sequencias").deleteMany({ _id: { $in: ["campanha", "produto"] } });
-    await connection.collection("eventos_campanha").deleteMany({});
     await moduleRef.close();
   });
 
   describe("criação e código", () => {
     it("cria uma campanha com código sequencial gerado pelo backend e agregado zerado", async () => {
-      const campanha = await service.criar(payloadCampanha("A"), null);
+      const campanha = await service.criar(payloadCampanha("A"));
       expect(campanha.codigo).toMatch(/^CAM-\d{4}$/);
       expect(campanha.produtosVinculados).toBe(0);
       expect(campanha.ativo).toBe(true);
     });
 
     it("gera códigos distintos e sequenciais para campanhas sucessivas", async () => {
-      const primeiro = await service.criar(payloadCampanha("B1"), null);
-      const segundo = await service.criar(payloadCampanha("B2"), null);
+      const primeiro = await service.criar(payloadCampanha("B1"));
+      const segundo = await service.criar(payloadCampanha("B2"));
       const seqPrimeiro = Number(primeiro.codigo.split("-")[1]);
       const seqSegundo = Number(segundo.codigo.split("-")[1]);
       expect(seqSegundo).toBe(seqPrimeiro + 1);
@@ -103,30 +102,23 @@ describe("CampanhasService (integração — MongoDB real)", () => {
 
     it("rejeita fim anterior ao início", async () => {
       await expect(
-        service.criar(payloadCampanha("C", { inicio: "2026-06-01", fim: "2026-01-01" }), null),
+        service.criar(payloadCampanha("C", { inicio: "2026-06-01", fim: "2026-01-01" })),
       ).rejects.toThrow(ApiException);
     });
 
     it("descarta fotoDestaque quando destaque=false", async () => {
-      const campanha = await service.criar(payloadCampanha("D", { destaque: false, fotoDestaque: "https://x" }), null);
+      const campanha = await service.criar(payloadCampanha("D", { destaque: false, fotoDestaque: "https://x" }));
       expect(campanha.fotoDestaque).toBeNull();
     });
 
     it("preserva fotoDestaque quando destaque=true", async () => {
-      const campanha = await service.criar(payloadCampanha("E", { destaque: true, fotoDestaque: "https://x" }), null);
+      const campanha = await service.criar(payloadCampanha("E", { destaque: true, fotoDestaque: "https://x" }));
       expect(campanha.fotoDestaque).toBe("https://x");
     });
 
-    it("registra o evento campanha.criada com o usuário autenticado", async () => {
-      const campanha = await service.criar(payloadCampanha("F"), "usuario-teste-1");
-      const eventos = await connection.collection("eventos_campanha").find({ tipo: "campanha.criada" }).toArray();
-      expect(
-        eventos.some((item) => String(item["campanhaId"]) === campanha.id && item["usuarioId"] === "usuario-teste-1"),
-      ).toBe(true);
-    });
 
     it("nunca repete nem pula código sob criações concorrentes", async () => {
-      const chamadas = Array.from({ length: 15 }, (_, indice) => service.criar(payloadCampanha(`CONC-${indice}`), null));
+      const chamadas = Array.from({ length: 15 }, (_, indice) => service.criar(payloadCampanha(`CONC-${indice}`)));
       const campanhas = await Promise.all(chamadas);
       const codigos = new Set(campanhas.map((campanha) => campanha.codigo));
       expect(codigos.size).toBe(15);
@@ -135,7 +127,7 @@ describe("CampanhasService (integração — MongoDB real)", () => {
 
   describe("busca, listagem e paginação", () => {
     it("busca uma campanha pelo id", async () => {
-      const criada = await service.criar(payloadCampanha("G"), null);
+      const criada = await service.criar(payloadCampanha("G"));
       const encontrada = await service.obterPorId(criada.id);
       expect(encontrada.codigo).toBe(criada.codigo);
     });
@@ -146,7 +138,7 @@ describe("CampanhasService (integração — MongoDB real)", () => {
 
     it("busca por nome e descrição", async () => {
       const prefixo = `Busca${Date.now()}`;
-      await service.criar(payloadCampanha("H", { nome: prefixo, descricao: "Ação de verão" }), null);
+      await service.criar(payloadCampanha("H", { nome: prefixo, descricao: "Ação de verão" }));
       const porNome = await service.listar(queryPadrao({ busca: prefixo }));
       const porDescricao = await service.listar(queryPadrao({ busca: "Ação de verão" }));
       expect(porNome.data).toHaveLength(1);
@@ -156,7 +148,7 @@ describe("CampanhasService (integração — MongoDB real)", () => {
     it("pagina corretamente quando há mais registros que o limite", async () => {
       const prefixo = `Pag${Date.now()}`;
       await Promise.all(
-        Array.from({ length: 5 }, (_, indice) => service.criar(payloadCampanha(`${prefixo}-${indice}`, { nome: `${prefixo} ${indice}` }), null)),
+        Array.from({ length: 5 }, (_, indice) => service.criar(payloadCampanha(`${prefixo}-${indice}`, { nome: `${prefixo} ${indice}` }))),
       );
       const primeiraPagina = await service.listar(queryPadrao({ busca: prefixo, limit: 2, page: 1 }));
       const segundaPagina = await service.listar(queryPadrao({ busca: prefixo, limit: 2, page: 2 }));
@@ -169,8 +161,8 @@ describe("CampanhasService (integração — MongoDB real)", () => {
 
     it("ordena por nome (asc/desc)", async () => {
       const prefixo = `Ord${Date.now()}`;
-      await service.criar(payloadCampanha("Z", { nome: `${prefixo} Zulu` }), null);
-      await service.criar(payloadCampanha("A", { nome: `${prefixo} Alfa` }), null);
+      await service.criar(payloadCampanha("Z", { nome: `${prefixo} Zulu` }));
+      await service.criar(payloadCampanha("A", { nome: `${prefixo} Alfa` }));
       const asc = await service.listar(queryPadrao({ busca: prefixo, ordenarPor: "nome", ordem: "asc" }));
       const desc = await service.listar(queryPadrao({ busca: prefixo, ordenarPor: "nome", ordem: "desc" }));
       expect(asc.data[0]?.nome).toContain("Alfa");
@@ -181,8 +173,8 @@ describe("CampanhasService (integração — MongoDB real)", () => {
   describe("situação derivada (facetas)", () => {
     it("filtro situacao=inativa retorna campanhas com ativo=false", async () => {
       const prefixo = `Sit${Date.now()}`;
-      await service.criar(payloadCampanha("SIT1", { nome: `${prefixo} 1`, ativo: false }), null);
-      await service.criar(payloadCampanha("SIT2", { nome: `${prefixo} 2`, ativo: true }), null);
+      await service.criar(payloadCampanha("SIT1", { nome: `${prefixo} 1`, ativo: false }));
+      await service.criar(payloadCampanha("SIT2", { nome: `${prefixo} 2`, ativo: true }));
 
       const inativas = await service.listar(queryPadrao({ busca: prefixo, situacao: ["inativa"] }));
       expect(inativas.data).toHaveLength(1);
@@ -193,7 +185,7 @@ describe("CampanhasService (integração — MongoDB real)", () => {
       const prefixo = `Agenda${Date.now()}`;
       const futuro = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
       const futuroFim = new Date(Date.now() + 60 * 86_400_000).toISOString().slice(0, 10);
-      await service.criar(payloadCampanha("AG1", { nome: prefixo, inicio: futuro, fim: futuroFim, ativo: true }), null);
+      await service.criar(payloadCampanha("AG1", { nome: prefixo, inicio: futuro, fim: futuroFim, ativo: true }));
 
       const agendadas = await service.listar(queryPadrao({ busca: prefixo, situacao: ["agendada"] }));
       expect(agendadas.data).toHaveLength(1);
@@ -202,10 +194,10 @@ describe("CampanhasService (integração — MongoDB real)", () => {
 
   describe("agregado de produtos vinculados", () => {
     it("produtosVinculados reflete os produtos ATIVOS vinculados", async () => {
-      const campanha = await service.criar(payloadCampanha("AGG"), null);
-      await produtosService.criar(payloadProduto("AGG-1", { campanhaId: campanha.id }), null);
-      await produtosService.criar(payloadProduto("AGG-2", { campanhaId: campanha.id }), null);
-      await produtosService.criar(payloadProduto("AGG-3"), null); // sem campanha — não deve contar
+      const campanha = await service.criar(payloadCampanha("AGG"));
+      await produtosService.criar(payloadProduto("AGG-1", { campanhaId: campanha.id }));
+      await produtosService.criar(payloadProduto("AGG-2", { campanhaId: campanha.id }));
+      await produtosService.criar(payloadProduto("AGG-3")); // sem campanha — não deve contar
 
       const atualizada = await service.obterPorId(campanha.id);
       expect(atualizada.produtosVinculados).toBe(2);
@@ -213,9 +205,9 @@ describe("CampanhasService (integração — MongoDB real)", () => {
 
     it("filtro produtos=sem só retorna campanhas sem produtos vinculados", async () => {
       const prefixo = `FiltroProd${Date.now()}`;
-      const comProduto = await service.criar(payloadCampanha("FP1", { nome: `${prefixo} Com` }), null);
-      await service.criar(payloadCampanha("FP2", { nome: `${prefixo} Sem` }), null);
-      await produtosService.criar(payloadProduto("FP-produto", { campanhaId: comProduto.id }), null);
+      const comProduto = await service.criar(payloadCampanha("FP1", { nome: `${prefixo} Com` }));
+      await service.criar(payloadCampanha("FP2", { nome: `${prefixo} Sem` }));
+      await produtosService.criar(payloadProduto("FP-produto", { campanhaId: comProduto.id }));
 
       const semProdutos = await service.listar(queryPadrao({ busca: prefixo, produtos: ["sem"] }));
       expect(semProdutos.data).toHaveLength(1);
@@ -224,9 +216,9 @@ describe("CampanhasService (integração — MongoDB real)", () => {
 
     it("facets do grupo destaque contam sobre o conjunto completo, não a página", async () => {
       const prefixo = `FacetCam${Date.now()}`;
-      await service.criar(payloadCampanha("FC1", { nome: `${prefixo} 1`, destaque: true }), null);
-      await service.criar(payloadCampanha("FC2", { nome: `${prefixo} 2` }), null);
-      await service.criar(payloadCampanha("FC3", { nome: `${prefixo} 3` }), null);
+      await service.criar(payloadCampanha("FC1", { nome: `${prefixo} 1`, destaque: true }));
+      await service.criar(payloadCampanha("FC2", { nome: `${prefixo} 2` }));
+      await service.criar(payloadCampanha("FC3", { nome: `${prefixo} 3` }));
 
       const resultado = await service.listar(queryPadrao({ busca: prefixo, limit: 1 }));
       expect(resultado.data).toHaveLength(1);
@@ -240,31 +232,31 @@ describe("CampanhasService (integração — MongoDB real)", () => {
 
   describe("atualização e status", () => {
     it("atualiza os dados da campanha", async () => {
-      const criada = await service.criar(payloadCampanha("I"), null);
-      const atualizada = await service.atualizar(criada.id, payloadCampanha("I", { nome: "Nome Atualizado" }), null);
+      const criada = await service.criar(payloadCampanha("I"));
+      const atualizada = await service.atualizar(criada.id, payloadCampanha("I", { nome: "Nome Atualizado" }));
       expect(atualizada.nome).toBe("Nome Atualizado");
     });
 
     it("rejeita atualização com fim anterior ao início", async () => {
-      const criada = await service.criar(payloadCampanha("J"), null);
+      const criada = await service.criar(payloadCampanha("J"));
       await expect(
-        service.atualizar(criada.id, payloadCampanha("J", { inicio: "2026-06-01", fim: "2026-01-01" }), null),
+        service.atualizar(criada.id, payloadCampanha("J", { inicio: "2026-06-01", fim: "2026-01-01" })),
       ).rejects.toThrow(ApiException);
     });
 
     it("alterarStatus ativa/inativa a campanha", async () => {
-      const criada = await service.criar(payloadCampanha("K", { ativo: true }), null);
-      const inativada = await service.alterarStatus(criada.id, { ativo: false }, null);
+      const criada = await service.criar(payloadCampanha("K", { ativo: true }));
+      const inativada = await service.alterarStatus(criada.id, { ativo: false });
       expect(inativada.ativo).toBe(false);
-      const reativada = await service.alterarStatus(criada.id, { ativo: true }, null);
+      const reativada = await service.alterarStatus(criada.id, { ativo: true });
       expect(reativada.ativo).toBe(true);
     });
   });
 
   describe("exclusão (soft delete e bloqueio por vínculo)", () => {
     it("some da listagem/detalhe após excluída, mas o documento continua no banco", async () => {
-      const criada = await service.criar(payloadCampanha("L"), null);
-      await service.excluir(criada.id, null);
+      const criada = await service.criar(payloadCampanha("L"));
+      await service.excluir(criada.id);
       await expect(service.obterPorId(criada.id)).rejects.toThrow(ApiException);
 
       const bruto = await connection.collection("campanhas").findOne({ codigo: criada.codigo });
@@ -272,16 +264,16 @@ describe("CampanhasService (integração — MongoDB real)", () => {
     });
 
     it("não reaproveita o código de uma campanha excluída", async () => {
-      const excluida = await service.criar(payloadCampanha("M1"), null);
-      await service.excluir(excluida.id, null);
-      const nova = await service.criar(payloadCampanha("M2"), null);
+      const excluida = await service.criar(payloadCampanha("M1"));
+      await service.excluir(excluida.id);
+      const nova = await service.criar(payloadCampanha("M2"));
       expect(nova.codigo).not.toBe(excluida.codigo);
     });
 
     it("bloqueia a exclusão quando há produtos ativos vinculados", async () => {
-      const campanha = await service.criar(payloadCampanha("N"), null);
-      await produtosService.criar(payloadProduto("N-produto", { campanhaId: campanha.id }), null);
-      await expect(service.excluir(campanha.id, null)).rejects.toThrow(ApiException);
+      const campanha = await service.criar(payloadCampanha("N"));
+      await produtosService.criar(payloadProduto("N-produto", { campanhaId: campanha.id }));
+      await expect(service.excluir(campanha.id)).rejects.toThrow(ApiException);
 
       const bruto = await connection.collection("campanhas").findOne({ codigo: campanha.codigo });
       expect(bruto?.["excluidoEm"]).toBeNull();
@@ -290,10 +282,10 @@ describe("CampanhasService (integração — MongoDB real)", () => {
 
   describe("produtos vinculados (detalhe)", () => {
     it("lista os produtos atualmente vinculados", async () => {
-      const campanha = await service.criar(payloadCampanha("O"), null);
-      await produtosService.criar(payloadProduto("O-1", { campanhaId: campanha.id }), null);
-      await produtosService.criar(payloadProduto("O-2", { campanhaId: campanha.id }), null);
-      await produtosService.criar(payloadProduto("O-outro"), null);
+      const campanha = await service.criar(payloadCampanha("O"));
+      await produtosService.criar(payloadProduto("O-1", { campanhaId: campanha.id }));
+      await produtosService.criar(payloadProduto("O-2", { campanhaId: campanha.id }));
+      await produtosService.criar(payloadProduto("O-outro"));
 
       const produtos = await service.listarProdutos(campanha.id);
       expect(produtos).toHaveLength(2);
@@ -308,7 +300,7 @@ describe("CampanhasService (integração — MongoDB real)", () => {
     it("devolve todas as campanhas ativas, sem truncar por um limite padrão", async () => {
       const prefixo = `Full${Date.now()}`;
       await Promise.all(
-        Array.from({ length: 25 }, (_, indice) => service.criar(payloadCampanha(`${prefixo}-${indice}`, { nome: `${prefixo} ${indice}` }), null)),
+        Array.from({ length: 25 }, (_, indice) => service.criar(payloadCampanha(`${prefixo}-${indice}`, { nome: `${prefixo} ${indice}` }))),
       );
       const todas = await service.listarTodosAtivos();
       const doPrefixo = todas.filter((campanha) => campanha.nome.startsWith(prefixo));
@@ -316,9 +308,9 @@ describe("CampanhasService (integração — MongoDB real)", () => {
     });
 
     it("nunca inclui campanhas excluídas (soft delete)", async () => {
-      const ativa = await service.criar(payloadCampanha("VisTodas"), null);
-      const excluida = await service.criar(payloadCampanha("InvTodas"), null);
-      await service.excluir(excluida.id, null);
+      const ativa = await service.criar(payloadCampanha("VisTodas"));
+      const excluida = await service.criar(payloadCampanha("InvTodas"));
+      await service.excluir(excluida.id);
 
       const todas = await service.listarTodosAtivos();
       const ids = todas.map((campanha) => campanha.id);
@@ -327,9 +319,9 @@ describe("CampanhasService (integração — MongoDB real)", () => {
     });
 
     it("calcula produtosVinculados exatamente como listar()", async () => {
-      const campanha = await service.criar(payloadCampanha("AgrTodas"), null);
-      await produtosService.criar(payloadProduto("AgrTodas-1", { campanhaId: campanha.id }), null);
-      await produtosService.criar(payloadProduto("AgrTodas-2", { campanhaId: campanha.id }), null);
+      const campanha = await service.criar(payloadCampanha("AgrTodas"));
+      await produtosService.criar(payloadProduto("AgrTodas-1", { campanhaId: campanha.id }));
+      await produtosService.criar(payloadProduto("AgrTodas-2", { campanhaId: campanha.id }));
 
       const todas = await service.listarTodosAtivos();
       const encontrada = todas.find((item) => item.id === campanha.id)!;
@@ -338,7 +330,7 @@ describe("CampanhasService (integração — MongoDB real)", () => {
 
     it("é estável sob execuções repetidas (mesmo resultado toda vez)", async () => {
       const prefixo = `Estavel${Date.now()}`;
-      await service.criar(payloadCampanha("Estavel1", { nome: prefixo }), null);
+      await service.criar(payloadCampanha("Estavel1", { nome: prefixo }));
 
       const resultados = await Promise.all(Array.from({ length: 5 }, () => service.listarTodosAtivos()));
       const contagens = resultados.map((todas) => todas.filter((campanha) => campanha.nome === prefixo).length);
@@ -365,18 +357,17 @@ describe("CampanhasService (integração — MongoDB real)", () => {
       return executarComConflitosDeVersao(
         repositorio,
         conflitos,
-        () => service.alterarStatus(id, { ativo: false }, null),
-        (indice) => service.atualizar(id, payloadCampanha(sufixo, { descricao: `Concorrente ${indice + 1}` }), null),
+        () => service.alterarStatus(id, { ativo: false }),
+        (indice) => service.atualizar(id, payloadCampanha(sufixo, { descricao: `Concorrente ${indice + 1}` })),
       );
     }
 
     async function removerFixture(id: string) {
       await connection.collection("campanhas").deleteOne({ _id: new Types.ObjectId(id) });
-      await connection.collection("eventos_campanha").deleteMany({ campanhaId: { $in: [id, new Types.ObjectId(id)] } });
     }
 
     it("A. 1 conflito e depois sucesso: exatamente 2 tentativas, alteração persistida sobre o estado novo", async () => {
-      const { id } = await service.criar(payloadCampanha("Conflito A"), null);
+      const { id } = await service.criar(payloadCampanha("Conflito A"));
       try {
         const { resultado, tentativas } = await inativarComConflitos(id, "Conflito A", 1);
         expect(resultado.ok).toBe(true);
@@ -390,7 +381,7 @@ describe("CampanhasService (integração — MongoDB real)", () => {
     });
 
     it("B. 3 conflitos: 409 CONFLICT com a mensagem do domínio, 3 tentativas, nada da operação gravado", async () => {
-      const { id } = await service.criar(payloadCampanha("Conflito B"), null);
+      const { id } = await service.criar(payloadCampanha("Conflito B"));
       try {
         const { resultado, tentativas } = await inativarComConflitos(id, "Conflito B", 3);
         expect(resultado.ok).toBe(false);
@@ -409,7 +400,7 @@ describe("CampanhasService (integração — MongoDB real)", () => {
     });
 
     it("C. erro de validação do schema no save() não vira 409 nem é retentado", async () => {
-      const { id } = await service.criar(payloadCampanha("Conflito C"), null);
+      const { id } = await service.criar(payloadCampanha("Conflito C"));
       try {
         const { resultado, tentativas } = await executarComConflitosDeVersao(
           repositorio,

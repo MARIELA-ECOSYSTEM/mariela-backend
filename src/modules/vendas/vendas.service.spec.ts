@@ -72,18 +72,12 @@ describe("VendasService (integração — MongoDB real)", () => {
 
   afterAll(async () => {
     await connection.collection("vendas").deleteMany({});
-    await connection.collection("eventos_venda").deleteMany({});
     await connection.collection("produtos").deleteMany({});
-    await connection.collection("eventos_produto").deleteMany({});
     await connection.collection("vendedores").deleteMany({});
-    await connection.collection("eventos_vendedor").deleteMany({});
     await connection.collection("clientes").deleteMany({});
-    await connection.collection("eventos_cliente").deleteMany({});
     await connection.collection("caixas").deleteMany({});
     await connection.collection("movimentos_caixa").deleteMany({});
-    await connection.collection("eventos_caixa").deleteMany({});
     await connection.collection("adquirentes").deleteMany({});
-    await connection.collection("eventos_adquirente").deleteMany({});
     await connection.collection<Sequencia>("sequencias").deleteMany({ _id: { $in: ["venda", "produto", "vendedor", "cliente", "caixa"] } });
     await moduleRef.close();
   });
@@ -91,10 +85,9 @@ describe("VendasService (integração — MongoDB real)", () => {
   async function criarProdutoComEstoque(precoVenda: number, quantidade: number, extra: Partial<CriarProdutoDto> = {}) {
     const s = sufixo();
     const produto = await produtosService.criar(
-      { nome: `Produto Venda ${s}`, categoria: "Vestidos", precoCusto: precoVenda / 2, precoVenda, ehNovidade: false, ...extra },
-      null,
+      { nome: `Produto Venda ${s}`, categoria: "Vestidos", precoVenda, ehNovidade: false, ...extra },
     );
-    const variante = await produtosService.adicionarVariante(produto.id, { cor: "Azul" }, null);
+    const variante = await produtosService.adicionarVariante(produto.id, { cor: "Azul" });
     const varianteId = String(variante._id);
     const { tamanhoId } = await produtosService.ajustarQuantidadeTamanho(produto.id, varianteId, {
       tamanho: "M",
@@ -109,7 +102,7 @@ describe("VendasService (integração — MongoDB real)", () => {
    * "produto excluído depois da venda", o saldo que sobrou é zerado antes (pela mesma porta usada pela fixture acima)
    * e só então o produto é excluído — exatamente o que a operação real precisa fazer.
    */
-  async function zerarEstoqueEExcluir(produto: { produtoId: string; varianteId: string; tamanhoId: string }) {
+  async function zerarEstoqueERemoverVariante(produto: { produtoId: string; varianteId: string; tamanhoId: string }) {
     const atual = await produtosService.obterPorId(produto.produtoId);
     const saldo = atual.variantes.id(produto.varianteId)?.tamanhos.id(produto.tamanhoId)?.quantidade ?? 0;
     if (saldo > 0) {
@@ -119,23 +112,25 @@ describe("VendasService (integração — MongoDB real)", () => {
         exigirExistente: true,
       });
     }
-    await produtosService.excluir(produto.produtoId, null);
+    // Aquisições — um produto EXCLUÍDO agora é reconstruído na devolução; a "referência ausente" que estes testes
+    // precisam é a de uma variante removida de um produto normal (continua indo para intervenção).
+    await produtosService.removerVariante(produto.produtoId, produto.varianteId);
   }
 
   async function criarVendedor(ativo = true) {
     const s = sufixo();
     const dto: CriarVendedorDto = { nome: `Vendedor Venda ${s}`, telefone: `1197${String(contador).padStart(6, "0")}`, ativo, senha: "senha123" };
-    return vendedoresService.criar(dto, null);
+    return vendedoresService.criar(dto);
   }
 
   async function criarCliente() {
     const s = sufixo();
     const dto: CriarClienteDto = { nome: `Cliente Venda ${s}`, telefone: `8390${String(contador).padStart(6, "0")}` };
-    return clientesService.criar(dto, null);
+    return clientesService.criar(dto);
   }
 
   async function abrirCaixa() {
-    return caixasService.abrir({ valorInicial: 1000, observacao: "" }, null);
+    return caixasService.abrir({ valorInicial: 1000, observacao: "" });
   }
 
   /**
@@ -146,12 +141,12 @@ describe("VendasService (integração — MongoDB real)", () => {
   async function fecharConferindoSaldo(caixaId: string, saldoTotalEsperado: number) {
     const { resumo } = await caixasService.obterDetalhe(caixaId);
     expect(resumo.saldoEsperado).toBe(saldoTotalEsperado);
-    await caixasService.fechar(caixaId, { valorInformado: resumo.dinheiroEsperado }, null);
+    await caixasService.fechar(caixaId, { valorInformado: resumo.dinheiroEsperado });
   }
 
   async function criarAdquirente(extra: Partial<CriarAdquirenteDto> = {}) {
     const s = sufixo();
-    return adquirentesService.criar({ nome: `Adquirente Venda ${s}`, ...extra }, null);
+    return adquirentesService.criar({ nome: `Adquirente Venda ${s}`, ...extra });
   }
 
   function queryPadrao(extra: Partial<ListarVendasQueryDto> = {}): ListarVendasQueryDto {
@@ -329,7 +324,7 @@ describe("VendasService (integração — MongoDB real)", () => {
 
     it("preço praticado usa a promoção quando ativa (preço vigente, não o de tabela)", async () => {
       const produto = await criarProdutoComEstoque(200, 5);
-      await produtosService.definirPromocao(produto.produtoId, { ehPromocao: true, precoPromocional: 150 }, null);
+      await produtosService.definirPromocao(produto.produtoId, { ehPromocao: true, precoPromocional: 150 });
       const vendedor = await criarVendedor();
       const caixa = await abrirCaixa();
 
@@ -572,7 +567,7 @@ describe("VendasService (integração — MongoDB real)", () => {
 
     it("desconto por item sobre produto em promoção incide sobre o preço PRATICADO, nunca sobre o de tabela", async () => {
       const produto = await criarProdutoComEstoque(100, 5);
-      await produtosService.definirPromocao(produto.produtoId, { ehPromocao: true, precoPromocional: 80 }, null);
+      await produtosService.definirPromocao(produto.produtoId, { ehPromocao: true, precoPromocional: 80 });
       const vendedor = await criarVendedor();
       const cliente = await criarCliente();
       const caixa = await abrirCaixa();
@@ -1925,7 +1920,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       expect(venda.pagamentos[0]?.tarifaAplicada?.percentual).toBe(5);
 
       // Muda a tabela do adquirente DEPOIS da venda já criada.
-      await adquirentesService.atualizar(adquirente.id, { tabelaTarifas: [{ modalidade: "credito", parcelas: 6, percentual: 7 }] }, null);
+      await adquirentesService.atualizar(adquirente.id, { tabelaTarifas: [{ modalidade: "credito", parcelas: 6, percentual: 7 }] });
 
       const vendaRecarregada = await service.obterPorId(venda.id);
       expect(vendaRecarregada.pagamentos[0]?.tarifaAplicada?.percentual).toBe(5); // continua 5%, nunca 7%
@@ -2604,7 +2599,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       expect(venda.status).toBe("em_pagamento");
       const parcelaId = String(venda.parcelas[0]!._id);
 
-      const atualizada = await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "PIX" }, "admin-teste");
+      const atualizada = await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "PIX" });
       expect(atualizada.status).toBe("concluida");
       expect(atualizada.valorPendente).toBe(0);
       expect(atualizada.parcelas.filter((parcela) => parcela.pagoEm).length).toBe(1);
@@ -2634,8 +2629,8 @@ describe("VendasService (integração — MongoDB real)", () => {
         null,
       );
       const parcelaId = String(venda.parcelas[0]!._id);
-      await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO" }, null);
-      await expect(service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO" }, null)).rejects.toThrow(ApiException);
+      await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO" });
+      await expect(service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO" })).rejects.toThrow(ApiException);
       await fecharConferindoSaldo(caixa.id, 1300);
     });
 
@@ -2654,7 +2649,7 @@ describe("VendasService (integração — MongoDB real)", () => {
         },
         null,
       );
-      await expect(service.baixarParcela(venda.id, "65f1a2b3c4d5e6f7a8b9c0d1", { formaPagamento: "DINHEIRO" }, null)).rejects.toThrow(ApiException);
+      await expect(service.baixarParcela(venda.id, "65f1a2b3c4d5e6f7a8b9c0d1", { formaPagamento: "DINHEIRO" })).rejects.toThrow(ApiException);
       await fecharConferindoSaldo(caixa.id, 1100);
     });
   });
@@ -3438,7 +3433,7 @@ describe("VendasService (integração — MongoDB real)", () => {
 
     it("B. recebimento parcial reduz o pendente e mantém EM_PAGAMENTO", async () => {
       const { venda, caixa } = await venderFiado(1000, 500);
-      const atualizada = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 250 }, null);
+      const atualizada = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 250 });
       expect(atualizada.valorPago).toBe(750);
       expect(atualizada.valorPendente).toBe(250);
       expect(atualizada.status).toBe("em_pagamento");
@@ -3447,8 +3442,8 @@ describe("VendasService (integração — MongoDB real)", () => {
 
     it("C. segundo recebimento continua reduzindo o pendente corretamente", async () => {
       const { venda, caixa } = await venderFiado(1000, 500);
-      await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 250 }, null);
-      const depoisDoSegundo = await service.receberPagamento(venda.id, { forma: "PIX", valor: 150 }, null);
+      await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 250 });
+      const depoisDoSegundo = await service.receberPagamento(venda.id, { forma: "PIX", valor: 150 });
       expect(depoisDoSegundo.valorPago).toBe(900);
       expect(depoisDoSegundo.valorPendente).toBe(100);
       expect(depoisDoSegundo.status).toBe("em_pagamento");
@@ -3457,7 +3452,7 @@ describe("VendasService (integração — MongoDB real)", () => {
 
     it("D. recebimento que quita exatamente o saldo conclui a venda", async () => {
       const { venda, caixa } = await venderFiado(1000, 600);
-      const quitada = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 400 }, null);
+      const quitada = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 400 });
       expect(quitada.valorPago).toBe(1000);
       expect(quitada.valorPendente).toBe(0);
       expect(quitada.status).toBe("concluida");
@@ -3469,7 +3464,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       const pagamentosAntes = venda.pagamentos.length;
       const movimentosAntes = await movimentosDaVenda(venda.id);
 
-      await expect(service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 301 }, null)).rejects.toThrow(ApiException);
+      await expect(service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 301 })).rejects.toThrow(ApiException);
 
       const recarregada = await service.obterPorId(venda.id);
       expect(recarregada.valorPago).toBe(700);
@@ -3490,7 +3485,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       expect(venda.status).toBe("concluida");
       const movimentosAntes = await movimentosDaVenda(venda.id);
 
-      await expect(service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 10 }, null)).rejects.toThrow(ApiException);
+      await expect(service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 10 })).rejects.toThrow(ApiException);
 
       const movimentosDepois = await movimentosDaVenda(venda.id);
       expect(movimentosDepois).toHaveLength(movimentosAntes.length);
@@ -3501,13 +3496,13 @@ describe("VendasService (integração — MongoDB real)", () => {
       const { venda, caixa } = await venderFiado(1000, 500);
       await service.cancelar(venda.id, { tipo: "integral", motivo: "Teste 10.8" }, null);
 
-      await expect(service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 100 }, null)).rejects.toThrow(ApiException);
+      await expect(service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 100 })).rejects.toThrow(ApiException);
       await fecharConferindoSaldo(caixa.id, 1000);
     });
 
     it("H. recebimento em dinheiro não exige adquirente e tarifaAplicada é null", async () => {
       const { venda, caixa } = await venderFiado(1000, 500);
-      const atualizada = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 200 }, null);
+      const atualizada = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 200 });
       const recebido = atualizada.pagamentos[atualizada.pagamentos.length - 1]!;
       expect(recebido.tarifaAplicada).toBeNull();
       expect(recebido.modalidade).toBe("dinheiro");
@@ -3516,7 +3511,7 @@ describe("VendasService (integração — MongoDB real)", () => {
 
     it("I. recebimento em PIX não exige adquirente e tarifaAplicada é null", async () => {
       const { venda, caixa } = await venderFiado(1000, 500);
-      const atualizada = await service.receberPagamento(venda.id, { forma: "PIX", valor: 200 }, null);
+      const atualizada = await service.receberPagamento(venda.id, { forma: "PIX", valor: 200 });
       const recebido = atualizada.pagamentos[atualizada.pagamentos.length - 1]!;
       expect(recebido.tarifaAplicada).toBeNull();
       await fecharConferindoSaldo(caixa.id, 1700);
@@ -3528,7 +3523,6 @@ describe("VendasService (integração — MongoDB real)", () => {
       const atualizada = await service.receberPagamento(
         venda.id,
         { forma: "CARTAO_DE_DEBITO", adquirenteId: adquirente.id, valor: 500 },
-        null,
       );
       const recebido = atualizada.pagamentos[atualizada.pagamentos.length - 1]!;
       expect(recebido.tarifaAplicada?.valorTarifa).toBe(9.95);
@@ -3542,7 +3536,6 @@ describe("VendasService (integração — MongoDB real)", () => {
       const atualizada = await service.receberPagamento(
         venda.id,
         { forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 3, valor: 500 },
-        null,
       );
       const recebido = atualizada.pagamentos[atualizada.pagamentos.length - 1]!;
       expect(recebido.tarifaAplicada?.parcelas).toBe(3);
@@ -3556,7 +3549,6 @@ describe("VendasService (integração — MongoDB real)", () => {
       const atualizada = await service.receberPagamento(
         venda.id,
         { forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 1, valor: 400 },
-        null,
       );
       const recebido = atualizada.pagamentos[atualizada.pagamentos.length - 1]!;
       expect(recebido.tarifaAplicada?.valorBruto).toBe(400); // nunca 1000
@@ -3570,7 +3562,6 @@ describe("VendasService (integração — MongoDB real)", () => {
       const atualizada = await service.receberPagamento(
         venda.id,
         { forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 1, valor: 400 },
-        null,
       );
       expect(atualizada.valorPago).toBe(1000); // 600 + 400 (bruto), nunca 600 + 360
       await fecharConferindoSaldo(caixa.id, 2000);
@@ -3582,7 +3573,6 @@ describe("VendasService (integração — MongoDB real)", () => {
       const atualizada = await service.receberPagamento(
         venda.id,
         { forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 1, valor: 400 },
-        null,
       );
       // pago = 300 + 400 = 700 (bruto); pendente = 1000 - 700 = 300, nunca 1000 - (300+360)=340.
       expect(atualizada.valorPago).toBe(700);
@@ -3593,7 +3583,7 @@ describe("VendasService (integração — MongoDB real)", () => {
     it("O. o movimento de Caixa do recebimento usa o valor BRUTO, nunca o líquido pós-tarifa", async () => {
       const adquirente = await criarAdquirente({ tabelaTarifas: [{ modalidade: "credito", parcelas: 1, percentual: 3.49 }] });
       const { venda, caixa } = await venderFiado(1000, 900);
-      await service.receberPagamento(venda.id, { forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 1, valor: 100 }, null);
+      await service.receberPagamento(venda.id, { forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 1, valor: 100 });
 
       const movimentos = await movimentosDaVenda(venda.id);
       // Etapa 18.2 — o movimento do recebimento posterior é `tipo: "venda"`
@@ -3606,9 +3596,9 @@ describe("VendasService (integração — MongoDB real)", () => {
 
     it("P. múltiplos recebimentos sucessivos convergem corretamente para a quitação", async () => {
       const { venda, caixa } = await venderFiado(1000, 100);
-      await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 300 }, null);
-      await service.receberPagamento(venda.id, { forma: "PIX", valor: 300 }, null);
-      const final = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 300 }, null);
+      await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 300 });
+      await service.receberPagamento(venda.id, { forma: "PIX", valor: 300 });
+      const final = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 300 });
       expect(final.valorPago).toBe(1000);
       expect(final.valorPendente).toBe(0);
       expect(final.status).toBe("concluida");
@@ -3617,8 +3607,8 @@ describe("VendasService (integração — MongoDB real)", () => {
 
     it("Q. histórico preserva cada recebimento individualmente identificável (nunca agregado em um só)", async () => {
       const { venda, caixa } = await venderFiado(1000, 100);
-      await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 300 }, null);
-      const final = await service.receberPagamento(venda.id, { forma: "PIX", valor: 600 }, null);
+      await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 300 });
+      const final = await service.receberPagamento(venda.id, { forma: "PIX", valor: 600 });
 
       expect(final.pagamentos).toHaveLength(3); // criação + 2 recebimentos
       expect(final.pagamentos[0]?.valor).toBe(100);
@@ -3636,8 +3626,8 @@ describe("VendasService (integração — MongoDB real)", () => {
       const { venda, caixa } = await venderFiado(1000, 500);
       const chave = `recebimento-idem-${Date.now()}`;
 
-      const primeira = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 200, idempotencyKey: chave }, null);
-      const segunda = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 200, idempotencyKey: chave }, null);
+      const primeira = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 200, idempotencyKey: chave });
+      const segunda = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 200, idempotencyKey: chave });
 
       expect(primeira.valorPago).toBe(700);
       expect(segunda.valorPago).toBe(700); // não virou 900
@@ -3656,7 +3646,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       const { venda, caixa } = await venderFiado(1000, 500);
       const chave = `recebimento-retry-${Date.now()}`;
 
-      const primeira = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 200, idempotencyKey: chave }, null);
+      const primeira = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 200, idempotencyKey: chave });
       const movimentosOriginais = await movimentosDaVenda(primeira.id);
       const doRecebimentoOriginal = movimentosOriginais.find((m) => m["idempotencyKey"] === `${venda.id}:recebimento:${chave}`)!;
       expect(doRecebimentoOriginal).toBeDefined();
@@ -3664,7 +3654,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       // Simula "processo morreu depois de salvar a venda, antes de lançar o caixa".
       await connection.collection("movimentos_caixa").deleteOne({ _id: doRecebimentoOriginal["_id"] });
 
-      const retry = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 200, idempotencyKey: chave }, null);
+      const retry = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 200, idempotencyKey: chave });
       expect(retry.valorPago).toBe(700); // não recontou
 
       const movimentosFinais = await movimentosDaVenda(retry.id);
@@ -3677,8 +3667,8 @@ describe("VendasService (integração — MongoDB real)", () => {
       const { venda, caixa } = await venderFiado(1000, 500); // pendente = 500
 
       const resultados = await Promise.allSettled([
-        service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 300 }, null),
-        service.receberPagamento(venda.id, { forma: "PIX", valor: 300 }, null),
+        service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 300 }),
+        service.receberPagamento(venda.id, { forma: "PIX", valor: 300 }),
       ]);
 
       const sucesso = resultados.filter((r) => r.status === "fulfilled");
@@ -3698,7 +3688,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       const antes = await produtosService.obterPorId(produto.produtoId);
       const tamanhoAntes = antes.variantes[0]!.tamanhos.find((t) => String(t._id) === produto.tamanhoId)!.quantidade;
 
-      await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 500 }, null);
+      await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 500 });
 
       const depois = await produtosService.obterPorId(produto.produtoId);
       const tamanhoDepois = depois.variantes[0]!.tamanhos.find((t) => String(t._id) === produto.tamanhoId)!.quantidade;
@@ -3725,7 +3715,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       expect(venda.valorFinal).toBe(900);
       expect(venda.descontoVenda).toBe(100);
 
-      const atualizada = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 400 }, null);
+      const atualizada = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 400 });
       expect(atualizada.valorFinal).toBe(900); // inalterado
       expect(atualizada.descontoVenda).toBe(100); // inalterado
       expect(atualizada.itens[0]?.precoPraticado).toBe(1000); // snapshot do item inalterado
@@ -3757,7 +3747,6 @@ describe("VendasService (integração — MongoDB real)", () => {
       const final = await service.receberPagamento(
         venda.id,
         { forma: "CARTAO_DE_CREDITO", adquirenteId: adquirenteNovo.id, parcelas: 1, valor: 400 },
-        null,
       );
       // O pagamento ORIGINAL continua com sua própria tarifa, intocada.
       expect(final.pagamentos[0]?.tarifaAplicada?.valorTarifa).toBe(20.94);
@@ -3962,7 +3951,7 @@ describe("VendasService (integração — MongoDB real)", () => {
 
     it("K. produto em promoção + descontoItem: devolução usa o valor efetivo pós-promoção e pós-desconto", async () => {
       const produto = await criarProdutoComEstoque(100, 5);
-      await produtosService.definirPromocao(produto.produtoId, { ehPromocao: true, precoPromocional: 80 }, null);
+      await produtosService.definirPromocao(produto.produtoId, { ehPromocao: true, precoPromocional: 80 });
       const vendedor = await criarVendedor();
       const caixa = await abrirCaixa();
       const venda = await service.criar(
@@ -3994,7 +3983,7 @@ describe("VendasService (integração — MongoDB real)", () => {
 
     it("L. devolução parcial de 1 de 2 unidades devolve exatamente o valor efetivo unitário", async () => {
       const produto = await criarProdutoComEstoque(100, 5);
-      await produtosService.definirPromocao(produto.produtoId, { ehPromocao: true, precoPromocional: 80 }, null);
+      await produtosService.definirPromocao(produto.produtoId, { ehPromocao: true, precoPromocional: 80 });
       const vendedor = await criarVendedor();
       const caixa = await abrirCaixa();
       const venda = await service.criar(
@@ -4310,7 +4299,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       );
       await service.cancelar(venda.id, { tipo: "integral", motivo: "Teste U" }, null);
 
-      await expect(service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 100 }, null)).rejects.toThrow(ApiException);
+      await expect(service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 100 })).rejects.toThrow(ApiException);
       await fecharConferindoSaldo(caixa.id, 1000);
     });
 
@@ -4347,7 +4336,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       await fecharConferindoSaldo(caixaOriginal.id, 1400);
       const caixaAtual = await abrirCaixa();
 
-      const atualizada = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 600 }, null);
+      const atualizada = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 600 });
       expect(atualizada.valorPago).toBe(1000);
       expect(atualizada.status).toBe("concluida");
 
@@ -4383,9 +4372,9 @@ describe("VendasService (integração — MongoDB real)", () => {
         },
         null,
       );
-      await caixasService.fechar(caixa.id, { valorInformado: 1300 }, null); // nenhum caixa fica aberto agora
+      await caixasService.fechar(caixa.id, { valorInformado: 1300 }); // nenhum caixa fica aberto agora
 
-      await expect(service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 100 }, null)).rejects.toThrow(ApiException);
+      await expect(service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 100 })).rejects.toThrow(ApiException);
 
       const recarregada = await service.obterPorId(venda.id);
       expect(recarregada.valorPago).toBe(300); // não mutou a venda antes de falhar
@@ -4417,7 +4406,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       await fecharConferindoSaldo(caixaOriginal.id, 1100);
       const caixaAtual = await abrirCaixa();
 
-      const atualizada = await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "PIX" }, null);
+      const atualizada = await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "PIX" });
       expect(atualizada.status).toBe("concluida");
 
       // Etapa 18.2 — `tipo: "venda"` para os dois movimentos agora (o do ato e
@@ -4449,7 +4438,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       const parcelaId = String(venda.parcelas[0]!._id);
       await fecharConferindoSaldo(caixa.id, 1100);
 
-      await expect(service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO" }, null)).rejects.toThrow(ApiException);
+      await expect(service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO" })).rejects.toThrow(ApiException);
 
       const recarregada = await service.obterPorId(venda.id);
       expect(recarregada.parcelas[0]?.pagoEm).toBeNull(); // parcela não foi mutada antes de falhar
@@ -4475,8 +4464,8 @@ describe("VendasService (integração — MongoDB real)", () => {
       );
       const chave = `recebimento-10.10-retry-${Date.now()}`;
 
-      const primeira = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 100, idempotencyKey: chave }, null);
-      const segunda = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 100, idempotencyKey: chave }, null);
+      const primeira = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 100, idempotencyKey: chave });
+      const segunda = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 100, idempotencyKey: chave });
       expect(primeira.valorPago).toBe(300);
       expect(segunda.valorPago).toBe(300); // não dobrou
 
@@ -4526,7 +4515,7 @@ describe("VendasService (integração — MongoDB real)", () => {
         const doCancelamento = movimentos.find((m) => m["tipo"] === "cancelamento");
         expect(String(doCancelamento?.["caixaId"])).toBe(caixaB.id);
         expect(String(doCancelamento?.["caixaId"])).not.toBe(caixaA.id);
-        await caixasService.fechar(caixaB.id, { valorInformado: 800 }, null); // 1000 - 200 devolvidos
+        await caixasService.fechar(caixaB.id, { valorInformado: 800 }); // 1000 - 200 devolvidos
       });
 
       it("B. nenhum caixa aberto: cancelamento rejeitado, venda e estoque intactos, nenhum movimento", async () => {
@@ -4542,7 +4531,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           },
           null,
         );
-        await caixasService.fechar(caixa.id, { valorInformado: 1150 }, null); // nenhum caixa fica aberto
+        await caixasService.fechar(caixa.id, { valorInformado: 1150 }); // nenhum caixa fica aberto
 
         await expect(service.cancelar(venda.id, { tipo: "integral", motivo: "Teste B" }, null)).rejects.toThrow(ApiException);
 
@@ -4639,7 +4628,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           null,
         );
         expect(devolvida.cancelamentos[0]?.valorDevolvido).toBe(90); // 100 × (270/300)
-        await caixasService.fechar(caixa.id, { valorInformado: 1180 }, null); // 1000 + 270 - 90
+        await caixasService.fechar(caixa.id, { valorInformado: 1180 }); // 1000 + 270 - 90
       });
 
       it("F. tarifa de adquirente nunca reduz o valor devolvido, no caixa atual", async () => {
@@ -4686,7 +4675,7 @@ describe("VendasService (integração — MongoDB real)", () => {
 
       it("G. baixa em DINHEIRO com { valor } de confirmação — tarifaAplicada null", async () => {
         const { venda, parcelaId, caixa } = await venderComUmaParcela(300, 100); // parcela = 200
-        const atualizada = await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO", valor: 200 }, null);
+        const atualizada = await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO", valor: 200 });
         expect(atualizada.status).toBe("concluida");
         expect(atualizada.pagamentos[atualizada.pagamentos.length - 1]?.tarifaAplicada).toBeNull();
         expect(atualizada.pagamentos[atualizada.pagamentos.length - 1]?.modalidade).toBe("dinheiro");
@@ -4695,7 +4684,7 @@ describe("VendasService (integração — MongoDB real)", () => {
 
       it("H. dinheiro: funciona, tarifaAplicada null", async () => {
         const { venda, parcelaId, caixa } = await venderComUmaParcela(300, 100);
-        const atualizada = await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO" }, null);
+        const atualizada = await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO" });
         expect(atualizada.status).toBe("concluida");
         expect(atualizada.pagamentos[atualizada.pagamentos.length - 1]?.tarifaAplicada).toBeNull();
         await fecharConferindoSaldo(caixa.id, 1300);
@@ -4703,7 +4692,7 @@ describe("VendasService (integração — MongoDB real)", () => {
 
       it("I. PIX: funciona, tarifaAplicada null", async () => {
         const { venda, parcelaId, caixa } = await venderComUmaParcela(300, 100);
-        const atualizada = await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "PIX" }, null);
+        const atualizada = await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "PIX" });
         expect(atualizada.status).toBe("concluida");
         expect(atualizada.pagamentos[atualizada.pagamentos.length - 1]?.tarifaAplicada).toBeNull();
         await fecharConferindoSaldo(caixa.id, 1300);
@@ -4712,7 +4701,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       it("J. débito + adquirente: tarifa calculada corretamente", async () => {
         const adquirente = await criarAdquirente({ tabelaTarifas: [{ modalidade: "debito", parcelas: 1, percentual: 1.99 }] });
         const { venda, parcelaId, caixa } = await venderComUmaParcela(500, 300); // parcela = 200
-        const atualizada = await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "CARTAO_DE_DEBITO", adquirenteId: adquirente.id }, null);
+        const atualizada = await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "CARTAO_DE_DEBITO", adquirenteId: adquirente.id });
         const pagamento = atualizada.pagamentos[atualizada.pagamentos.length - 1]!;
         expect(pagamento.tarifaAplicada?.valorTarifa).toBe(3.98); // 200 × 1,99%
         expect(pagamento.tarifaAplicada?.valorLiquido).toBe(196.02);
@@ -4731,7 +4720,6 @@ describe("VendasService (integração — MongoDB real)", () => {
           venda.id,
           parcelaId,
           { formaPagamento: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 6 },
-          null,
         );
         const pagamento = atualizada.pagamentos[atualizada.pagamentos.length - 1]!;
         expect(pagamento.tarifaAplicada?.percentual).toBe(5);
@@ -4741,15 +4729,15 @@ describe("VendasService (integração — MongoDB real)", () => {
 
       it("L. crédito sem adquirente é rejeitado (VALIDATION_ERROR)", async () => {
         const { venda, parcelaId, caixa } = await venderComUmaParcela(300, 100);
-        await expect(service.baixarParcela(venda.id, parcelaId, { formaPagamento: "CARTAO_DE_CREDITO", parcelas: 1 }, null)).rejects.toThrow(ApiException);
-        await caixasService.fechar(caixa.id, { valorInformado: 1100 }, null); // parcela não foi baixada, nada mudou
+        await expect(service.baixarParcela(venda.id, parcelaId, { formaPagamento: "CARTAO_DE_CREDITO", parcelas: 1 })).rejects.toThrow(ApiException);
+        await caixasService.fechar(caixa.id, { valorInformado: 1100 }); // parcela não foi baixada, nada mudou
       });
 
       it("M. crédito com parcelamento NÃO configurado é rejeitado", async () => {
         const adquirente = await criarAdquirente({ tabelaTarifas: [{ modalidade: "credito", parcelas: 1, percentual: 3.49 }] });
         const { venda, parcelaId, caixa } = await venderComUmaParcela(300, 100);
         await expect(
-          service.baixarParcela(venda.id, parcelaId, { formaPagamento: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 3 }, null),
+          service.baixarParcela(venda.id, parcelaId, { formaPagamento: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 3 }),
         ).rejects.toThrow(ApiException);
         await fecharConferindoSaldo(caixa.id, 1100);
       });
@@ -4757,7 +4745,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       it("N. adquirente inativa é rejeitada", async () => {
         const adquirente = await criarAdquirente({ ativo: false, tabelaTarifas: [{ modalidade: "debito", parcelas: 1, percentual: 1.99 }] });
         const { venda, parcelaId, caixa } = await venderComUmaParcela(300, 100);
-        await expect(service.baixarParcela(venda.id, parcelaId, { formaPagamento: "CARTAO_DE_DEBITO", adquirenteId: adquirente.id }, null)).rejects.toThrow(
+        await expect(service.baixarParcela(venda.id, parcelaId, { formaPagamento: "CARTAO_DE_DEBITO", adquirenteId: adquirente.id })).rejects.toThrow(
           ApiException,
         );
         await fecharConferindoSaldo(caixa.id, 1100);
@@ -4767,7 +4755,7 @@ describe("VendasService (integração — MongoDB real)", () => {
         const { venda, parcelaId, caixa } = await venderComUmaParcela(300, 100);
         let erro: unknown = null;
         try {
-          await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "CARTAO_DE_DEBITO", adquirenteId: "65f1a2b3c4d5e6f7a8b9c0d1" }, null);
+          await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "CARTAO_DE_DEBITO", adquirenteId: "65f1a2b3c4d5e6f7a8b9c0d1" });
         } catch (capturado) {
           erro = capturado;
         }
@@ -4778,7 +4766,7 @@ describe("VendasService (integração — MongoDB real)", () => {
 
       it("P. valor informado maior que o valor da parcela é rejeitado", async () => {
         const { venda, parcelaId, caixa } = await venderComUmaParcela(300, 100); // parcela = 200
-        await expect(service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO", valor: 201 }, null)).rejects.toThrow(ApiException);
+        await expect(service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO", valor: 201 })).rejects.toThrow(ApiException);
         const recarregada = await service.obterPorId(venda.id);
         expect(recarregada.parcelas[0]?.pagoEm).toBeNull(); // não baixou nada
         await fecharConferindoSaldo(caixa.id, 1100);
@@ -4787,8 +4775,8 @@ describe("VendasService (integração — MongoDB real)", () => {
       it("Q. duas baixas concorrentes da mesma parcela: só uma consome o saldo", async () => {
         const { venda, parcelaId, caixa } = await venderComUmaParcela(300, 100);
         const resultados = await Promise.allSettled([
-          service.baixarParcela(venda.id, parcelaId, { formaPagamento: "PIX" }, null),
-          service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO" }, null),
+          service.baixarParcela(venda.id, parcelaId, { formaPagamento: "PIX" }),
+          service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO" }),
         ]);
         expect(resultados.filter((r) => r.status === "fulfilled")).toHaveLength(1);
         expect(resultados.filter((r) => r.status === "rejected")).toHaveLength(1);
@@ -4804,8 +4792,8 @@ describe("VendasService (integração — MongoDB real)", () => {
         const { venda, parcelaId, caixa } = await venderComUmaParcela(300, 100);
         const chave = `baixa-parcela-retry-${Date.now()}`;
 
-        const primeira = await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "PIX", idempotencyKey: chave }, null);
-        const segunda = await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "PIX", idempotencyKey: chave }, null);
+        const primeira = await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "PIX", idempotencyKey: chave });
+        const segunda = await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "PIX", idempotencyKey: chave });
         expect(primeira.valorPago).toBe(300);
         expect(segunda.valorPago).toBe(300); // não dobrou
         expect(segunda.pagamentos.filter((p) => p.idempotencyKey === chave)).toHaveLength(1);
@@ -4821,7 +4809,7 @@ describe("VendasService (integração — MongoDB real)", () => {
         await fecharConferindoSaldo(caixaOriginal.id, 1100);
         const caixaAtual = await abrirCaixa();
 
-        const atualizada = await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO" }, null);
+        const atualizada = await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO" });
         expect(atualizada.status).toBe("concluida");
 
         // Etapa 18.2 — os dois movimentos agora são `tipo: "venda"`; distinguido pelo caixaId.
@@ -4835,9 +4823,9 @@ describe("VendasService (integração — MongoDB real)", () => {
 
       it("T. nenhum caixa aberto: rejeição sem mutação", async () => {
         const { venda, parcelaId, caixa } = await venderComUmaParcela(300, 100);
-        await caixasService.fechar(caixa.id, { valorInformado: 1100 }, null); // nenhum caixa fica aberto
+        await caixasService.fechar(caixa.id, { valorInformado: 1100 }); // nenhum caixa fica aberto
 
-        await expect(service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO" }, null)).rejects.toThrow(ApiException);
+        await expect(service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO" })).rejects.toThrow(ApiException);
 
         const recarregada = await service.obterPorId(venda.id);
         expect(recarregada.parcelas[0]?.pagoEm).toBeNull();
@@ -4850,7 +4838,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       it("U. tarifa não altera valorPago, valorPendente, valorFinal nem o valor do movimento de caixa", async () => {
         const adquirente = await criarAdquirente({ tabelaTarifas: [{ modalidade: "credito", parcelas: 1, percentual: 10 }] });
         const { venda, parcelaId, caixa } = await venderComUmaParcela(1000, 600); // parcela = 400
-        const atualizada = await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 1 }, null);
+        const atualizada = await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 1 });
 
         expect(atualizada.valorPago).toBe(1000); // bruto, nunca 960
         expect(atualizada.valorPendente).toBe(0);
@@ -4866,9 +4854,9 @@ describe("VendasService (integração — MongoDB real)", () => {
       it("V. snapshot da tarifa permanece histórico mesmo após alterar a tabela do adquirente", async () => {
         const adquirente = await criarAdquirente({ tabelaTarifas: [{ modalidade: "credito", parcelas: 1, percentual: 5 }] });
         const { venda, parcelaId, caixa } = await venderComUmaParcela(500, 300); // parcela = 200
-        await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 1 }, null);
+        await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 1 });
 
-        await adquirentesService.atualizar(adquirente.id, { tabelaTarifas: [{ modalidade: "credito", parcelas: 1, percentual: 9 }] }, null);
+        await adquirentesService.atualizar(adquirente.id, { tabelaTarifas: [{ modalidade: "credito", parcelas: 1, percentual: 9 }] });
 
         const recarregada = await service.obterPorId(venda.id);
         const pagamento = recarregada.pagamentos[recarregada.pagamentos.length - 1]!;
@@ -4910,7 +4898,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       expect(venda.valorPago).toBe(0);
       expect(venda.parcelas.map((p) => p.valor)).toEqual([500, 500]);
 
-      const aposRecebimento = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 500 }, null);
+      const aposRecebimento = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 500 });
       expect(aposRecebimento.valorPago).toBe(500);
       expect(aposRecebimento.valorPendente).toBe(500);
       expect(aposRecebimento.parcelas[0]?.pagoEm).not.toBeNull(); // quitada pelo recebimento
@@ -4918,9 +4906,9 @@ describe("VendasService (integração — MongoDB real)", () => {
       expect(aposRecebimento.parcelas[1]?.pagoEm).toBeNull();
 
       // A parcela 1 está quitada: nova baixa é recusada.
-      await expect(service.baixarParcela(venda.id, parcela1Id, { formaPagamento: "DINHEIRO" }, null)).rejects.toThrow("Esta parcela já está quitada.");
+      await expect(service.baixarParcela(venda.id, parcela1Id, { formaPagamento: "DINHEIRO" })).rejects.toThrow("Esta parcela já está quitada.");
 
-      const aposBaixa2 = await service.baixarParcela(venda.id, parcela2Id, { formaPagamento: "DINHEIRO" }, null);
+      const aposBaixa2 = await service.baixarParcela(venda.id, parcela2Id, { formaPagamento: "DINHEIRO" });
       expect(aposBaixa2.valorPago).toBe(1000);
       expect(aposBaixa2.valorPendente).toBe(0);
       expect(aposBaixa2.status).toBe("concluida");
@@ -4935,16 +4923,16 @@ describe("VendasService (integração — MongoDB real)", () => {
     it("CRÍTICO (Correção D2): receberPagamento parcial reduz o SALDO da parcela; a baixa cobra só o saldo", async () => {
       // 2 parcelas de 500; recebimento de 300 → parcela 1 com saldo 200. A baixa da parcela 1 cobra 200 (não 500).
       const { venda, caixa, parcela1Id, parcela2Id } = await vendaFiadaDe1000Em2x();
-      await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 300 }, null);
+      await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 300 });
 
-      const aposBaixa1 = await service.baixarParcela(venda.id, parcela1Id, { formaPagamento: "DINHEIRO" }, null);
+      const aposBaixa1 = await service.baixarParcela(venda.id, parcela1Id, { formaPagamento: "DINHEIRO" });
       expect(aposBaixa1.valorPago).toBe(500); // 300 + 200
       expect(aposBaixa1.valorPendente).toBe(500);
       expect(aposBaixa1.pagamentos.at(-1)?.valor).toBe(200);
 
-      const aposBaixa2 = await service.baixarParcela(venda.id, parcela2Id, { formaPagamento: "DINHEIRO" }, null);
+      const aposBaixa2 = await service.baixarParcela(venda.id, parcela2Id, { formaPagamento: "DINHEIRO" });
       expect(aposBaixa2.valorPago).toBe(1000);
-      await expect(service.baixarParcela(venda.id, parcela2Id, { formaPagamento: "DINHEIRO" }, null)).rejects.toThrow(ApiException);
+      await expect(service.baixarParcela(venda.id, parcela2Id, { formaPagamento: "DINHEIRO" })).rejects.toThrow(ApiException);
 
       const final = await service.obterPorId(venda.id);
       expect(final.valorPago).toBe(1000); // nunca 1300
@@ -4973,8 +4961,8 @@ describe("VendasService (integração — MongoDB real)", () => {
       // Concorrência: um recebimento livre de 500 e a baixa da parcela 1
       // (também 500) disputando o MESMO saldo de 1000 (2×500).
       const resultados = await Promise.allSettled([
-        service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 500 }, null),
-        service.baixarParcela(venda.id, parcela1Id, { formaPagamento: "DINHEIRO" }, null),
+        service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 500 }),
+        service.baixarParcela(venda.id, parcela1Id, { formaPagamento: "DINHEIRO" }),
       ]);
 
       const final = await service.obterPorId(venda.id);
@@ -4995,8 +4983,8 @@ describe("VendasService (integração — MongoDB real)", () => {
     it("movimentos de caixa refletem exatamente o valorPago final, sem sobra nem falta", async () => {
       const { venda, caixa, parcela2Id } = await vendaFiadaDe1000Em2x();
 
-      await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 500 }, null); // quita a parcela 1
-      const final = await service.baixarParcela(venda.id, parcela2Id, { formaPagamento: "DINHEIRO" }, null);
+      await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 500 }); // quita a parcela 1
+      const final = await service.baixarParcela(venda.id, parcela2Id, { formaPagamento: "DINHEIRO" });
       expect(final.valorPago).toBe(1000);
 
       const movimentos = await movimentosDaVenda(venda.id);
@@ -5029,7 +5017,7 @@ describe("VendasService (integração — MongoDB real)", () => {
         );
         const chave = `cross-caixa-recebimento-${Date.now()}`;
 
-        const primeira = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 300, idempotencyKey: chave }, null);
+        const primeira = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 300, idempotencyKey: chave });
         expect(primeira.valorPago).toBe(700);
         const movimentosAntes = await movimentosDaVenda(venda.id);
         const doRecebimento = movimentosAntes.find((m) => m["idempotencyKey"] === `${venda.id}:recebimento:${chave}`);
@@ -5038,7 +5026,7 @@ describe("VendasService (integração — MongoDB real)", () => {
         await fecharConferindoSaldo(caixaA.id, 1700);
         const caixaB = await abrirCaixa();
 
-        const retry = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 300, idempotencyKey: chave }, null);
+        const retry = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 300, idempotencyKey: chave });
         expect(retry.valorPago).toBe(700); // não dobrou
 
         const movimentosDepois = await movimentosDaVenda(venda.id);
@@ -5067,13 +5055,13 @@ describe("VendasService (integração — MongoDB real)", () => {
         const parcelaId = String(venda.parcelas[0]!._id);
         const chave = `cross-caixa-parcela-${Date.now()}`;
 
-        const primeira = await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO", idempotencyKey: chave }, null);
+        const primeira = await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO", idempotencyKey: chave });
         expect(primeira.status).toBe("concluida");
 
         await fecharConferindoSaldo(caixaA.id, 1300);
         const caixaB = await abrirCaixa();
 
-        const retry = await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO", idempotencyKey: chave }, null);
+        const retry = await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO", idempotencyKey: chave });
         expect(retry.valorPago).toBe(300); // não dobrou
 
         const movimentos = await movimentosDaVenda(venda.id);
@@ -5408,7 +5396,7 @@ describe("VendasService (integração — MongoDB real)", () => {
     // Um teste que falhe no meio nunca deixa o caixa aberto para os seguintes (só um caixa aberto por vez).
     afterEach(async () => {
       const aberto = await caixasService.obterAtual();
-      if (aberto) await caixasService.fechar(aberto.id, { valorInformado: aberto.resumo.dinheiroEsperado }, null);
+      if (aberto) await caixasService.fechar(aberto.id, { valorInformado: aberto.resumo.dinheiroEsperado });
     });
 
     /**
@@ -5466,7 +5454,7 @@ describe("VendasService (integração — MongoDB real)", () => {
 
     async function fecharCaixa(caixaId: string) {
       const { resumo } = await caixasService.obterDetalhe(caixaId);
-      await caixasService.fechar(caixaId, { valorInformado: resumo.dinheiroEsperado }, null);
+      await caixasService.fechar(caixaId, { valorInformado: resumo.dinheiroEsperado });
     }
 
     async function esperarConflito(promessa: Promise<unknown>): Promise<ApiException> {
@@ -5642,11 +5630,11 @@ describe("VendasService (integração — MongoDB real)", () => {
       );
       const chave = `recebimento-chave-conflitante-${Date.now()}`;
 
-      const primeiro = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 200, idempotencyKey: chave }, null);
+      const primeiro = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 200, idempotencyKey: chave });
       expect(primeiro.valorPago).toBe(600);
 
       await expect(
-        service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 300, idempotencyKey: chave }, null),
+        service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 300, idempotencyKey: chave }),
       ).rejects.toThrow(ApiException);
 
       const final = await service.obterPorId(venda.id);
@@ -5673,10 +5661,10 @@ describe("VendasService (integração — MongoDB real)", () => {
       const parcela2Id = String(venda.parcelas[1]!._id);
       const chave = `parcela-chave-conflitante-${Date.now()}`;
 
-      const primeira = await service.baixarParcela(venda.id, parcela1Id, { formaPagamento: "DINHEIRO", idempotencyKey: chave }, null);
+      const primeira = await service.baixarParcela(venda.id, parcela1Id, { formaPagamento: "DINHEIRO", idempotencyKey: chave });
       expect(primeira.parcelas.filter((parcela) => parcela.pagoEm).length).toBe(1);
 
-      await expect(service.baixarParcela(venda.id, parcela2Id, { formaPagamento: "DINHEIRO", idempotencyKey: chave }, null)).rejects.toThrow(ApiException);
+      await expect(service.baixarParcela(venda.id, parcela2Id, { formaPagamento: "DINHEIRO", idempotencyKey: chave })).rejects.toThrow(ApiException);
 
       const final = await service.obterPorId(venda.id);
       expect(final.parcelas.filter((parcela) => parcela.pagoEm).length).toBe(1); // a parcela 2 nunca foi baixada
@@ -6074,7 +6062,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       );
       const chave = `crash-recebimento-${Date.now()}`;
 
-      const primeira = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 300, idempotencyKey: chave }, null);
+      const primeira = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 300, idempotencyKey: chave });
       expect(primeira.valorPago).toBe(700);
       const antesDoCrash = await movimentosDaVenda(venda.id);
       expect(antesDoCrash.filter((m) => m["idempotencyKey"] === `${venda.id}:recebimento:${chave}`)).toHaveLength(1);
@@ -6090,7 +6078,7 @@ describe("VendasService (integração — MongoDB real)", () => {
 
       // Retry com a MESMA chave e o MESMO valor: reconhecido como replay do
       // pagamento (nunca reaplica), mas RECRIA o movimento que faltava.
-      const retry = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 300, idempotencyKey: chave }, null);
+      const retry = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 300, idempotencyKey: chave });
       expect(retry.valorPago).toBe(700); // nunca 1000 (nunca reaplicado)
       expect(retry.pagamentos.filter((p) => p.idempotencyKey === chave)).toHaveLength(1); // 1 pagamento, nunca 2
 
@@ -6117,7 +6105,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       const parcelaId = String(venda.parcelas[0]!._id);
       const chave = `crash-parcela-${Date.now()}`;
 
-      const primeira = await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO", idempotencyKey: chave }, null);
+      const primeira = await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO", idempotencyKey: chave });
       expect(primeira.status).toBe("concluida");
       expect(primeira.parcelas[0]?.pagoEm).not.toBeNull();
 
@@ -6126,7 +6114,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       const semMovimento = await movimentosDaVenda(venda.id);
       expect(semMovimento.filter((m) => m["idempotencyKey"] === `${venda.id}:parcela:${chave}`)).toHaveLength(0);
 
-      const retry = await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO", idempotencyKey: chave }, null);
+      const retry = await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO", idempotencyKey: chave });
       expect(retry.valorPago).toBe(300); // nunca 400 (nunca rebaixada)
       expect(retry.parcelas.filter((parcela) => parcela.pagoEm).length).toBe(1);
 
@@ -6158,17 +6146,17 @@ describe("VendasService (integração — MongoDB real)", () => {
       expect(parcela1!.valor).not.toBe(parcela3!.valor); // confirma o arredondamento desigual usado pelo teste
 
       const chave1 = `parcela-1-${Date.now()}`;
-      await service.baixarParcela(venda.id, String(parcela1!._id), { formaPagamento: "DINHEIRO", idempotencyKey: chave1 }, null);
+      await service.baixarParcela(venda.id, String(parcela1!._id), { formaPagamento: "DINHEIRO", idempotencyKey: chave1 });
 
       const chave3 = `parcela-3-${Date.now()}`;
-      await service.baixarParcela(venda.id, String(parcela3!._id), { formaPagamento: "DINHEIRO", idempotencyKey: chave3 }, null);
+      await service.baixarParcela(venda.id, String(parcela3!._id), { formaPagamento: "DINHEIRO", idempotencyKey: chave3 });
 
       // Reaproveita a chave da parcela 1 (valor diferente) pedindo a baixa da
       // parcela 3 — que JÁ está paga (por `chave3`, não por `chave1`). Nunca
       // pode devolver silenciosamente "sucesso" como se `chave1` tivesse sido
       // a responsável por baixar a parcela 3.
       await expect(
-        service.baixarParcela(venda.id, String(parcela3!._id), { formaPagamento: "DINHEIRO", idempotencyKey: chave1 }, null),
+        service.baixarParcela(venda.id, String(parcela3!._id), { formaPagamento: "DINHEIRO", idempotencyKey: chave1 }),
       ).rejects.toThrow(ApiException);
 
       const final = await service.obterPorId(venda.id);
@@ -6202,7 +6190,7 @@ describe("VendasService (integração — MongoDB real)", () => {
 
       const resultados = await Promise.allSettled([
         service.cancelar(venda.id, { tipo: "integral", motivo: "Concorrente com recebimento" }, null),
-        service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 300 }, null),
+        service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 300 }),
       ]);
 
       // O cancelamento nunca é bloqueado por um recebimento concorrente — só
@@ -6247,7 +6235,7 @@ describe("VendasService (integração — MongoDB real)", () => {
 
       const resultados = await Promise.allSettled([
         service.cancelar(venda.id, { tipo: "integral", motivo: "Concorrente com baixa de parcela" }, null),
-        service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO" }, null),
+        service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO" }),
       ]);
 
       expect(resultados[0]!.status).toBe("fulfilled"); // cancelamento nunca é bloqueado pela baixa concorrente
@@ -6288,8 +6276,8 @@ describe("VendasService (integração — MongoDB real)", () => {
       const chave = `recebimento-concorrente-${Date.now()}`;
 
       const resultados = await Promise.allSettled([
-        service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 300, idempotencyKey: chave }, null),
-        service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 300, idempotencyKey: chave }, null),
+        service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 300, idempotencyKey: chave }),
+        service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 300, idempotencyKey: chave }),
       ]);
       // Mesma chave + mesmo valor = mesma operação: nenhuma das duas é rejeitada.
       expect(resultados.every((r) => r.status === "fulfilled")).toBe(true);
@@ -6323,8 +6311,8 @@ describe("VendasService (integração — MongoDB real)", () => {
       const chave = `parcela-concorrente-${Date.now()}`;
 
       const resultados = await Promise.allSettled([
-        service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO", idempotencyKey: chave }, null),
-        service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO", idempotencyKey: chave }, null),
+        service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO", idempotencyKey: chave }),
+        service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO", idempotencyKey: chave }),
       ]);
       expect(resultados.every((r) => r.status === "fulfilled")).toBe(true);
 
@@ -6361,7 +6349,7 @@ describe("VendasService (integração — MongoDB real)", () => {
         null,
       );
 
-      const aposRecebimento = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 400 }, null);
+      const aposRecebimento = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 400 });
       expect(aposRecebimento.valorPago).toBe(400);
 
       const cancelada = await service.cancelar(venda.id, { tipo: "integral", motivo: "Teste cross-flow E" }, null);
@@ -6403,7 +6391,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       );
       const parcelaId = String(venda.parcelas[0]!._id);
 
-      const aposBaixa = await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO" }, null);
+      const aposBaixa = await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "DINHEIRO" });
       expect(aposBaixa.status).toBe("concluida");
       expect(aposBaixa.valorPago).toBe(1000);
 
@@ -6701,23 +6689,23 @@ describe("VendasService (integração — MongoDB real)", () => {
       );
       const parcelaId = String(venda.parcelas[0]!._id);
 
-      expect(await motivoDaRecusa(service.receberPagamento(venda.id, { forma: "FIADO", valor: 50, idempotencyKey: `fiado-rec-${venda.id}` }, null))).toContain(
+      expect(await motivoDaRecusa(service.receberPagamento(venda.id, { forma: "FIADO", valor: 50, idempotencyKey: `fiado-rec-${venda.id}` }))).toContain(
         "FIADO só é aceito na criação da venda",
       );
-      expect(await motivoDaRecusa(service.receberPagamento(venda.id, { forma: "Dinheiro", valor: 50, idempotencyKey: `txt-rec-${venda.id}` }, null))).toContain(
+      expect(await motivoDaRecusa(service.receberPagamento(venda.id, { forma: "Dinheiro", valor: 50, idempotencyKey: `txt-rec-${venda.id}` }))).toContain(
         "Forma de pagamento inválida",
       );
       expect(
-        await motivoDaRecusa(service.baixarParcela(venda.id, parcelaId, { formaPagamento: "FIADO" as never, idempotencyKey: `fiado-bx-${venda.id}` }, null)),
+        await motivoDaRecusa(service.baixarParcela(venda.id, parcelaId, { formaPagamento: "FIADO" as never, idempotencyKey: `fiado-bx-${venda.id}` })),
       ).toContain("FIADO só é aceito na criação da venda");
       expect(
-        await motivoDaRecusa(service.baixarParcela(venda.id, parcelaId, { idempotencyKey: `sem-forma-${venda.id}` } as never, null)),
+        await motivoDaRecusa(service.baixarParcela(venda.id, parcelaId, { idempotencyKey: `sem-forma-${venda.id}` } as never)),
       ).toContain("Forma de pagamento inválida");
 
-      const recebida = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 50, idempotencyKey: `rec-${venda.id}` }, null);
+      const recebida = await service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 50, idempotencyKey: `rec-${venda.id}` });
       expect(recebida.pagamentos.at(-1)?.forma).toBe("DINHEIRO");
       expect(recebida.pagamentos.at(-1)?.modalidade).toBe("dinheiro");
-      const baixada = await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "PIX", idempotencyKey: `bx-${venda.id}` }, null);
+      const baixada = await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "PIX", idempotencyKey: `bx-${venda.id}` });
       expect(baixada.parcelas[0]?.formaPagamento).toBe("PIX");
       // Correção D2 — os 50 recebidos abateram a parcela 1 (100): a baixa cobra só o saldo dela (50).
       expect(baixada.pagamentos.at(-1)?.valor).toBe(50);
@@ -6735,7 +6723,7 @@ describe("VendasService (integração — MongoDB real)", () => {
         { clienteId: cliente.id, vendedorId: vendedor.id, caixaId: caixa.id, itens: [item(produto)], pagamentos: [{ forma: "FIADO", valor: 100 }] },
         null,
       );
-      await service.receberPagamento(venda.id, { forma: "PIX", valor: 40, idempotencyKey: `rec-cancel-${venda.id}` }, null);
+      await service.receberPagamento(venda.id, { forma: "PIX", valor: 40, idempotencyKey: `rec-cancel-${venda.id}` });
       await service.cancelar(venda.id, { tipo: "integral", motivo: "Desistência" }, null);
 
       const estorno = (await movimentosDaVenda(venda.id)).find((m) => m["tipo"] === "cancelamento");
@@ -6860,7 +6848,7 @@ describe("VendasService (integração — MongoDB real)", () => {
 
     /** Sempre fecha o caixa do teste (com justificativa), para nunca deixar um caixa aberto para os próximos testes. */
     async function fecharCaixaDoTeste(caixaId: string) {
-      await caixasService.fechar(caixaId, { valorInformado: 0, observacao: "Fechamento do teste de conflito de versão (Fase 56.3.2)" }, null);
+      await caixasService.fechar(caixaId, { valorInformado: 0, observacao: "Fechamento do teste de conflito de versão (Fase 56.3.2)" });
     }
 
     async function movimentosDaVenda(vendaId: string) {
@@ -6873,8 +6861,8 @@ describe("VendasService (integração — MongoDB real)", () => {
         const { resultado, tentativas } = await executarComConflitosDeVersao(
           repositorio,
           1,
-          () => service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 100 }, null),
-          () => service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 50 }, null),
+          () => service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 100 }),
+          () => service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 50 }),
         );
         expect(resultado.ok).toBe(true);
         expect(tentativas).toBe(2);
@@ -6894,8 +6882,8 @@ describe("VendasService (integração — MongoDB real)", () => {
         const { resultado, tentativas } = await executarComConflitosDeVersao(
           repositorio,
           3,
-          () => service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 100 }, null),
-          () => service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 50 }, null),
+          () => service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 100 }),
+          () => service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 50 }),
         );
         expect(resultado.ok).toBe(false);
         const erro = erroDe(resultado);
@@ -6940,8 +6928,8 @@ describe("VendasService (integração — MongoDB real)", () => {
         const { resultado, tentativas } = await executarComConflitosDeVersao(
           repositorio,
           1,
-          () => service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 300 }, null),
-          () => service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 300 }, null), // pendente cai para 200
+          () => service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 300 }),
+          () => service.receberPagamento(venda.id, { forma: "DINHEIRO", valor: 300 }), // pendente cai para 200
         );
         expect(resultado.ok).toBe(false);
         const erro = erroDe(resultado);
@@ -7000,7 +6988,7 @@ describe("VendasService (integração — MongoDB real)", () => {
     }
 
     async function fecharCaixa(caixaId: string) {
-      await caixasService.fechar(caixaId, { valorInformado: 0, observacao: "Fechamento do teste da Fase 22.4" }, null);
+      await caixasService.fechar(caixaId, { valorInformado: 0, observacao: "Fechamento do teste da Fase 22.4" });
     }
 
     /** Venda de N unidades de um produto, paga integralmente. */
@@ -7252,7 +7240,7 @@ describe("VendasService (integração — MongoDB real)", () => {
     }
 
     async function fecharCaixa(caixaId: string) {
-      await caixasService.fechar(caixaId, { valorInformado: 0, observacao: "Fechamento do teste da Fase 22.6.2" }, null);
+      await caixasService.fechar(caixaId, { valorInformado: 0, observacao: "Fechamento do teste da Fase 22.6.2" });
     }
 
     /** Fecha o caixa aberto, se houver — os testes de falha de caixa trocam o caixa no meio. */
@@ -7292,7 +7280,6 @@ describe("VendasService (integração — MongoDB real)", () => {
         pendencias: ((venda?.["efeitosPendentesCancelamento"] as { efeito: string }[] | undefined) ?? []).map((p) => p.efeito),
         saldo: produtoAtual.variantes[0]!.tamanhos.find((t) => String(t._id) === produto.tamanhoId)!.quantidade,
         movimentosCaixa: await connection.collection("movimentos_caixa").countDocuments({ vendaId, tipo: "cancelamento" }),
-        auditoria: await connection.collection("eventos_venda").countDocuments({ vendaId: oid(vendaId), tipo: { $in: ["venda.cancelada", "venda.devolvida"] } }),
         vendedor: {
           vendas: vendedor?.["vendas"],
           totalVendido: vendedor?.["totalVendido"],
@@ -7322,15 +7309,15 @@ describe("VendasService (integração — MongoDB real)", () => {
             const inicial = await estado(venda.id, vendedor.id, cliente.id, produto);
             expect(inicial.vendedor).toMatchObject({ vendas: 2, totalVendido: 200, excluido: false });
             expect(inicial.cliente).toMatchObject({ compras: 2, totalComprado: 200, excluido: false });
-            if (caso.vendedor) await vendedoresService.excluir(vendedor.id, null);
-            if (caso.cliente) await clientesService.excluir(cliente.id, null);
+            if (caso.vendedor) await vendedoresService.excluir(vendedor.id);
+            if (caso.cliente) await clientesService.excluir(cliente.id);
 
             const corpo = { tipo: "integral" as const, motivo: `22.6.2 ${caso.nome}`, idempotencyKey: chave("excluido") };
             const cancelada = await service.cancelar(venda.id, corpo, null); // antes da Fase 22.6.2: 404 depois da gravação
             expect(cancelada.status).toBe("cancelada");
 
             const depois = await estado(venda.id, vendedor.id, cliente.id, produto);
-            expect(depois).toMatchObject({ status: "cancelada", eventos: 1, pendencias: [], saldo: 9, movimentosCaixa: 1, auditoria: 1 });
+            expect(depois).toMatchObject({ status: "cancelada", eventos: 1, pendencias: [], saldo: 9, movimentosCaixa: 1 });
             expect(depois.vendedor).toEqual({ vendas: 1, totalVendido: 100, ultimaVenda: primeira.dataVenda.toISOString(), excluido: caso.vendedor });
             expect(depois.cliente).toEqual({ compras: 1, totalComprado: 100, ultimaCompra: primeira.dataVenda.toISOString(), excluido: caso.cliente });
             // Excluído continua fora das consultas cadastrais (não foi reativado).
@@ -7362,13 +7349,13 @@ describe("VendasService (integração — MongoDB real)", () => {
             },
             null,
           );
-          await vendedoresService.excluir(vendedor.id, null);
-          await clientesService.excluir(cliente.id, null);
+          await vendedoresService.excluir(vendedor.id);
+          await clientesService.excluir(cliente.id);
           const itemId = String(venda.itens[0]!._id);
           const corpo = { tipo: "parcial" as const, motivo: "parcial com excluídos", itens: [{ itemId, quantidade: 1 }], idempotencyKey: chave("parcial") };
           await service.cancelar(venda.id, corpo, null);
           const depois = await estado(venda.id, vendedor.id, cliente.id, produto);
-          expect(depois).toMatchObject({ eventos: 1, pendencias: [], saldo: 9, movimentosCaixa: 1, auditoria: 1 });
+          expect(depois).toMatchObject({ eventos: 1, pendencias: [], saldo: 9, movimentosCaixa: 1 });
           expect(depois.vendedor).toMatchObject({ vendas: 1, totalVendido: 200, excluido: true });
           expect(depois.cliente).toMatchObject({ compras: 1, totalComprado: 200, excluido: true });
           await service.cancelar(venda.id, corpo, null);
@@ -7386,7 +7373,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           const corpo = { tipo: "integral" as const, motivo: "vendedor removido do banco", idempotencyKey: chave("fisico") };
           await service.cancelar(venda.id, corpo, null);
           const depois = await estado(venda.id, vendedor.id, cliente.id, produto);
-          expect(depois).toMatchObject({ status: "cancelada", pendencias: [], saldo: 9, movimentosCaixa: 1, auditoria: 1 });
+          expect(depois).toMatchObject({ status: "cancelada", pendencias: [], saldo: 9, movimentosCaixa: 1 });
           expect(depois.vendedor).toEqual({ vendas: undefined, totalVendido: undefined, ultimaVenda: null, excluido: null }); // não recriado
           expect(await connection.collection("vendedores").countDocuments({ _id: oid(vendedor.id) })).toBe(0);
           expect(depois.cliente).toEqual({ compras: 1, totalComprado: 100, ultimaCompra: primeira.dataVenda.toISOString(), excluido: false });
@@ -7399,38 +7386,6 @@ describe("VendasService (integração — MongoDB real)", () => {
     });
 
     describe("8.2 falhas posteriores à gravação do evento", () => {
-      it("falha ao registrar a AUDITORIA: erro propagado (não vira sucesso), pendência gravada; replay conclui uma única vez", async () => {
-        const caixa = await abrirCaixa();
-        const modelo = (service as unknown as { eventoModel: { create: (...args: unknown[]) => Promise<unknown> } }).eventoModel;
-        try {
-          const { produto, vendedor, cliente, venda } = await cenario(caixa.id);
-          const corpo = { tipo: "integral" as const, motivo: "auditoria falha", idempotencyKey: chave("auditoria") };
-          const espiao = spyOn(modelo, "create").mockImplementation(async () => {
-            throw new Error("falha injetada no registro de auditoria");
-          });
-          let erro: unknown;
-          try {
-            erro = await capturar(service.cancelar(venda.id, corpo, null));
-          } finally {
-            espiao.mockRestore();
-          }
-          expect((erro as Error | null)?.message).toBe("falha injetada no registro de auditoria");
-
-          const parcial = await estado(venda.id, vendedor.id, cliente.id, produto);
-          // Evento gravado; estoque, caixa e agregados concluídos; só a auditoria ficou pendente.
-          expect(parcial).toMatchObject({ status: "cancelada", eventos: 1, pendencias: ["auditoria"], saldo: 9, movimentosCaixa: 1, auditoria: 0 });
-          expect(parcial.vendedor).toMatchObject({ vendas: 1, totalVendido: 100 });
-
-          await service.cancelar(venda.id, corpo, null);
-          const final = await estado(venda.id, vendedor.id, cliente.id, produto);
-          expect(final).toEqual({ ...parcial, pendencias: [], auditoria: 1 });
-          await service.cancelar(venda.id, corpo, null);
-          expect(await estado(venda.id, vendedor.id, cliente.id, produto)).toEqual(final);
-        } finally {
-          await fecharCaixaAtual();
-        }
-      });
-
       it("conflito persistente nos AGREGADOS (tentativas esgotadas): 409, pendência gravada; replay reverte uma única vez", async () => {
         const caixa = await abrirCaixa();
         try {
@@ -7452,13 +7407,13 @@ describe("VendasService (integração — MongoDB real)", () => {
           expect(chamadas).toBe(MAXIMO_TENTATIVAS_TRANSACAO);
 
           const parcial = await estado(venda.id, vendedor.id, cliente.id, produto);
-          expect(parcial).toMatchObject({ status: "cancelada", pendencias: ["agregados"], saldo: 9, movimentosCaixa: 1, auditoria: 1 });
+          expect(parcial).toMatchObject({ status: "cancelada", pendencias: ["agregados"], saldo: 9, movimentosCaixa: 1 });
           expect(parcial.vendedor).toMatchObject({ vendas: 2, totalVendido: 200 }); // nada aplicado pela transação abortada
           expect(parcial.cliente).toMatchObject({ compras: 2, totalComprado: 200 });
 
           await service.cancelar(venda.id, corpo, null);
           const final = await estado(venda.id, vendedor.id, cliente.id, produto);
-          expect(final).toMatchObject({ pendencias: [], movimentosCaixa: 1, auditoria: 1, saldo: 9 });
+          expect(final).toMatchObject({ pendencias: [], movimentosCaixa: 1, saldo: 9 });
           expect(final.vendedor).toMatchObject({ vendas: 1, totalVendido: 100, ultimaVenda: primeira.dataVenda.toISOString() });
           expect(final.cliente).toMatchObject({ compras: 1, totalComprado: 100 });
           await service.cancelar(venda.id, corpo, null);
@@ -7479,7 +7434,7 @@ describe("VendasService (integração — MongoDB real)", () => {
             ...args: Parameters<CaixasService["registrarMovimentoDeVenda"]>
           ) {
             espiao.mockRestore();
-            await this.fechar(args[0].caixaId, { valorInformado: 0, observacao: "fechado no meio do cancelamento" }, null);
+            await this.fechar(args[0].caixaId, { valorInformado: 0, observacao: "fechado no meio do cancelamento" });
             return original.apply(this, args); // o caixa real recusa: está fechado
           });
           let erro: unknown;
@@ -7492,7 +7447,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           expect((erro as ApiException).getStatus()).toBe(400);
 
           const parcial = await estado(venda.id, vendedor.id, cliente.id, produto);
-          expect(parcial).toMatchObject({ status: "cancelada", pendencias: ["caixa"], saldo: 9, movimentosCaixa: 0, auditoria: 1 });
+          expect(parcial).toMatchObject({ status: "cancelada", pendencias: ["caixa"], saldo: 9, movimentosCaixa: 0 });
           expect(parcial.vendedor).toMatchObject({ vendas: 1, totalVendido: 100 });
 
           // Sem caixa aberto: o replay não finge sucesso — 400 e a pendência continua.
@@ -7523,7 +7478,7 @@ describe("VendasService (integração — MongoDB real)", () => {
             ...args: Parameters<CaixasService["registrarMovimentoDeVenda"]>
           ) {
             espiao.mockRestore();
-            await this.fechar(args[0].caixaId, { valorInformado: 0, observacao: "fechado no meio do cancelamento" }, null);
+            await this.fechar(args[0].caixaId, { valorInformado: 0, observacao: "fechado no meio do cancelamento" });
             return original.apply(this, args);
           });
           try {
@@ -7542,16 +7497,16 @@ describe("VendasService (integração — MongoDB real)", () => {
           expect(lista.totalVendas).toBeGreaterThanOrEqual(1);
 
           // Sem caixa aberto: a conclusão não finge sucesso — o erro original e a pendência continuam.
-          const semCaixa = await capturar(service.concluirEfeitosPendentes(venda.id, null));
+          const semCaixa = await capturar(service.concluirEfeitosPendentes(venda.id));
           expect((semCaixa as ApiException).getStatus()).toBe(400);
           expect((await estado(venda.id, vendedor.id, cliente.id, produto)).pendencias).toEqual(["caixa"]);
 
           // Com caixa aberto: conclui uma única vez, sem a chave da operação original.
           const novoCaixa = await abrirCaixa();
-          await service.concluirEfeitosPendentes(venda.id, null);
+          await service.concluirEfeitosPendentes(venda.id);
           const final = await estado(venda.id, vendedor.id, cliente.id, produto);
           expect(final).toEqual({ ...parcial, pendencias: [], movimentosCaixa: 1 });
-          await service.concluirEfeitosPendentes(venda.id, null); // repetir não duplica
+          await service.concluirEfeitosPendentes(venda.id); // repetir não duplica
           expect(await estado(venda.id, vendedor.id, cliente.id, produto)).toEqual(final);
           expect(await connection.collection("movimentos_caixa").countDocuments({ vendaId: venda.id, tipo: "cancelamento", caixaId: oid(novoCaixa.id) })).toBe(1);
           expect((await service.listarEfeitosPendentes(50)).itens.some((item) => item.vendaId === venda.id)).toBe(false);
@@ -7570,7 +7525,7 @@ describe("VendasService (integração — MongoDB real)", () => {
             ...args: Parameters<CaixasService["registrarMovimentoDeVenda"]>
           ) {
             espiao.mockRestore();
-            await this.fechar(args[0].caixaId, { valorInformado: 0, observacao: "fechado no meio do cancelamento" }, null);
+            await this.fechar(args[0].caixaId, { valorInformado: 0, observacao: "fechado no meio do cancelamento" });
             return original.apply(this, args);
           });
           let erro: unknown;
@@ -7581,7 +7536,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           }
           expect((erro as ApiException).getStatus()).toBe(400);
           const depois = await estado(venda.id, vendedor.id, cliente.id, produto);
-          expect(depois).toMatchObject({ status: "cancelada", pendencias: [], movimentosCaixa: 0, auditoria: 1, saldo: 9 });
+          expect(depois).toMatchObject({ status: "cancelada", pendencias: [], movimentosCaixa: 0, saldo: 9 });
           expect(depois.vendedor).toMatchObject({ vendas: 1, totalVendido: 100 });
         } finally {
           await fecharCaixaAtual();
@@ -7592,7 +7547,7 @@ describe("VendasService (integração — MongoDB real)", () => {
         const caixa = await abrirCaixa();
         try {
           const { produto, vendedor, cliente, venda } = await cenario(caixa.id);
-          await zerarEstoqueEExcluir(produto);
+          await zerarEstoqueERemoverVariante(produto);
           const corpo = { tipo: "integral" as const, motivo: "produto excluído", idempotencyKey: chave("estoque") };
           const resposta = await service.cancelar(venda.id, corpo, null);
           const resumo = (resposta.toJSON() as { restauracaoEstoque?: { requerIntervencao?: number; concluidos?: number } }).restauracaoEstoque;
@@ -7610,7 +7565,7 @@ describe("VendasService (integração — MongoDB real)", () => {
         }
       });
 
-      it("evento ANTERIOR à fase (sem pendências gravadas): replay não reaplica agregados nem auditoria", async () => {
+      it("evento ANTERIOR à fase (sem pendências gravadas): replay não reaplica agregados", async () => {
         const caixa = await abrirCaixa();
         try {
           const { produto, vendedor, cliente, venda } = await cenario(caixa.id);
@@ -7628,17 +7583,17 @@ describe("VendasService (integração — MongoDB real)", () => {
     });
 
     describe("8.3 concorrência", () => {
-      it("duas requisições simultâneas com a MESMA chave (vendedor e cliente excluídos): um evento, uma reversão, uma auditoria, um caixa", async () => {
+      it("duas requisições simultâneas com a MESMA chave (vendedor e cliente excluídos): um evento, uma reversão, um caixa", async () => {
         const caixa = await abrirCaixa();
         try {
           const { produto, vendedor, cliente, venda } = await cenario(caixa.id);
-          await vendedoresService.excluir(vendedor.id, null);
-          await clientesService.excluir(cliente.id, null);
+          await vendedoresService.excluir(vendedor.id);
+          await clientesService.excluir(cliente.id);
           const corpo = { tipo: "integral" as const, motivo: "simultâneo", idempotencyKey: chave("mesma") };
           const resultados = await Promise.allSettled([service.cancelar(venda.id, corpo, null), service.cancelar(venda.id, corpo, null)]);
           expect(resultados.map((r) => r.status)).toEqual(["fulfilled", "fulfilled"]);
           const depois = await estado(venda.id, vendedor.id, cliente.id, produto);
-          expect(depois).toMatchObject({ status: "cancelada", eventos: 1, pendencias: [], saldo: 9, movimentosCaixa: 1, auditoria: 1 });
+          expect(depois).toMatchObject({ status: "cancelada", eventos: 1, pendencias: [], saldo: 9, movimentosCaixa: 1 });
           expect(depois.vendedor).toMatchObject({ vendas: 1, totalVendido: 100, excluido: true });
           expect(depois.cliente).toMatchObject({ compras: 1, totalComprado: 100, excluido: true });
         } finally {
@@ -7661,7 +7616,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           expect((recusa.reason as ApiException).getStatus()).toBe(409);
           const depois = await estado(venda.id, vendedor.id, cliente.id, produto);
           // A venda tem 1 unidade: integral ou parcial(1) levam ao mesmo fim — cancelada, uma única vez.
-          expect(depois).toMatchObject({ status: "cancelada", eventos: 1, pendencias: [], saldo: 9, movimentosCaixa: 1, auditoria: 1 });
+          expect(depois).toMatchObject({ status: "cancelada", eventos: 1, pendencias: [], saldo: 9, movimentosCaixa: 1 });
           expect(depois.vendedor).toMatchObject({ vendas: 1, totalVendido: 100 });
         } finally {
           await fecharCaixaAtual();
@@ -7672,14 +7627,14 @@ describe("VendasService (integração — MongoDB real)", () => {
         const caixa = await abrirCaixa();
         try {
           const { produto, vendedor, cliente, venda } = await cenario(caixa.id);
-          await vendedoresService.excluir(vendedor.id, null);
+          await vendedoresService.excluir(vendedor.id);
           const resultados = await Promise.allSettled([
             service.cancelar(venda.id, { tipo: "integral", motivo: "A", idempotencyKey: chave("a") }, null),
             service.cancelar(venda.id, { tipo: "integral", motivo: "B", idempotencyKey: chave("b") }, null),
           ]);
           expect(resultados.filter((r) => r.status === "fulfilled")).toHaveLength(1);
           const depois = await estado(venda.id, vendedor.id, cliente.id, produto);
-          expect(depois).toMatchObject({ status: "cancelada", eventos: 1, pendencias: [], saldo: 9, movimentosCaixa: 1, auditoria: 1 });
+          expect(depois).toMatchObject({ status: "cancelada", eventos: 1, pendencias: [], saldo: 9, movimentosCaixa: 1 });
           expect(depois.vendedor).toMatchObject({ vendas: 1, totalVendido: 100, excluido: true });
           expect(depois.cliente).toMatchObject({ compras: 1, totalComprado: 100 });
         } finally {
@@ -7687,33 +7642,28 @@ describe("VendasService (integração — MongoDB real)", () => {
         }
       });
 
-      it("dois replays SIMULTÂNEOS depois de uma falha parcial (agregados + auditoria pendentes): cada efeito uma única vez", async () => {
+      it("dois replays SIMULTÂNEOS depois de uma falha parcial (agregados pendentes): cada efeito uma única vez", async () => {
         const caixa = await abrirCaixa();
-        const modelo = (service as unknown as { eventoModel: { create: (...args: unknown[]) => Promise<unknown> } }).eventoModel;
         try {
           const { produto, vendedor, cliente, venda } = await cenario(caixa.id);
-          await vendedoresService.excluir(vendedor.id, null);
+          await vendedoresService.excluir(vendedor.id);
           const corpo = { tipo: "integral" as const, motivo: "falha dupla", idempotencyKey: chave("replay-concorrente") };
           const espiaoAgregados = spyOn(VendedoresRepository.prototype, "encontrarPorIdIncluindoExcluidos").mockImplementation(async () => {
             throw new Error("falha injetada nos agregados");
-          });
-          const espiaoAuditoria = spyOn(modelo, "create").mockImplementation(async () => {
-            throw new Error("falha injetada no registro de auditoria");
           });
           try {
             expect(await capturar(service.cancelar(venda.id, corpo, null))).toBeInstanceOf(Error);
           } finally {
             espiaoAgregados.mockRestore();
-            espiaoAuditoria.mockRestore();
           }
           const parcial = await estado(venda.id, vendedor.id, cliente.id, produto);
-          expect(parcial).toMatchObject({ pendencias: ["agregados", "auditoria"], movimentosCaixa: 1, auditoria: 0, saldo: 9 });
+          expect(parcial).toMatchObject({ pendencias: ["agregados"], movimentosCaixa: 1, saldo: 9 });
           expect(parcial.vendedor).toMatchObject({ vendas: 2, totalVendido: 200 });
 
           const resultados = await Promise.allSettled([service.cancelar(venda.id, corpo, null), service.cancelar(venda.id, corpo, null)]);
           expect(resultados.map((r) => r.status)).toEqual(["fulfilled", "fulfilled"]);
           const final = await estado(venda.id, vendedor.id, cliente.id, produto);
-          expect(final).toMatchObject({ pendencias: [], movimentosCaixa: 1, auditoria: 1, saldo: 9 });
+          expect(final).toMatchObject({ pendencias: [], movimentosCaixa: 1, saldo: 9 });
           expect(final.vendedor).toMatchObject({ vendas: 1, totalVendido: 100, excluido: true });
           expect(final.cliente).toMatchObject({ compras: 1, totalComprado: 100 });
         } finally {
@@ -7745,7 +7695,7 @@ describe("VendasService (integração — MongoDB real)", () => {
 
     async function fecharCaixaAtual() {
       const atual = await caixasService.obterAtual();
-      if (atual) await caixasService.fechar(atual.id, { valorInformado: 0, observacao: "Fechamento do teste da Fase 22.6.3" }, null);
+      if (atual) await caixasService.fechar(atual.id, { valorInformado: 0, observacao: "Fechamento do teste da Fase 22.6.3" });
     }
 
     /** Vendedor/cliente com DUAS vendas de 100 (a segunda com 2 unidades de 50), para uma reversão em dobro aparecer. */
@@ -7771,7 +7721,6 @@ describe("VendasService (integração — MongoDB real)", () => {
       return {
         eventos: (venda?.["cancelamentos"] as unknown[]).length,
         movimentosCaixa: await connection.collection("movimentos_caixa").countDocuments({ vendaId, tipo: "cancelamento" }),
-        auditoria: await connection.collection("eventos_venda").countDocuments({ vendaId: oid(vendaId), tipo: { $in: ["venda.cancelada", "venda.devolvida"] } }),
         vendedor: { vendas: vendedor?.["vendas"], totalVendido: vendedor?.["totalVendido"] },
       };
     }
@@ -7784,7 +7733,7 @@ describe("VendasService (integração — MongoDB real)", () => {
         ...args: Parameters<CaixasService["registrarMovimentoDeVenda"]>
       ) {
         espiao.mockRestore();
-        await this.fechar(args[0].caixaId, { valorInformado: 0, observacao: "fechado no meio do cancelamento" }, null);
+        await this.fechar(args[0].caixaId, { valorInformado: 0, observacao: "fechado no meio do cancelamento" });
         return original.apply(this, args);
       });
       return espiao;
@@ -7821,7 +7770,7 @@ describe("VendasService (integração — MongoDB real)", () => {
         const depoisDoErro = await lida(venda.id);
         expect(depoisDoErro.cancelamentos).toHaveLength(1);
         expect(eventoDe(depoisDoErro, corpo.idempotencyKey)?.efeitosPosteriores).toBe("pendentes");
-        expect(await contagens(venda.id, vendedor.id)).toEqual({ eventos: 1, movimentosCaixa: 0, auditoria: 1, vendedor: { vendas: 2, totalVendido: 200 } });
+        expect(await contagens(venda.id, vendedor.id)).toEqual({ eventos: 1, movimentosCaixa: 0, vendedor: { vendas: 2, totalVendido: 200 } });
 
         const semCaixa = await capturar(service.cancelar(venda.id, corpo, null));
         expect((semCaixa as ApiException).getStatus()).toBe(400);
@@ -7832,8 +7781,8 @@ describe("VendasService (integração — MongoDB real)", () => {
         expect(eventoDe(json(replay), corpo.idempotencyKey)?.efeitosPosteriores).toBe("concluidos");
         expect(eventoDe(await lida(venda.id), corpo.idempotencyKey)?.efeitosPosteriores).toBe("concluidos");
         const final = await contagens(venda.id, vendedor.id);
-        // Parcial que mantém a venda ativa: agregados intocados; um evento, um movimento, uma auditoria.
-        expect(final).toEqual({ eventos: 1, movimentosCaixa: 1, auditoria: 1, vendedor: { vendas: 2, totalVendido: 200 } });
+        // Parcial que mantém a venda ativa: agregados intocados; um evento, um movimento.
+        expect(final).toEqual({ eventos: 1, movimentosCaixa: 1, vendedor: { vendas: 2, totalVendido: 200 } });
         await service.cancelar(venda.id, corpo, null);
         expect(await contagens(venda.id, vendedor.id)).toEqual(final);
       } finally {
@@ -7859,7 +7808,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       }
     });
 
-    it("6/8. duas requisições simultâneas com a mesma chave (integral): ambas `concluidos`; agregados, caixa e auditoria uma vez", async () => {
+    it("6/8. duas requisições simultâneas com a mesma chave (integral): ambas `concluidos`; agregados e caixa uma vez", async () => {
       const caixa = await abrirCaixa();
       try {
         const { venda, vendedor } = await cenario(caixa.id);
@@ -7867,7 +7816,7 @@ describe("VendasService (integração — MongoDB real)", () => {
         const [a, b] = await Promise.all([service.cancelar(venda.id, corpo, null), service.cancelar(venda.id, corpo, null)]);
         expect(eventoDe(json(a), corpo.idempotencyKey)?.efeitosPosteriores).toBe("concluidos");
         expect(eventoDe(json(b), corpo.idempotencyKey)?.efeitosPosteriores).toBe("concluidos");
-        expect(await contagens(venda.id, vendedor.id)).toEqual({ eventos: 1, movimentosCaixa: 1, auditoria: 1, vendedor: { vendas: 1, totalVendido: 100 } });
+        expect(await contagens(venda.id, vendedor.id)).toEqual({ eventos: 1, movimentosCaixa: 1, vendedor: { vendas: 1, totalVendido: 100 } });
       } finally {
         await fecharCaixaAtual();
       }
@@ -7908,7 +7857,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       const caixa = await abrirCaixa();
       try {
         const { venda, produto } = await cenario(caixa.id);
-        await zerarEstoqueEExcluir(produto);
+        await zerarEstoqueERemoverVariante(produto);
         const k = chave("estoque");
         const resposta = json(await service.cancelar(venda.id, { tipo: "integral", motivo: "produto excluído", idempotencyKey: k }, null));
         const evento = eventoDe(resposta, k)!;
@@ -7941,7 +7890,7 @@ describe("VendasService (integração — MongoDB real)", () => {
     // Um teste que falhe no meio nunca deixa o caixa aberto para os seguintes.
     afterEach(async () => {
       const aberto = await caixasService.obterAtual();
-      if (aberto) await caixasService.fechar(aberto.id, { valorInformado: aberto.resumo.dinheiroEsperado }, null);
+      if (aberto) await caixasService.fechar(aberto.id, { valorInformado: aberto.resumo.dinheiroEsperado });
     });
 
     const cent = (v: number) => Math.round(v * 100);
@@ -7993,7 +7942,7 @@ describe("VendasService (integração — MongoDB real)", () => {
 
     it("1. recebimento INTEGRAL de uma venda FIADO: todas as parcelas quitadas, cada uma com a trilha do recebimento", async () => {
       const { venda: v } = await fiado300em3();
-      const r = await service.receberPagamento(v.id, { forma: "PIX", valor: 300, idempotencyKey: `d2-1-${v.id}` }, null);
+      const r = await service.receberPagamento(v.id, { forma: "PIX", valor: 300, idempotencyKey: `d2-1-${v.id}` });
       expect(r.status).toBe("concluida");
       expect(resumo(r)).toEqual([
         { n: 1, recebido: 100, saldo: 0, quitada: true },
@@ -8013,7 +7962,7 @@ describe("VendasService (integração — MongoDB real)", () => {
 
     it("2. BO23/D2: recebimento de 150 em 3 × 100 quita a 1ª e abate 50 da 2ª; a baixa da 2ª aceita só os 50; a 3ª segue com 100", async () => {
       const { venda: v, parcelaIds } = await fiado300em3();
-      const r = await service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 150, idempotencyKey: `d2-2-${v.id}` }, null);
+      const r = await service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 150, idempotencyKey: `d2-2-${v.id}` });
       expect(r.valorPendente).toBe(150);
       expect(resumo(r)).toEqual([
         { n: 1, recebido: 100, saldo: 0, quitada: true },
@@ -8029,11 +7978,11 @@ describe("VendasService (integração — MongoDB real)", () => {
       ]);
 
       // 7. Baixa acima do saldo individual é recusada, sem efeito.
-      expect(await motivo(service.baixarParcela(v.id, parcelaIds[1]!, { formaPagamento: "PIX", valor: 100, idempotencyKey: `d2-2b-${v.id}` }, null))).toContain(
+      expect(await motivo(service.baixarParcela(v.id, parcelaIds[1]!, { formaPagamento: "PIX", valor: 100, idempotencyKey: `d2-2b-${v.id}` }))).toContain(
         "é maior que o saldo da parcela 2/3 (50.00)",
       );
       // 6. Baixa da parcela parcialmente paga: cobra exatamente o saldo (50).
-      const b = await service.baixarParcela(v.id, parcelaIds[1]!, { formaPagamento: "PIX", valor: 50, idempotencyKey: `d2-2c-${v.id}` }, null);
+      const b = await service.baixarParcela(v.id, parcelaIds[1]!, { formaPagamento: "PIX", valor: 50, idempotencyKey: `d2-2c-${v.id}` });
       expect(b.pagamentos.at(-1)?.valor).toBe(50);
       expect(b.valorPendente).toBe(100);
       expect(resumo(b)).toEqual([
@@ -8051,7 +8000,7 @@ describe("VendasService (integração — MongoDB real)", () => {
 
     it("3. recebimento menor que o saldo da 1ª parcela: abate só a 1ª", async () => {
       const { venda: v } = await fiado300em3();
-      const r = await service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 30, idempotencyKey: `d2-3-${v.id}` }, null);
+      const r = await service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 30, idempotencyKey: `d2-3-${v.id}` });
       expect(resumo(r)).toEqual([
         { n: 1, recebido: 30, saldo: 70, quitada: false },
         { n: 2, recebido: 0, saldo: 100, quitada: false },
@@ -8062,7 +8011,7 @@ describe("VendasService (integração — MongoDB real)", () => {
 
     it("4. recebimento que quita duas parcelas e parte da terceira", async () => {
       const { venda: v } = await fiado300em3();
-      const r = await service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 250, idempotencyKey: `d2-4-${v.id}` }, null);
+      const r = await service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 250, idempotencyKey: `d2-4-${v.id}` });
       expect(resumo(r)).toEqual([
         { n: 1, recebido: 100, saldo: 0, quitada: true },
         { n: 2, recebido: 100, saldo: 0, quitada: true },
@@ -8074,9 +8023,9 @@ describe("VendasService (integração — MongoDB real)", () => {
 
     it("5. recebimentos parciais sucessivos continuam de onde o anterior parou", async () => {
       const { venda: v } = await fiado300em3();
-      await service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 30, idempotencyKey: `d2-5a-${v.id}` }, null);
-      await service.receberPagamento(v.id, { forma: "PIX", valor: 30, idempotencyKey: `d2-5b-${v.id}` }, null);
-      const r = await service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 60, idempotencyKey: `d2-5c-${v.id}` }, null);
+      await service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 30, idempotencyKey: `d2-5a-${v.id}` });
+      await service.receberPagamento(v.id, { forma: "PIX", valor: 30, idempotencyKey: `d2-5b-${v.id}` });
+      const r = await service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 60, idempotencyKey: `d2-5c-${v.id}` });
       expect(resumo(r)).toEqual([
         { n: 1, recebido: 100, saldo: 0, quitada: true },
         { n: 2, recebido: 20, saldo: 80, quitada: false },
@@ -8089,9 +8038,9 @@ describe("VendasService (integração — MongoDB real)", () => {
 
     it("8. recebimento acima do saldo da venda é recusado sem efeito nenhum", async () => {
       const { venda: v } = await fiado300em3();
-      await service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 250, idempotencyKey: `d2-8a-${v.id}` }, null);
+      await service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 250, idempotencyKey: `d2-8a-${v.id}` });
       const antes = await service.obterPorId(v.id);
-      expect(await motivo(service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 60, idempotencyKey: `d2-8b-${v.id}` }, null))).toContain(
+      expect(await motivo(service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 60, idempotencyKey: `d2-8b-${v.id}` }))).toContain(
         "Recebimento maior que o saldo pendente (50.00)",
       );
       const depois = await conferirInvariantes(v.id);
@@ -8101,8 +8050,8 @@ describe("VendasService (integração — MongoDB real)", () => {
 
     it("9. parcela quitada não aceita nova baixa", async () => {
       const { venda: v, parcelaIds } = await fiado300em3();
-      await service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 100, idempotencyKey: `d2-9a-${v.id}` }, null);
-      expect(await motivo(service.baixarParcela(v.id, parcelaIds[0]!, { formaPagamento: "PIX", idempotencyKey: `d2-9b-${v.id}` }, null))).toContain(
+      await service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 100, idempotencyKey: `d2-9a-${v.id}` });
+      expect(await motivo(service.baixarParcela(v.id, parcelaIds[0]!, { formaPagamento: "PIX", idempotencyKey: `d2-9b-${v.id}` }))).toContain(
         "Esta parcela já está quitada.",
       );
       await conferirInvariantes(v.id);
@@ -8111,7 +8060,7 @@ describe("VendasService (integração — MongoDB real)", () => {
     it("10. venda sem FIADO: nenhuma parcela, nada a distribuir (e nada a receber)", async () => {
       const { venda: v } = await venda(100, [{ forma: "DINHEIRO", valor: 100 }]);
       expect(v.parcelas).toHaveLength(0);
-      expect(await motivo(service.receberPagamento(v.id, { forma: "PIX", valor: 10, idempotencyKey: `d2-10-${v.id}` }, null))).toContain("já está quitada");
+      expect(await motivo(service.receberPagamento(v.id, { forma: "PIX", valor: 10, idempotencyKey: `d2-10-${v.id}` }))).toContain("já está quitada");
       await conferirInvariantes(v.id);
     });
 
@@ -8122,7 +8071,7 @@ describe("VendasService (integração — MongoDB real)", () => {
         { forma: "FIADO", valor: 150, parcelas: 3 },
       ]);
       expect(v.parcelas.map((p) => p.valor)).toEqual([50, 50, 50]);
-      const r = await service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 75, idempotencyKey: `d2-11-${v.id}` }, null);
+      const r = await service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 75, idempotencyKey: `d2-11-${v.id}` });
       expect(resumo(r)).toEqual([
         { n: 1, recebido: 50, saldo: 0, quitada: true },
         { n: 2, recebido: 25, saldo: 25, quitada: false },
@@ -8136,8 +8085,8 @@ describe("VendasService (integração — MongoDB real)", () => {
     it("12. retry idêntico do recebimento (mesma chave e valor) não distribui de novo nem duplica pagamento/movimento", async () => {
       const { venda: v } = await fiado300em3();
       const chave = `d2-12-${v.id}`;
-      const r1 = await service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 150, idempotencyKey: chave }, null);
-      const r2 = await service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 150, idempotencyKey: chave }, null);
+      const r1 = await service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 150, idempotencyKey: chave });
+      const r2 = await service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 150, idempotencyKey: chave });
       expect(resumo(r2)).toEqual(resumo(r1));
       expect(r2.pagamentos).toHaveLength(1);
       expect(r2.parcelas.flatMap((p) => p.recebimentos)).toHaveLength(2);
@@ -8147,14 +8096,14 @@ describe("VendasService (integração — MongoDB real)", () => {
 
     it("12b. retry idêntico da BAIXA de parcela parcialmente paga: reconhecido pela trilha da parcela, uma só baixa", async () => {
       const { venda: v, parcelaIds } = await fiado300em3();
-      await service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 150, idempotencyKey: `d2-12b-r-${v.id}` }, null);
+      await service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 150, idempotencyKey: `d2-12b-r-${v.id}` });
       const chave = `d2-12b-${v.id}`;
-      const b1 = await service.baixarParcela(v.id, parcelaIds[1]!, { formaPagamento: "PIX", idempotencyKey: chave }, null);
-      const b2 = await service.baixarParcela(v.id, parcelaIds[1]!, { formaPagamento: "PIX", idempotencyKey: chave }, null);
+      const b1 = await service.baixarParcela(v.id, parcelaIds[1]!, { formaPagamento: "PIX", idempotencyKey: chave });
+      const b2 = await service.baixarParcela(v.id, parcelaIds[1]!, { formaPagamento: "PIX", idempotencyKey: chave });
       expect(b2.pagamentos).toHaveLength(b1.pagamentos.length);
       expect(b2.valorPendente).toBe(100);
       // A mesma chave numa OUTRA parcela é conflito, nunca replay.
-      const erro = await motivoCompleto(service.baixarParcela(v.id, parcelaIds[2]!, { formaPagamento: "PIX", idempotencyKey: chave }, null));
+      const erro = await motivoCompleto(service.baixarParcela(v.id, parcelaIds[2]!, { formaPagamento: "PIX", idempotencyKey: chave }));
       expect(erro?.getStatus()).toBe(409);
       expect(await connection.collection("movimentos_caixa").countDocuments({ vendaId: v.id })).toBe(2);
       await conferirInvariantes(v.id);
@@ -8163,10 +8112,10 @@ describe("VendasService (integração — MongoDB real)", () => {
     it("13. operações CONCORRENTES (recebimentos e baixa) nunca deixam saldo negativo, pagamento além do total ou parcelas divergentes", async () => {
       const { venda: v, parcelaIds } = await fiado300em3();
       const resultados = await Promise.allSettled([
-        service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 150, idempotencyKey: `d2-13a-${v.id}` }, null),
-        service.receberPagamento(v.id, { forma: "PIX", valor: 200, idempotencyKey: `d2-13b-${v.id}` }, null),
-        service.baixarParcela(v.id, parcelaIds[0]!, { formaPagamento: "PIX", idempotencyKey: `d2-13c-${v.id}` }, null),
-        service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 150, idempotencyKey: `d2-13a-${v.id}` }, null),
+        service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 150, idempotencyKey: `d2-13a-${v.id}` }),
+        service.receberPagamento(v.id, { forma: "PIX", valor: 200, idempotencyKey: `d2-13b-${v.id}` }),
+        service.baixarParcela(v.id, parcelaIds[0]!, { formaPagamento: "PIX", idempotencyKey: `d2-13c-${v.id}` }),
+        service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 150, idempotencyKey: `d2-13a-${v.id}` }),
       ]);
       const final = await conferirInvariantes(v.id);
       expect(final.valorPago).toBeLessThanOrEqual(final.valorFinal);
@@ -8191,7 +8140,7 @@ describe("VendasService (integração — MongoDB real)", () => {
         throw new Error("falha simulada do MongoDB");
       });
       try {
-        await expect(service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 150, idempotencyKey: `d2-14-${v.id}` }, null)).rejects.toThrow("falha simulada do MongoDB");
+        await expect(service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 150, idempotencyKey: `d2-14-${v.id}` })).rejects.toThrow("falha simulada do MongoDB");
       } finally {
         espiao.mockRestore();
       }
@@ -8201,7 +8150,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       expect(depois.valorPendente).toBe(300);
       expect(await connection.collection("movimentos_caixa").countDocuments({ vendaId: v.id })).toBe(0);
       // E o retry da mesma operação, depois da falha, aplica uma única vez.
-      const r = await service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 150, idempotencyKey: `d2-14-${v.id}` }, null);
+      const r = await service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 150, idempotencyKey: `d2-14-${v.id}` });
       expect(r.valorPendente).toBe(150);
       await conferirInvariantes(v.id);
     });
@@ -8214,7 +8163,7 @@ describe("VendasService (integração — MongoDB real)", () => {
         { _id: new Types.ObjectId(v.id) },
         { $set: { "parcelas.1.vencimento": new Date(base.getTime() + 60 * 86_400_000), "parcelas.2.vencimento": base } },
       );
-      const r = await service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 150, idempotencyKey: `d2-ordem-${v.id}` }, null);
+      const r = await service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 150, idempotencyKey: `d2-ordem-${v.id}` });
       expect(resumo(r)).toEqual([
         { n: 1, recebido: 100, saldo: 0, quitada: true },
         { n: 2, recebido: 0, saldo: 100, quitada: false },
@@ -8226,13 +8175,13 @@ describe("VendasService (integração — MongoDB real)", () => {
     it("15. invariante em sequência mista: recebimentos, baixas e centavos quebrados (100 em 3 → 33,33 / 33,33 / 33,34)", async () => {
       const { venda: v, parcelaIds } = await venda(100, [{ forma: "FIADO", valor: 100, parcelas: 3 }]);
       expect(v.parcelas.map((p) => p.valor)).toEqual([33.33, 33.33, 33.34]);
-      await service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 0.01, idempotencyKey: `d2-15a-${v.id}` }, null);
+      await service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 0.01, idempotencyKey: `d2-15a-${v.id}` });
       await conferirInvariantes(v.id);
-      await service.receberPagamento(v.id, { forma: "PIX", valor: 40, idempotencyKey: `d2-15b-${v.id}` }, null);
+      await service.receberPagamento(v.id, { forma: "PIX", valor: 40, idempotencyKey: `d2-15b-${v.id}` });
       await conferirInvariantes(v.id);
-      await service.baixarParcela(v.id, parcelaIds[1]!, { formaPagamento: "DINHEIRO", idempotencyKey: `d2-15c-${v.id}` }, null);
+      await service.baixarParcela(v.id, parcelaIds[1]!, { formaPagamento: "DINHEIRO", idempotencyKey: `d2-15c-${v.id}` });
       await conferirInvariantes(v.id);
-      const fim = await service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 33.34, idempotencyKey: `d2-15d-${v.id}` }, null);
+      const fim = await service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 33.34, idempotencyKey: `d2-15d-${v.id}` });
       expect(fim.status).toBe("concluida");
       expect(fim.parcelas.every((p) => p.pagoEm)).toBe(true);
       await conferirInvariantes(v.id);
@@ -8240,7 +8189,7 @@ describe("VendasService (integração — MongoDB real)", () => {
 
     it("cancelamento de venda fiada com recebimento: parcelas abertas saem como 'cancelada' na API, nunca como saldo a receber", async () => {
       const { venda: v } = await fiado300em3();
-      await service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 150, idempotencyKey: `d2-canc-${v.id}` }, null);
+      await service.receberPagamento(v.id, { forma: "DINHEIRO", valor: 150, idempotencyKey: `d2-canc-${v.id}` });
       const cancelada = await service.cancelar(v.id, { tipo: "integral", motivo: "Teste D2" }, null);
       const json = cancelada.toJSON() as unknown as { parcelas: Array<{ situacao: string }> };
       expect(json.parcelas.map((p) => p.situacao)).toEqual(["quitada", "cancelada", "cancelada"]);

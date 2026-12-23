@@ -1,6 +1,4 @@
 import { Injectable } from "@nestjs/common";
-import { InjectModel } from "@nestjs/mongoose";
-import type { Model, Types } from "mongoose";
 import { ApiException } from "../../common/exceptions/api.exception.js";
 import type { ApiFacets, ApiMeta } from "../../common/types/api-response.interface.js";
 import { ProdutosRepository } from "../produtos/produtos.repository.js";
@@ -30,10 +28,10 @@ import type { AtualizarFornecedorDto } from "./dto/atualizar-fornecedor.dto.js";
 import type { CriarFornecedorDto } from "./dto/criar-fornecedor.dto.js";
 import type { EnderecoFornecedorDto } from "./dto/endereco-fornecedor.dto.js";
 import type { ListarFornecedoresQueryDto } from "./dto/listar-fornecedores-query.dto.js";
-import { EventoFornecedor, type EventoFornecedorDocument } from "./schemas/evento-fornecedor.schema.js";
 import type { Fornecedor, FornecedorDocument } from "./schemas/fornecedor.schema.js";
 import { normalizarTelefone } from "./utils/normalizacao.util.js";
 import { SequenciasService } from "../sequencias/sequencias.service.js";
+import type { ClassificacaoCusto } from "../produtos/schemas/custo-produto.schema.js";
 
 /** Espelha `Fornecedor` do Backoffice (`src/types/fornecedor.ts`) — inclui os agregados calculados. */
 export interface FornecedorRespostaPublica {
@@ -68,7 +66,9 @@ export interface HistoricoFornecedorItem {
   codProduto: string;
   vinculadoEm: Date;
   desvinculadoEm: null;
-  precoCusto: number;
+  /** Aquisições — custo do lote (pode ser `null` quando desconhecido) e a classificação dele. */
+  custoUnitario: number | null;
+  custoClassificacao: ClassificacaoCusto;
   precoVenda: number;
   situacao: "atual";
 }
@@ -79,10 +79,9 @@ export class FornecedoresService {
     private readonly fornecedoresRepository: FornecedoresRepository,
     private readonly produtosRepository: ProdutosRepository,
     private readonly sequenciasService: SequenciasService,
-    @InjectModel(EventoFornecedor.name) private readonly eventoModel: Model<EventoFornecedorDocument>,
   ) {}
 
-  async criar(dto: CriarFornecedorDto, usuarioId: string | null): Promise<FornecedorRespostaPublica> {
+  async criar(dto: CriarFornecedorDto): Promise<FornecedorRespostaPublica> {
     const telefoneNormalizado = normalizarTelefone(dto.telefone ?? "");
     await this.garantirTelefoneDisponivel(telefoneNormalizado);
 
@@ -107,7 +106,6 @@ export class FornecedoresService {
       excluidoEm: null,
     });
 
-    await this.registrarEvento(fornecedor.id, "fornecedor.criado", usuarioId, { codigo });
     return this.paraRespostaPublica(fornecedor, { produtosVinculados: 0, valorEmCusto: 0, ultimaEntrada: null });
   }
 
@@ -174,7 +172,7 @@ export class FornecedoresService {
     return this.paraRespostaPublica(fornecedor, agregado);
   }
 
-  async atualizar(id: string, dto: AtualizarFornecedorDto, usuarioId: string | null): Promise<FornecedorRespostaPublica> {
+  async atualizar(id: string, dto: AtualizarFornecedorDto): Promise<FornecedorRespostaPublica> {
     const telefoneNormalizado = normalizarTelefone(dto.telefone ?? "");
     await this.garantirTelefoneDisponivel(telefoneNormalizado, id);
     const endereco = this.normalizarEndereco(dto.endereco);
@@ -192,7 +190,6 @@ export class FornecedoresService {
       documento.endereco = endereco;
     });
 
-    await this.registrarEvento(fornecedor.id, "fornecedor.atualizado", usuarioId, {});
     const agregado = await this.calcularAgregado(id);
     return this.paraRespostaPublica(fornecedor, agregado);
   }
@@ -203,7 +200,7 @@ export class FornecedoresService {
    * para um fornecedor que "desapareceu" sem aviso. Mesma regra já aplicada
    * pelo mock (`cadastros.mock.ts`), replicada aqui contra dados reais.
    */
-  async excluir(id: string, usuarioId: string | null): Promise<void> {
+  async excluir(id: string): Promise<void> {
     const fornecedor = await this.fornecedoresRepository.encontrarPorIdOuFalhar(id);
     const vinculados = await this.produtosRepository.listarTodosAtivos({ fornecedorId: id });
     if (vinculados.length > 0) {
@@ -213,7 +210,6 @@ export class FornecedoresService {
     }
     fornecedor.excluidoEm = new Date();
     await fornecedor.save();
-    await this.registrarEvento(fornecedor.id, "fornecedor.excluido", usuarioId, {});
   }
 
   /**
@@ -283,19 +279,12 @@ export class FornecedoresService {
     return { ...json, ...agregado };
   }
 
-  private async registrarEvento(
-    fornecedorId: string | Types.ObjectId,
-    tipo: string,
-    usuarioId: string | null,
-    detalhes: Record<string, unknown>,
-  ): Promise<void> {
-    await this.eventoModel.create({ fornecedorId, tipo, usuarioId, detalhes });
-  }
 }
 
 function calcularAgregadoDeProdutos(produtos: ProdutoDocument[]): AgregadoFornecedor {
   if (produtos.length === 0) return { produtosVinculados: 0, valorEmCusto: 0, ultimaEntrada: null };
-  const valorEmCusto = produtos.reduce((soma, produto) => soma + produto.precoCusto * produto.quantidadeTotal, 0);
+  // Aquisições — valor a custo do estoque vinculado: só lotes com custo conhecido (real ou estimado) entram na soma.
+  const valorEmCusto = produtos.reduce((soma, produto) => soma + (produto.custo?.unitario ?? 0) * produto.quantidadeTotal, 0);
   const ultimaEntrada = produtos.reduce<Date>(
     (maior, produto) => (produto.criadoEm > maior ? produto.criadoEm : maior),
     produtos[0]!.criadoEm,
@@ -331,7 +320,8 @@ function mapearHistoricoItem(produto: ProdutoDocument): HistoricoFornecedorItem 
     codProduto: produto.codProduto,
     vinculadoEm: produto.criadoEm,
     desvinculadoEm: null,
-    precoCusto: produto.precoCusto,
+    custoUnitario: produto.custo?.unitario ?? null,
+    custoClassificacao: produto.custo?.classificacao ?? "desconhecido",
     precoVenda: precoEfetivo(produto),
     situacao: "atual",
   };

@@ -22,6 +22,7 @@ import { GaleriaService } from "./galeria.service.js";
 import { CACHE_CONTROL_MIDIA, LIMITE_MIDIAS_GALERIA, MEDIA_STORAGE } from "./media.constants.js";
 import { MediaModule } from "./media.module.js";
 import { UploadsMidiaRepository } from "./uploads/uploads-midia.repository.js";
+import { excluirProdutoParaTeste } from "../../test-utils/produtos-teste.util.js";
 
 const JWT_MODULO_DE_TESTE = JwtModule.register({ global: true, secret: "segredo-de-teste", signOptions: { expiresIn: "15m" } });
 /** Os testes seguem a constante: 10 imagens POR VARIANTE (Fase 7) e 1 vídeo por produto. */
@@ -104,7 +105,6 @@ describe("GaleriaService (integração — MongoDB real, storage falso)", () => 
 
   afterAll(async () => {
     await connection.collection("produtos").deleteMany({});
-    await connection.collection("eventos_produto").deleteMany({});
     await connection.collection("uploads_midia").deleteMany({});
     await connection.collection<Sequencia>("sequencias").deleteMany({ _id: { $in: ["produto"] } });
     await moduleRef.close();
@@ -117,13 +117,13 @@ describe("GaleriaService (integração — MongoDB real, storage falso)", () => 
   const variantePadrao = new Map<string, string>();
   async function novoProduto(): Promise<string> {
     contador += 1;
-    const produto = await produtosService.criar({ nome: `Produto Galeria ${contador}`, categoria: "Vestidos", precoCusto: 50, precoVenda: 100, ehNovidade: false }, null);
-    variantePadrao.set(produto.id, String((await produtosService.adicionarVariante(produto.id, { cor: "Azul" }, null))._id));
+    const produto = await produtosService.criar({ nome: `Produto Galeria ${contador}`, categoria: "Vestidos", precoVenda: 100, ehNovidade: false });
+    variantePadrao.set(produto.id, String((await produtosService.adicionarVariante(produto.id, { cor: "Azul" }))._id));
     return produto.id;
   }
   /** A variante padrão já é "Azul": novas variantes do mesmo produto usam outra cor (padrão "Preto"). */
   async function novaVariante(produtoId: string, cor = "Preto"): Promise<string> {
-    return String((await produtosService.adicionarVariante(produtoId, { cor }, null))._id);
+    return String((await produtosService.adicionarVariante(produtoId, { cor }))._id);
   }
   function variante(produtoId: string): string {
     const id = variantePadrao.get(produtoId);
@@ -282,7 +282,7 @@ describe("GaleriaService (integração — MongoDB real, storage falso)", () => 
     it("produto inexistente e produto excluído retornam 404", async () => {
       expect((await erroApi(solicitar(new Types.ObjectId().toHexString()))).getStatus()).toBe(404);
       const produtoId = await novoProduto();
-      await produtosService.excluir(produtoId, null);
+      await excluirProdutoParaTeste(connection, produtoId);
       expect((await erroApi(solicitar(produtoId))).getStatus()).toBe(404);
       expect(storage.assinaturas).toHaveLength(0);
     });
@@ -614,16 +614,14 @@ describe("GaleriaService (integração — MongoDB real, storage falso)", () => 
       try {
         const operacao = erroApi(confirmar(produtoId, uploadId));
         await ponto.chegou.promessa;
-        await produtosService.excluir(produtoId, null);
+        await excluirProdutoParaTeste(connection, produtoId);
         ponto.liberacao.liberar();
         expect((await operacao).getStatus()).toBe(404);
       } finally {
         liberarTudo(ponto);
         espiao.mockRestore();
       }
-      const bruto = await produtoBruto(produtoId);
-      expect(bruto.excluidoEm).toBeInstanceOf(Date);
-      expect(bruto.midias ?? []).toHaveLength(0);
+      expect(await produtosBrutos().findOne({ _id: new Types.ObjectId(produtoId) })).toBeNull();
       expect((await registro(uploadId)).estado).toBe("pendente");
     });
 
@@ -875,7 +873,7 @@ describe("GaleriaService (integração — MongoDB real, storage falso)", () => 
       const produtoId = await novoProduto();
       const preta = await novaVariante(produtoId);
       const { uploadId } = await enviado(produtoId, "image/jpeg", 1024, undefined, preta);
-      await produtosService.removerVariante(produtoId, preta, null);
+      await produtosService.removerVariante(produtoId, preta);
       const erro = await erroApi(confirmar(produtoId, uploadId));
       expect(erro.getStatus()).toBe(409);
       expect(erro.message).toContain("variante");
@@ -942,7 +940,7 @@ describe("GaleriaService (integração — MongoDB real, storage falso)", () => 
       const produtoId = await novoProduto();
       expect(await galeria.listar(produtoId)).toEqual({ midias: [], variantes: [{ varianteId: variante(produtoId), midiaPrincipalId: null }] });
       contador += 1;
-      const semVariantes = await produtosService.criar({ nome: `Produto Sem Variante ${contador}`, categoria: "Vestidos", precoCusto: 50, precoVenda: 100, ehNovidade: false }, null);
+      const semVariantes = await produtosService.criar({ nome: `Produto Sem Variante ${contador}`, categoria: "Vestidos", precoVenda: 100, ehNovidade: false });
       expect(await galeria.listar(semVariantes.id)).toEqual({ midias: [], variantes: [] });
     });
 
@@ -1095,20 +1093,20 @@ describe("GaleriaService (integração — MongoDB real, storage falso)", () => 
       const daAzul = await confirmada(produtoId);
       const daPreta = await confirmada(produtoId, {}, "image/jpeg", preta);
       const antes = await produtoBruto(produtoId);
-      const erro = await erroApi(produtosService.removerVariante(produtoId, variante(produtoId), null));
+      const erro = await erroApi(produtosService.removerVariante(produtoId, variante(produtoId)));
       expect(erro.getStatus()).toBe(422);
       expect(erro.message).toContain("foto");
       expect((await produtoBruto(produtoId)).__v).toBe(antes.__v);
 
       await galeria.remover(produtoId, daAzul);
-      await produtosService.removerVariante(produtoId, variante(produtoId), null);
+      await produtosService.removerVariante(produtoId, variante(produtoId));
       const depois = await produtoBruto(produtoId);
       expect(depois.variantes.map((v) => String(v._id))).toEqual([preta]);
       expect(depois.midias!.map((midia) => [midia._id, String(midia.varianteId)])).toEqual([[daPreta, preta]]);
     });
   });
 
-  describe("Fase 8.6 — manutenção da galeria (B-05 e B-14)", () => {
+  describe("Fase 8.6 — manutenção da galeria (B-05)", () => {
     it("B-05: exclusão que falhou depois de a mídia sair da galeria é concluída pela manutenção (sem novo DELETE)", async () => {
       const produtoId = await novoProduto();
       const a = await confirmada(produtoId);
@@ -1127,49 +1125,7 @@ describe("GaleriaService (integração — MongoDB real, storage falso)", () => 
       expect(await uploadsRepository.listarExclusoesPendentes(10, new Types.ObjectId(produtoId))).toHaveLength(0);
     });
 
-    it("B-14: produto EXCLUÍDO tem fotos e vídeo retirados da galeria e apagados do R2; produto ATIVO não é tocado", async () => {
-      const excluido = await novoProduto();
-      const foto = await confirmada(excluido);
-      const video = await confirmada(excluido, {}, "video/mp4");
-      const chaves = [(await registro(foto)).chave, (await registro(video)).chave];
-      const ativo = await novoProduto();
-      const fotoAtiva = await confirmada(ativo);
-      const chaveAtiva = (await registro(fotoAtiva)).chave;
-      await produtosService.excluir(excluido, null); // sem estoque: exclusão lógica
 
-      const resultado = await galeria.executarManutencao();
-      expect(resultado.produtosLimpos).toBeGreaterThanOrEqual(1);
-      const bruto = await produtoBruto(excluido);
-      expect(bruto.midias).toEqual([]);
-      for (const variante of bruto.variantes) expect(variante.midiaPrincipalId).toBeNull();
-      for (const id of [foto, video]) {
-        const doc = await registro(id);
-        expect(doc.estado).toBe("removido");
-        expect(doc.objetoExcluidoEm).toBeInstanceOf(Date);
-      }
-      for (const chave of chaves) expect(storage.objetos.has(chave)).toBe(false);
-      // O produto ativo continua com a foto e o arquivo.
-      expect(await idsDaGaleria(ativo)).toEqual([fotoAtiva]);
-      expect(storage.objetos.has(chaveAtiva)).toBe(true);
-      // Idempotente: um novo ciclo não acha mais nada desse produto.
-      const repetido = await galeria.executarManutencao();
-      expect(repetido.produtosLimpos).toBe(0);
-    });
-
-    it("B-14: falha do storage ao apagar arquivos de produto excluído fica pendente e é concluída no ciclo seguinte", async () => {
-      const excluido = await novoProduto();
-      const foto = await confirmada(excluido);
-      const chave = (await registro(foto)).chave;
-      await produtosService.excluir(excluido, null);
-      storage.falhas.excluir = true;
-      const primeiro = await galeria.executarManutencao();
-      expect(primeiro.produtosLimpos).toBeGreaterThanOrEqual(1);
-      expect((await registro(foto)).estado).toBe("removido");
-      expect(storage.objetos.has(chave)).toBe(true);
-      storage.falhas.excluir = false;
-      await galeria.executarManutencao();
-      expect(storage.objetos.has(chave)).toBe(false);
-    });
 
     it("ciclos simultâneos no mesmo processo compartilham a mesma execução (nunca exclusão dupla)", async () => {
       const produtoId = await novoProduto();
@@ -1193,7 +1149,7 @@ describe("GaleriaService (integração — MongoDB real, storage falso)", () => 
         produtosRepository,
         1,
         () => confirmar(produtoId, uploadId),
-        () => produtosService.removerVariante(produtoId, preta, null),
+        () => produtosService.removerVariante(produtoId, preta),
       );
       expect(tentativas).toBe(2);
       expect((erroDe(resultado) as ApiException).getStatus()).toBe(409);
@@ -1268,35 +1224,7 @@ describe("GaleriaService (integração — MongoDB real, storage falso)", () => 
       expect((await produtoBruto(produtoId)).variantes[0]!.midiaPrincipalId ?? null).toBeNull();
     });
 
-    it("exclusão de produto (agora por salvarComRetentativa) × mutação da galeria: refaz e conclui, preservando a galeria", async () => {
-      const produtoId = await novoProduto();
-      const a = await confirmada(produtoId);
-      const { resultado, tentativas } = await executarComConflitosDeVersao(
-        produtosRepository,
-        1,
-        () => produtosService.excluir(produtoId, null),
-        () => galeria.definirPrincipal(produtoId, a),
-      );
-      expect(resultado.ok).toBe(true);
-      expect(tentativas).toBe(2);
-      const bruto = await produtoBruto(produtoId);
-      expect(bruto.excluidoEm).toBeInstanceOf(Date);
-      expect(bruto.variantes[0]!.midiaPrincipalId).toBe(a);
-      expect(bruto.midias!.map((midia) => midia._id)).toEqual([a]);
-      expect((await erroApi(galeria.listar(produtoId))).getStatus()).toBe(404);
-    });
 
-    it("exclusão de produto com retentativas esgotadas responde 409 e o produto continua ativo", async () => {
-      const produtoId = await novoProduto();
-      const { resultado } = await executarComConflitosDeVersao(
-        produtosRepository,
-        3,
-        () => produtosService.excluir(produtoId, null),
-        () => produtosBrutos().updateOne({ _id: new Types.ObjectId(produtoId) }, { $inc: { __v: 1 } }),
-      );
-      expect((erroDe(resultado) as ApiException).getStatus()).toBe(409);
-      expect((await produtoBruto(produtoId)).excluidoEm).toBeNull();
-    });
   });
 
   describe("validação estrutural na confirmação (Fase 60.4.3.4.1)", () => {

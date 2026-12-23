@@ -19,6 +19,16 @@ import {
   validarAmbiente,
   type AbrirContexto,
 } from "./desativar-admin.comando.js";
+import { capturarEventosSeguranca } from "../test-utils/eventos-seguranca.util.js";
+
+// Aquisições (spec v3, seção 14) — eventos de segurança vão para o log técnico; os testes observam o destino.
+let seg: ReturnType<typeof capturarEventosSeguranca>;
+beforeAll(() => {
+  seg = capturarEventosSeguranca();
+});
+afterAll(() => {
+  seg.restaurar();
+});
 
 /**
  * Fase 60.4.3.1.5 — comando `admin:desativar`.
@@ -188,7 +198,6 @@ describe("comando admin:desativar (Fase 60.4.3.1.5)", () => {
       const meus = await connection.collection("usuarios").find({ email: { $regex: `^${PREFIXO_EMAIL.replaceAll(".", "\\.")}` } }).toArray();
       const ids = meus.map((usuario) => usuario["_id"]);
       await connection.collection("refresh_tokens").deleteMany({ usuarioId: { $in: ids } });
-      await connection.collection("eventos_auth").deleteMany({ usuarioId: { $in: ids } });
       await connection.collection("usuarios").deleteMany({ _id: { $in: ids } });
       await moduleRef.close();
     });
@@ -252,7 +261,7 @@ describe("comando admin:desativar (Fase 60.4.3.1.5)", () => {
       expect(comandos.filter((nome) => ["createIndexes", "dropIndexes", "create", "drop", "collMod"].includes(nome))).toEqual([]);
       expect((await connection.collection("usuarios").findOne({ email: alvo.email }))?.["ativo"]).toBe(false);
       expect(await sessoesAtivas(alvo.objectId)).toBe(0);
-      expect(await connection.collection("eventos_auth").countDocuments({ usuarioId: alvo.objectId, tipo: "ADMIN_DEACTIVATED", executor: "operador-de-teste", motivo: MOTIVO })).toBe(1);
+      expect(seg.de(alvo.objectId, "ADMIN_DEACTIVATED").filter((e) => e["executor"] === "operador-de-teste" && e["motivo"] === MOTIVO).length).toBe(1);
       await expect(auth.login({ usuario: alvo.email, senha: SENHA }, contexto)).rejects.toThrow(ApiException);
       for (const sessao of alvo.sessoes) await expect(auth.refresh({ refreshToken: sessao.refreshToken }, contexto)).rejects.toThrow(ApiException);
       for (const sessao of alvo.sessoes) expect(texto).not.toContain(sessao.refreshToken);
@@ -262,7 +271,7 @@ describe("comando admin:desativar (Fase 60.4.3.1.5)", () => {
       expect(segunda.codigo).toBe(CODIGOS_DE_SAIDA.sucesso);
       expect(segunda.texto).toContain("já estava inativo");
       expect(segunda.texto).toContain("não duplicado");
-      expect(await connection.collection("eventos_auth").countDocuments({ usuarioId: alvo.objectId, tipo: "ADMIN_DEACTIVATED" })).toBe(1);
+      expect(seg.de(alvo.objectId, "ADMIN_DEACTIVATED").length).toBe(1);
     });
 
     it("alvo inexistente: código 1, nada criado", async () => {

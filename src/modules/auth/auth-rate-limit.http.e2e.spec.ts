@@ -66,7 +66,6 @@ describe("HTTP — Auth: rate limiting de POST /auth/login (Etapa 24)", () => {
   afterEach(async () => {
     await connection.collection("usuarios").deleteMany({});
     await connection.collection("refresh_tokens").deleteMany({});
-    await connection.collection("eventos_auth").deleteMany({});
     await connection.collection<Sequencia>("sequencias").deleteMany({ _id: "usuario" });
     await app.close();
   });

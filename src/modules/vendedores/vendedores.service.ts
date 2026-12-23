@@ -1,7 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { Injectable } from "@nestjs/common";
-import { InjectModel } from "@nestjs/mongoose";
-import type { Model, Types } from "mongoose";
+import type { Types } from "mongoose";
 import { ApiException } from "../../common/exceptions/api.exception.js";
 import type { ApiFacets, ApiMeta } from "../../common/types/api-response.interface.js";
 import { PdvAuthRepository } from "../pdv-auth/pdv-auth.repository.js";
@@ -23,7 +22,6 @@ import type { AtualizarVendedorDto } from "./dto/atualizar-vendedor.dto.js";
 import type { CriarVendedorDto } from "./dto/criar-vendedor.dto.js";
 import type { ListarVendedoresQueryDto } from "./dto/listar-vendedores-query.dto.js";
 import type { RedefinirSenhaVendedorDto } from "./dto/redefinir-senha-vendedor.dto.js";
-import { EventoVendedor, type EventoVendedorDocument } from "./schemas/evento-vendedor.schema.js";
 import type { VendedorDocument } from "./schemas/vendedor.schema.js";
 import type { VendaResumoDoVendedor } from "./vendedores.types.js";
 import { normalizarTelefone } from "./utils/normalizacao.util.js";
@@ -55,10 +53,9 @@ export class VendedoresService {
     private readonly sequenciasService: SequenciasService,
     private readonly vendasRepository: VendasRepository,
     private readonly pdvAuthRepository: PdvAuthRepository,
-    @InjectModel(EventoVendedor.name) private readonly eventoModel: Model<EventoVendedorDocument>,
   ) {}
 
-  async criar(dto: CriarVendedorDto, usuarioId: string | null): Promise<VendedorDocument> {
+  async criar(dto: CriarVendedorDto): Promise<VendedorDocument> {
     const telefoneNormalizado = this.validarTelefone(dto.telefone);
     await this.garantirTelefoneDisponivel(telefoneNormalizado);
 
@@ -91,7 +88,6 @@ export class VendedoresService {
       excluidoEm: null,
     });
 
-    await this.registrarEvento(vendedor.id, "vendedor.criado", usuarioId, { codigo });
     return vendedor;
   }
 
@@ -145,7 +141,7 @@ export class VendedoresService {
     return this.vendedoresRepository.encontrarPorIdOuFalhar(id);
   }
 
-  async atualizar(id: string, dto: AtualizarVendedorDto, usuarioId: string | null): Promise<VendedorDocument> {
+  async atualizar(id: string, dto: AtualizarVendedorDto): Promise<VendedorDocument> {
     const telefoneNormalizado = this.validarTelefone(dto.telefone);
     await this.garantirTelefoneDisponivel(telefoneNormalizado, id);
     const senhaHash = dto.senha ? await this.hashSenha(dto.senha) : null;
@@ -161,21 +157,18 @@ export class VendedoresService {
       if (senhaHash) documento.senhaHash = senhaHash;
     });
 
-    await this.registrarEvento(vendedor.id, "vendedor.atualizado", usuarioId, {});
     // Senha trocada pelo formulário de edição: mesmos efeitos de `redefinirSenha` (evento sem a senha nem o hash e
     // revogação de TODAS as sessões PDV anteriores). Sem senha no corpo, nada disto acontece.
     if (senhaHash) {
-      await this.registrarEvento(vendedor.id, "vendedor.senha_redefinida", usuarioId, {});
       await this.pdvAuthRepository.revogarTodosDoVendedor(vendedor._id as Types.ObjectId, new Date());
     }
     return vendedor;
   }
 
-  async alterarStatus(id: string, dto: AlterarStatusVendedorDto, usuarioId: string | null): Promise<VendedorDocument> {
+  async alterarStatus(id: string, dto: AlterarStatusVendedorDto): Promise<VendedorDocument> {
     const vendedor = await this.vendedoresRepository.salvarComRetentativa(id, (documento) => {
       documento.ativo = dto.ativo;
     });
-    await this.registrarEvento(vendedor.id, dto.ativo ? "vendedor.ativado" : "vendedor.inativado", usuarioId, {});
     return vendedor;
   }
 
@@ -191,12 +184,11 @@ export class VendedoresService {
    * natural (até `PDV_JWT_REFRESH_EXPIRES_IN`, hoje 12h) mesmo com a senha
    * já trocada pelo Backoffice.
    */
-  async redefinirSenha(id: string, dto: RedefinirSenhaVendedorDto, usuarioId: string | null): Promise<void> {
+  async redefinirSenha(id: string, dto: RedefinirSenhaVendedorDto): Promise<void> {
     const senhaHash = await this.hashSenha(dto.senha);
     const vendedor = await this.vendedoresRepository.salvarComRetentativa(id, (documento) => {
       documento.senhaHash = senhaHash;
     });
-    await this.registrarEvento(vendedor.id, "vendedor.senha_redefinida", usuarioId, {});
     await this.pdvAuthRepository.revogarTodosDoVendedor(vendedor._id as Types.ObjectId, new Date());
   }
 
@@ -210,11 +202,10 @@ export class VendedoresService {
    * `listarVendas` abaixo, nunca filtra por vendedor ativo). Mesma decisão de
    * Cliente.
    */
-  async excluir(id: string, usuarioId: string | null): Promise<void> {
+  async excluir(id: string): Promise<void> {
     const vendedor = await this.vendedoresRepository.encontrarPorIdOuFalhar(id);
     vendedor.excluidoEm = new Date();
     await vendedor.save();
-    await this.registrarEvento(vendedor.id, "vendedor.excluido", usuarioId, {});
   }
 
   /**
@@ -310,12 +301,4 @@ export class VendedoresService {
     return Bun.password.hash(senha, { algorithm: "argon2id", memoryCost: ARGON2_MEMORY_COST, timeCost: ARGON2_TIME_COST });
   }
 
-  private async registrarEvento(
-    vendedorId: string | Types.ObjectId,
-    tipo: string,
-    usuarioId: string | null,
-    detalhes: Record<string, unknown>,
-  ): Promise<void> {
-    await this.eventoModel.create({ vendedorId, tipo, usuarioId, detalhes });
-  }
 }

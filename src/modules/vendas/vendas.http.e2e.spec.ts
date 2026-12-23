@@ -63,11 +63,11 @@ describe("HTTP — Vendas (integração — servidor real)", () => {
    * seedado em `beforeAll`) em vez de abrir um novo, que causaria 409.
    */
   async function criarVendaFiadaViaHttpSetup(valorItem: number, valorPagoNaCriacao: number) {
-    const produto = await produtosService.criar({ nome: `Produto Recebimento HTTP ${Date.now()}`, categoria: "Vestidos", precoCusto: valorItem / 2, precoVenda: valorItem, ehNovidade: false }, null);
-    const variante = await produtosService.adicionarVariante(produto.id, { cor: "Preto" }, null);
+    const produto = await produtosService.criar({ nome: `Produto Recebimento HTTP ${Date.now()}`, categoria: "Vestidos", precoVenda: valorItem, ehNovidade: false });
+    const variante = await produtosService.adicionarVariante(produto.id, { cor: "Preto" });
     const { tamanhoId } = await produtosService.ajustarQuantidadeTamanho(produto.id, String(variante._id), { tamanho: "M", delta: 5, exigirExistente: false });
-    const vendedor = await vendedoresService.criar({ nome: "Vendedora Recebimento HTTP", telefone: telefoneUnico(), ativo: true, senha: "senha123" }, null);
-    const cliente = await clientesService.criar({ nome: "Cliente Recebimento HTTP", telefone: telefoneUnico() }, null);
+    const vendedor = await vendedoresService.criar({ nome: "Vendedora Recebimento HTTP", telefone: telefoneUnico(), ativo: true, senha: "senha123" });
+    const cliente = await clientesService.criar({ nome: "Cliente Recebimento HTTP", telefone: telefoneUnico() });
     const caixaAtual = await caixasService.obterAtual();
     if (!caixaAtual) throw new Error("Nenhum caixa aberto — o seed de beforeAll deveria manter um aberto.");
     const venda = await vendasService.criar(
@@ -133,14 +133,14 @@ describe("HTTP — Vendas (integração — servidor real)", () => {
     for (const tamanho of ["G", "M", "P"]) await garantirItemConfiguracao(configuracoesService, "tamanhos", tamanho);
     await garantirItemConfiguracao(configuracoesService, "categorias", "Vestidos");
 
-    const produto = await produtosService.criar({ nome: "Produto HTTP Vendas", categoria: "Vestidos", precoCusto: 100, precoVenda: 200, ehNovidade: false }, null);
-    const variante = await produtosService.adicionarVariante(produto.id, { cor: "Verde" }, null);
+    const produto = await produtosService.criar({ nome: "Produto HTTP Vendas", categoria: "Vestidos", precoVenda: 200, ehNovidade: false });
+    const variante = await produtosService.adicionarVariante(produto.id, { cor: "Verde" });
     const { tamanhoId } = await produtosService.ajustarQuantidadeTamanho(produto.id, String(variante._id), { tamanho: "G", delta: 10, exigirExistente: false });
-    const vendedor = await vendedoresService.criar({ nome: "Vendedora HTTP", telefone: telefoneUnico(), ativo: true, senha: "senha123" }, null);
+    const vendedor = await vendedoresService.criar({ nome: "Vendedora HTTP", telefone: telefoneUnico(), ativo: true, senha: "senha123" });
     // Venda seedada fica com saldo pendente (pagamento 100 < valorFinal 200) —
     // exige clienteId desde a Etapa 10.7 (venda fiada nunca para Consumidor final).
-    const cliente = await clientesService.criar({ nome: "Cliente HTTP Vendas", telefone: telefoneUnico() }, null);
-    const caixa = await caixasService.abrir({ valorInicial: 500, observacao: "" }, null);
+    const cliente = await clientesService.criar({ nome: "Cliente HTTP Vendas", telefone: telefoneUnico() });
+    const caixa = await caixasService.abrir({ valorInicial: 500, observacao: "" });
 
     const venda = await vendasService.criar(
       {
@@ -159,20 +159,14 @@ describe("HTTP — Vendas (integração — servidor real)", () => {
 
   afterAll(async () => {
     await connection.collection("vendas").deleteMany({});
-    await connection.collection("eventos_venda").deleteMany({});
     await connection.collection("produtos").deleteMany({});
-    await connection.collection("eventos_produto").deleteMany({});
     await connection.collection("vendedores").deleteMany({});
-    await connection.collection("eventos_vendedor").deleteMany({});
     await connection.collection("clientes").deleteMany({});
-    await connection.collection("eventos_cliente").deleteMany({});
     await connection.collection("caixas").deleteMany({});
     await connection.collection("movimentos_caixa").deleteMany({});
-    await connection.collection("eventos_caixa").deleteMany({});
     await connection.collection<Sequencia>("sequencias").deleteMany({ _id: { $in: ["venda", "produto", "vendedor", "cliente", "caixa", "usuario"] } });
     await connection.collection("usuarios").deleteMany({});
     await connection.collection("refresh_tokens").deleteMany({});
-    await connection.collection("eventos_auth").deleteMany({});
     await app.close();
   });
 
@@ -394,7 +388,7 @@ describe("HTTP — Vendas (integração — servidor real)", () => {
   });
 
   it("Etapa 10.17: POST .../parcelas/:parcelaId/baixa com modalidade crédito + adquirente calcula tarifa e usa o valor bruto no caixa", async () => {
-    const adquirente = await adquirentesService.criar({ nome: `Adquirente Parcela HTTP ${Date.now()}`, tabelaTarifas: [{ modalidade: "credito", parcelas: 1, percentual: 5 }] }, null);
+    const adquirente = await adquirentesService.criar({ nome: `Adquirente Parcela HTTP ${Date.now()}`, tabelaTarifas: [{ modalidade: "credito", parcelas: 1, percentual: 5 }] });
     const { venda, caixa } = await criarVendaFiadaViaHttpSetup(500, 300); // parcela = 200
     const parcela = venda.parcelas[0]!;
     const antes = await fetch(`${baseUrl}/api/v1/caixas/${caixa.id}`, { headers: authHeaders() });
@@ -472,10 +466,10 @@ describe("HTTP — Vendas (integração — servidor real)", () => {
 
   describe("POST /api/v1/vendas/:id/cancelamento (Etapa 10.9)", () => {
     it("devolução com descontoItem usa o valor efetivo (subtotal), nunca o preço praticado bruto", async () => {
-      const produto = await produtosService.criar({ nome: `Produto Cancelamento HTTP ${Date.now()}`, categoria: "Vestidos", precoCusto: 50, precoVenda: 100, ehNovidade: false }, null);
-      const variante = await produtosService.adicionarVariante(produto.id, { cor: "Rosa" }, null);
+      const produto = await produtosService.criar({ nome: `Produto Cancelamento HTTP ${Date.now()}`, categoria: "Vestidos", precoVenda: 100, ehNovidade: false });
+      const variante = await produtosService.adicionarVariante(produto.id, { cor: "Rosa" });
       const { tamanhoId } = await produtosService.ajustarQuantidadeTamanho(produto.id, String(variante._id), { tamanho: "P", delta: 5, exigirExistente: false });
-      const vendedor = await vendedoresService.criar({ nome: "Vendedora Cancelamento HTTP", telefone: telefoneUnico(), ativo: true, senha: "senha123" }, null);
+      const vendedor = await vendedoresService.criar({ nome: "Vendedora Cancelamento HTTP", telefone: telefoneUnico(), ativo: true, senha: "senha123" });
       const caixaAtual = await caixasService.obterAtual();
       if (!caixaAtual) throw new Error("Nenhum caixa aberto.");
 
@@ -752,7 +746,7 @@ describe("HTTP — Vendas (integração — servidor real)", () => {
     });
 
     it("recebimento em crédito com adquirente calcula tarifa e usa o valor bruto no caixa", async () => {
-      const adquirente = await adquirentesService.criar({ nome: `Adquirente Recebimento HTTP ${Date.now()}`, tabelaTarifas: [{ modalidade: "credito", parcelas: 1, percentual: 4 }] }, null);
+      const adquirente = await adquirentesService.criar({ nome: `Adquirente Recebimento HTTP ${Date.now()}`, tabelaTarifas: [{ modalidade: "credito", parcelas: 1, percentual: 4 }] });
       const { venda, caixa } = await criarVendaFiadaViaHttpSetup(500, 300);
       const antes = await fetch(`${baseUrl}/api/v1/caixas/${caixa.id}`, { headers: authHeaders() });
       const corpoAntes = (await antes.json()) as { data: { resumo: { totalVendas: number } } };

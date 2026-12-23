@@ -1,6 +1,5 @@
 import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, ParseUUIDPipe, Post, Put, UseGuards } from "@nestjs/common";
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
-import { CurrentUser } from "../../common/decorators/current-user.decorator.js";
 import { Roles } from "../../common/decorators/roles.decorator.js";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard.js";
 import { RolesGuard } from "../../common/guards/roles.guard.js";
@@ -41,15 +40,15 @@ export class ConfiguracoesController {
 
   @Put("loja")
   @ApiOperation({ summary: "Substitui integralmente os dados da loja." })
-  async atualizarLoja(@Body() dto: AtualizarLojaDto, @CurrentUser("sub") usuarioId: string) {
-    return { data: await this.configuracoesService.atualizarLoja(dto, usuarioId) };
+  async atualizarLoja(@Body() dto: AtualizarLojaDto) {
+    return { data: await this.configuracoesService.atualizarLoja(dto) };
   }
 
   // Fase 22.8.9.10.7.3 — mensagens padrão de WhatsApp (caminho de 2–3 segmentos: nunca colide com `:lista`).
   @Post("whatsapp/mensagens-padrao")
   @ApiOperation({ summary: "Cria uma mensagem padrão de WhatsApp (texto de apoio; não é template da Meta)." })
-  async criarMensagemWhatsapp(@Body() dto: SalvarMensagemWhatsappDto, @CurrentUser("sub") usuarioId: string) {
-    return { data: await this.configuracoesService.criarMensagemWhatsapp(dto, usuarioId) };
+  async criarMensagemWhatsapp(@Body() dto: SalvarMensagemWhatsappDto) {
+    return { data: await this.configuracoesService.criarMensagemWhatsapp(dto) };
   }
 
   @Put("whatsapp/mensagens-padrao/:id")
@@ -57,28 +56,27 @@ export class ConfiguracoesController {
   async atualizarMensagemWhatsapp(
     @Param("id", new ParseUUIDPipe({ version: "4" })) id: string,
     @Body() dto: SalvarMensagemWhatsappDto,
-    @CurrentUser("sub") usuarioId: string,
   ) {
-    return { data: await this.configuracoesService.atualizarMensagemWhatsapp(id, dto, usuarioId) };
+    return { data: await this.configuracoesService.atualizarMensagemWhatsapp(id, dto) };
   }
 
   @Delete("whatsapp/mensagens-padrao/:id")
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: "Exclui uma mensagem padrão de WhatsApp." })
-  async excluirMensagemWhatsapp(@Param("id", new ParseUUIDPipe({ version: "4" })) id: string, @CurrentUser("sub") usuarioId: string) {
-    return { data: await this.configuracoesService.excluirMensagemWhatsapp(id, usuarioId) };
+  async excluirMensagemWhatsapp(@Param("id", new ParseUUIDPipe({ version: "4" })) id: string) {
+    return { data: await this.configuracoesService.excluirMensagemWhatsapp(id) };
   }
 
   @Post(":lista")
   @ApiOperation({ summary: "Adiciona um valor a uma das listas (categorias, tamanhos, cores)." })
-  async adicionarItem(@Param("lista") lista: string, @Body() dto: AdicionarItemListaDto, @CurrentUser("sub") usuarioId: string) {
-    return { data: await this.configuracoesService.adicionarItem(lista, dto.valor, usuarioId) };
+  async adicionarItem(@Param("lista") lista: string, @Body() dto: AdicionarItemListaDto) {
+    return { data: await this.configuracoesService.adicionarItem(lista, dto.valor) };
   }
 
   @Delete(":lista/:valor")
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: "Remove um valor de uma das listas." })
-  async removerItem(@Param("lista") lista: string, @Param("valor") valor: string, @CurrentUser("sub") usuarioId: string) {
-    return { data: await this.configuracoesService.removerItem(lista, valor, usuarioId) };
+  async removerItem(@Param("lista") lista: string, @Param("valor") valor: string) {
+    return { data: await this.configuracoesService.removerItem(lista, valor) };
   }
 }

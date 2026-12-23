@@ -158,7 +158,7 @@ function relatarResultado(escrever: (linha: string) => void, resultado: Resultad
   escrever(`[RESULTADO] senha de ${alvo.codigo} <${alvo.email}> redefinida.`);
   escrever(`  Sessões revogadas nesta execução: ${resultado.sessoesRevogadas}`);
   escrever(`  Sessões ainda válidas depois da revogação: ${resultado.sessoesRemanescentes}`);
-  escrever("  Auditoria: ADMIN_PASSWORD_RESET registrado em eventos_auth.");
+  escrever("  Auditoria: ADMIN_PASSWORD_RESET registrado no log técnico (fora do banco).");
   escrever("  Access tokens já emitidos valem até expirar (JWT_ACCESS_EXPIRES_IN).");
   if (!alvo.ativo) escrever("  Aviso: o usuário está INATIVO — a senha nova não permite login enquanto ele estiver desativado.");
   if (resultado.sessoesRemanescentes > 0) {

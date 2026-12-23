@@ -12,7 +12,7 @@
        pelo stdin): RESTORE para mongorestore e leituras; GUARDIÃO para posse, transições, congelamento e limpeza
        (Fase 21.2.8: nenhum dos dois consegue, sozinho, descongelar E escrever dados). Toda transição é registrada na
        âncora externa <Raiz>\evidencias (A21-7-02).
-    1. Antes de qualquer escrita: SHA-256 = manifesto = .sha256; manifesto VALIDO_LOCAL; 27 namespaces e contagens;
+    1. Antes de qualquer escrita: SHA-256 = manifesto = .sha256; manifesto VALIDO_LOCAL; 17 namespaces e contagens;
        mesma série de versão; banco de destino inexistente.
     2. POSSE ATÔMICA e PERSISTENTE: documento `_id:"posse"` (estado PREPARANDO) com execucaoId, processo (PID + horário
        de criação + executável), SHA-256 do archive E do manifesto.
@@ -180,8 +180,9 @@ try {
   $politica = Invoke-CliBackup -Argumentos @("politica")
   $colecoes = @($politica.resultado.colecoesIncluidas)
   # Conferência INDEPENDENTE do tamanho da lista positiva (Fase 22.8.9.10.3.1: 27 → 29; Fase 6: 29 → 27, as coleções
-  # históricas do WhatsApp passaram para as excluídas).
-  if ($colecoes.Count -ne 27) { $relatorio.etapas += @{ etapa = "politica"; ok = $false; erro = "lista positiva com $($colecoes.Count) coleções" }; Encerrar "FALHOU" 1 }
+  # históricas do WhatsApp passaram para as excluídas; Aquisições 22/12/2026: 27 → 17, as 12 `eventos_*` passaram para
+  # as excluídas e entraram `aquisicoes` e `fotos_historicas`).
+  if ($colecoes.Count -ne 17) { $relatorio.etapas += @{ etapa = "politica"; ok = $false; erro = "lista positiva com $($colecoes.Count) coleções" }; Encerrar "FALHOU" 1 }
 
   # --- 2. Posse ATÔMICA e persistente (PREPARANDO) ------------------------------------------------------------------
   $posse = ChamarGuardiao (@("adquirir-posse") + $comuns + $vinculo + @("--execucao", $execucaoId, "--processo-inicio", $trava.ProcessoInicio, "--processo-inicio-ticks", $trava.ProcessoInicioTicks, "--executavel", $trava.Executavel))

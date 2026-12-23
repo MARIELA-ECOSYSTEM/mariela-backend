@@ -12,5 +12,7 @@ import { MovimentacaoEstoque, MovimentacaoEstoqueSchema } from "./schemas/movime
   ],
   controllers: [EstoqueController],
   providers: [EstoqueService],
+  // Aquisições — a confirmação e a edição de uma aquisição usam a mesma porta única de movimentação.
+  exports: [EstoqueService],
 })
 export class EstoqueModule {}

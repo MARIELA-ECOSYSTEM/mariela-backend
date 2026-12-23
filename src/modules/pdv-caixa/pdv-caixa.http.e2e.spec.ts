@@ -5,7 +5,7 @@ import { getConnectionToken } from "@nestjs/mongoose";
 import type { NestExpressApplication } from "@nestjs/platform-express";
 import { DocumentBuilder, SwaggerModule } from "@nestjs/swagger";
 import type { AddressInfo } from "node:net";
-import { Types, type Connection } from "mongoose";
+import { type Connection } from "mongoose";
 import { AppModule } from "../../app.module.js";
 import { HttpExceptionFilter } from "../../common/filters/http-exception.filter.js";
 import { ResponseInterceptor } from "../../common/interceptors/response.interceptor.js";
@@ -75,15 +75,11 @@ describe("HTTP — PDV Caixa (integração — servidor real)", () => {
   afterAll(async () => {
     await connection.collection("caixas").deleteMany({});
     await connection.collection("movimentos_caixa").deleteMany({});
-    await connection.collection("eventos_caixa").deleteMany({});
     await connection.collection("vendedores").deleteMany({});
-    await connection.collection("eventos_vendedor").deleteMany({});
     await connection.collection("vendedor_refresh_tokens").deleteMany({});
-    await connection.collection("eventos_pdv_auth").deleteMany({});
     await connection.collection<Sequencia>("sequencias").deleteMany({ _id: { $in: ["caixa", "vendedor", "usuario"] } });
     await connection.collection("usuarios").deleteMany({});
     await connection.collection("refresh_tokens").deleteMany({});
-    await connection.collection("eventos_auth").deleteMany({});
     await app.close();
   });
 
@@ -91,7 +87,7 @@ describe("HTTP — PDV Caixa (integração — servidor real)", () => {
     const caixasService = app.get(CaixasService);
     const atual: CaixaDetalheResposta | null = await caixasService.obterAtual();
     // Fase 22.8.9.12 — o fechamento confere o dinheiro físico (`dinheiroEsperado`), não o saldo de todas as formas.
-    if (atual) await caixasService.fechar(atual.id, { valorInformado: atual.resumo.dinheiroEsperado }, null);
+    if (atual) await caixasService.fechar(atual.id, { valorInformado: atual.resumo.dinheiroEsperado });
   }
 
   /**
@@ -105,7 +101,7 @@ describe("HTTP — PDV Caixa (integração — servidor real)", () => {
   async function criarELogarVendedor(): Promise<{ id: string; codigo: string; nome: string; accessToken: string }> {
     const vendedoresService = app.get(VendedoresService);
     const pdvAuthService = app.get(PdvAuthService);
-    const vendedor = await vendedoresService.criar({ nome: "Vendedora HTTP PDV Caixa", telefone: telefoneUnico(), ativo: true, senha: "senha123" }, null);
+    const vendedor = await vendedoresService.criar({ nome: "Vendedora HTTP PDV Caixa", telefone: telefoneUnico(), ativo: true, senha: "senha123" });
     const login = await pdvAuthService.login({ codigo: vendedor.codigo, senha: "senha123" }, { ip: null, userAgent: null });
     return { id: vendedor.id, codigo: vendedor.codigo, nome: vendedor.nome, accessToken: login.accessToken };
   }
@@ -155,10 +151,6 @@ describe("HTTP — PDV Caixa (integração — servidor real)", () => {
     const documento = await connection.collection("caixas").findOne({ codigo: corpoAbertura.data.codigo });
     expect(documento?.["responsavelId"]).toBeUndefined();
     expect(documento?.["responsavelNome"]).toBeUndefined();
-
-    // O vendedor autenticado só aparece como autor do evento de auditoria.
-    const evento = await connection.collection("eventos_caixa").findOne({ caixaId: new Types.ObjectId(corpoAbertura.data.id), tipo: "caixa.aberto" });
-    expect(evento?.["usuarioId"]).toBe(vendedorA.id);
 
     // Vendedor B, autenticado de forma completamente independente, enxerga o MESMO caixa.
     const respostaAtualB = await fetch(`${baseUrl}/api/v1/pdv/caixa/atual`, { headers: jsonHeaders(vendedorB.accessToken) });
@@ -215,7 +207,7 @@ describe("HTTP — PDV Caixa (integração — servidor real)", () => {
     await fecharCaixaAbertoSeExistir();
     const vendedoresService = app.get(VendedoresService);
     const vendedor = await criarELogarVendedor();
-    await vendedoresService.alterarStatus(vendedor.id, { ativo: false }, null);
+    await vendedoresService.alterarStatus(vendedor.id, { ativo: false });
 
     const respostaAtual = await fetch(`${baseUrl}/api/v1/pdv/caixa/atual`, { headers: jsonHeaders(vendedor.accessToken) });
     expect(respostaAtual.status).toBe(401);

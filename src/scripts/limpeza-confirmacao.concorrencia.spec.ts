@@ -73,7 +73,6 @@ describe("concorrência confirmação × limpeza de uploads (Fase 60.3.1)", () =
   });
   afterAll(async () => {
     await connection.collection("produtos").deleteMany({});
-    await connection.collection("eventos_produto").deleteMany({});
     await connection.collection("uploads_midia").deleteMany({});
     await connection.collection<Sequencia>("sequencias").deleteMany({ _id: { $in: ["produto"] } });
     await moduleRef.close();
@@ -85,8 +84,8 @@ describe("concorrência confirmação × limpeza de uploads (Fase 60.3.1)", () =
   const variantePadrao = new Map<string, string>();
   async function novoProduto(): Promise<string> {
     contador += 1;
-    const id = (await produtosService.criar({ nome: `Produto Concorrência ${contador}`, categoria: "Vestidos", precoCusto: 50, precoVenda: 100, ehNovidade: false }, null)).id;
-    variantePadrao.set(id, String((await produtosService.adicionarVariante(id, { cor: "Azul" }, null))._id));
+    const id = (await produtosService.criar({ nome: `Produto Concorrência ${contador}`, categoria: "Vestidos", precoVenda: 100, ehNovidade: false })).id;
+    variantePadrao.set(id, String((await produtosService.adicionarVariante(id, { cor: "Azul" }))._id));
     return id;
   }
   /** Solicita pelo serviço real e simula o PUT do cliente. `varianteId`: dona da imagem (padrão: a Azul do produto). */
@@ -284,9 +283,9 @@ describe("concorrência confirmação × limpeza de uploads (Fase 60.3.1)", () =
 
   it("confirmação reservada cuja escrita é recusada (variante removida depois da solicitação) devolve a reserva; a limpeza posterior exclui com segurança", async () => {
     const produtoId = await novoProduto();
-    const preta = String((await produtosService.adicionarVariante(produtoId, { cor: "Preto" }, null))._id);
+    const preta = String((await produtosService.adicionarVariante(produtoId, { cor: "Preto" }))._id);
     const { uploadId, chave } = await enviado(produtoId, preta);
-    await produtosService.removerVariante(produtoId, preta, null);
+    await produtosService.removerVariante(produtoId, preta);
     expect((await erroApi(galeria.confirmarUpload(produtoId, uploadId, {}, null))).getStatus()).toBe(409);
     expect(await estado(uploadId)).toBe("pendente");
     expect(await limpar({ agora: new Date(Date.now() + DOIS_DIAS) })).toContain(`[EXCLUIDO_E_DESCARTADO] upload ${uploadId}`);

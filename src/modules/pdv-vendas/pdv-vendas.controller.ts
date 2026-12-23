@@ -4,6 +4,7 @@ import { VendedorPdv } from "../pdv-auth/decorators/vendedor-pdv.decorator.js";
 import { PdvJwtAuthGuard } from "../pdv-auth/guards/pdv-jwt-auth.guard.js";
 import { CriarVendaPdvDto } from "./dto/criar-venda-pdv.dto.js";
 import { PdvVendasService } from "./pdv-vendas.service.js";
+import { vendaParaPdv } from "./pdv-venda-resposta.js";
 
 /**
  * Namespace `/pdv/vendas` — autenticação exclusiva do MARIELA PDV
@@ -23,6 +24,6 @@ export class PdvVendasController {
     summary: "Cria a venda. Vendedor e caixa são resolvidos do contexto autenticado — nunca aceitos do payload.",
   })
   async criar(@Body() dto: CriarVendaPdvDto, @VendedorPdv("id") vendedorId: string) {
-    return { data: await this.pdvVendasService.criar(vendedorId, dto) };
+    return { data: vendaParaPdv(await this.pdvVendasService.criar(vendedorId, dto)) };
   }
 }

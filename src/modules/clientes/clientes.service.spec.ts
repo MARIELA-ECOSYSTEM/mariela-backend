@@ -76,13 +76,12 @@ describe("ClientesService (integração — MongoDB real)", () => {
   afterAll(async () => {
     await connection.collection("clientes").deleteMany({});
     await connection.collection<Sequencia>("sequencias").deleteMany({ _id: "cliente" });
-    await connection.collection("eventos_cliente").deleteMany({});
     await moduleRef.close();
   });
 
   describe("criação e código", () => {
     it("cria um cliente com código sequencial gerado pelo backend e agregados zerados", async () => {
-      const cliente = await service.criar(payloadCliente("A"), null);
+      const cliente = await service.criar(payloadCliente("A"));
       expect(cliente.codigo).toMatch(/^CLI-\d{4}$/);
       expect(cliente.compras).toBe(0);
       expect(cliente.totalComprado).toBe(0);
@@ -90,32 +89,25 @@ describe("ClientesService (integração — MongoDB real)", () => {
     });
 
     it("gera códigos distintos e sequenciais para clientes sucessivos", async () => {
-      const primeiro = await service.criar(payloadCliente("B1"), null);
-      const segundo = await service.criar(payloadCliente("B2"), null);
+      const primeiro = await service.criar(payloadCliente("B1"));
+      const segundo = await service.criar(payloadCliente("B2"));
       const seqPrimeiro = Number(primeiro.codigo.split("-")[1]);
       const seqSegundo = Number(segundo.codigo.split("-")[1]);
       expect(seqSegundo).toBe(seqPrimeiro + 1);
     });
 
     it("preserva a máscara do telefone exibida, mas normaliza internamente para checar duplicidade", async () => {
-      const cliente = await service.criar(payloadCliente("C", { telefone: "(83) 90000-0001" }), null);
+      const cliente = await service.criar(payloadCliente("C", { telefone: "(83) 90000-0001" }));
       expect(cliente.telefone).toBe("(83) 90000-0001");
     });
 
     it("rejeita telefone com quantidade de dígitos inválida", async () => {
-      await expect(service.criar(payloadCliente("D", { telefone: "123" }), null)).rejects.toThrow(ApiException);
+      await expect(service.criar(payloadCliente("D", { telefone: "123" }))).rejects.toThrow(ApiException);
     });
 
-    it("registra o evento cliente.criado com o usuário autenticado", async () => {
-      const cliente = await service.criar(payloadCliente("E"), "usuario-teste-1");
-      const eventos = await connection.collection("eventos_cliente").find({ tipo: "cliente.criado" }).toArray();
-      expect(
-        eventos.some((item) => String(item["clienteId"]) === cliente.id && item["usuarioId"] === "usuario-teste-1"),
-      ).toBe(true);
-    });
 
     it("nunca repete nem pula código sob criações concorrentes", async () => {
-      const chamadas = Array.from({ length: 15 }, (_, indice) => service.criar(payloadCliente(`CONC-${indice}`), null));
+      const chamadas = Array.from({ length: 15 }, (_, indice) => service.criar(payloadCliente(`CONC-${indice}`)));
       const clientes = await Promise.all(chamadas);
       const codigos = new Set(clientes.map((cliente) => cliente.codigo));
       expect(codigos.size).toBe(15);
@@ -149,20 +141,20 @@ describe("ClientesService (integração — MongoDB real)", () => {
     }
 
     it("cliente sem endereço continua válido: endereco null no retorno, no JSON e no banco", async () => {
-      const cliente = await service.criar(payloadCliente("END-0"), null);
+      const cliente = await service.criar(payloadCliente("END-0"));
       expect(cliente.endereco).toBeNull();
       expect((cliente.toJSON() as unknown as Record<string, unknown>)["endereco"]).toBeNull();
       expect(await enderecoNoBanco(cliente.id)).toBeNull();
     });
 
     it("inclusão com endereço completo: normaliza e persiste (UF maiúscula, CEP 00000-000, campos aparados)", async () => {
-      const cliente = await service.criar(payloadCliente("END-1", { endereco: completo }), null);
+      const cliente = await service.criar(payloadCliente("END-1", { endereco: completo }));
       expect(cliente.toJSON()["endereco"]).toEqual(completoGravado);
       expect(await enderecoNoBanco(cliente.id)).toEqual(completoGravado);
     });
 
     it("inclusão só com cidade e estado: opcionais ficam null", async () => {
-      const cliente = await service.criar(payloadCliente("END-2", { endereco: { cidade: "Recife", estado: "PE", cep: "" } }), null);
+      const cliente = await service.criar(payloadCliente("END-2", { endereco: { cidade: "Recife", estado: "PE", cep: "" } }));
       expect(await enderecoNoBanco(cliente.id)).toEqual({
         cidade: "Recife",
         estado: "PE",
@@ -175,27 +167,27 @@ describe("ClientesService (integração — MongoDB real)", () => {
     });
 
     it("atualização: inclui endereço em cliente que não tinha e depois altera os campos", async () => {
-      const cliente = await service.criar(payloadCliente("END-3"), null);
+      const cliente = await service.criar(payloadCliente("END-3"));
       const base = { nome: cliente.nome, telefone: cliente.telefone };
 
-      await service.atualizar(cliente.id, { ...base, endereco: { cidade: "Natal", estado: "RN" } }, null);
+      await service.atualizar(cliente.id, { ...base, endereco: { cidade: "Natal", estado: "RN" } });
       expect(await enderecoNoBanco(cliente.id)).toMatchObject({ cidade: "Natal", estado: "RN", cep: null });
 
-      const alterado = await service.atualizar(cliente.id, { ...base, endereco: completo }, null);
+      const alterado = await service.atualizar(cliente.id, { ...base, endereco: completo });
       expect(alterado.toJSON()["endereco"]).toEqual(completoGravado);
       expect(await enderecoNoBanco(cliente.id)).toEqual(completoGravado);
     });
 
     it("remoção: PUT com endereco null ou ausente remove o endereço e o cliente continua válido", async () => {
-      const cliente = await service.criar(payloadCliente("END-4", { endereco: completo }), null);
+      const cliente = await service.criar(payloadCliente("END-4", { endereco: completo }));
       const base = { nome: cliente.nome, telefone: cliente.telefone };
 
-      const semEndereco = await service.atualizar(cliente.id, { ...base, endereco: null }, null);
+      const semEndereco = await service.atualizar(cliente.id, { ...base, endereco: null });
       expect(semEndereco.endereco).toBeNull();
       expect(await enderecoNoBanco(cliente.id)).toBeNull();
 
-      await service.atualizar(cliente.id, { ...base, endereco: completo }, null);
-      await service.atualizar(cliente.id, base, null);
+      await service.atualizar(cliente.id, { ...base, endereco: completo });
+      await service.atualizar(cliente.id, base);
       expect(await enderecoNoBanco(cliente.id)).toBeNull();
 
       const obtido = await service.obterPorId(cliente.id);
@@ -204,8 +196,8 @@ describe("ClientesService (integração — MongoDB real)", () => {
     });
 
     it("consultas devolvem o endereço: obterPorId, listagem paginada e listagem completa", async () => {
-      const com = await service.criar(payloadCliente("END-5-COM", { endereco: completo }), null);
-      const sem = await service.criar(payloadCliente("END-5-SEM"), null);
+      const com = await service.criar(payloadCliente("END-5-COM", { endereco: completo }));
+      const sem = await service.criar(payloadCliente("END-5-SEM"));
 
       expect((await service.obterPorId(com.id)).toJSON()["endereco"]).toEqual(completoGravado);
       expect((await service.obterPorId(sem.id)).endereco).toBeNull();
@@ -223,27 +215,27 @@ describe("ClientesService (integração — MongoDB real)", () => {
   describe("duplicidade de telefone", () => {
     it("rejeita cadastrar duas vezes o mesmo telefone (mesma máscara)", async () => {
       const telefone = telefoneUnico();
-      await service.criar(payloadCliente("F1", { telefone }), null);
-      await expect(service.criar(payloadCliente("F2", { telefone }), null)).rejects.toThrow(ApiException);
+      await service.criar(payloadCliente("F1", { telefone }));
+      await expect(service.criar(payloadCliente("F2", { telefone }))).rejects.toThrow(ApiException);
     });
 
     it("rejeita o mesmo telefone com máscara diferente", async () => {
       const digitos = telefoneUnico();
-      await service.criar(payloadCliente("G1", { telefone: digitos }), null);
+      await service.criar(payloadCliente("G1", { telefone: digitos }));
       const mascarado = `(${digitos.slice(0, 2)}) ${digitos.slice(2, 7)}-${digitos.slice(7)}`;
-      await expect(service.criar(payloadCliente("G2", { telefone: mascarado }), null)).rejects.toThrow(ApiException);
+      await expect(service.criar(payloadCliente("G2", { telefone: mascarado }))).rejects.toThrow(ApiException);
     });
 
     it("permite manter o próprio telefone ao atualizar (não conflita consigo mesmo)", async () => {
-      const cliente = await service.criar(payloadCliente("H"), null);
-      const atualizado = await service.atualizar(cliente.id, payloadCliente("H", { telefone: cliente.telefone }), null);
+      const cliente = await service.criar(payloadCliente("H"));
+      const atualizado = await service.atualizar(cliente.id, payloadCliente("H", { telefone: cliente.telefone }));
       expect(atualizado.telefone).toBe(cliente.telefone);
     });
   });
 
   describe("busca e listagem", () => {
     it("busca um cliente pelo id", async () => {
-      const criado = await service.criar(payloadCliente("I"), null);
+      const criado = await service.criar(payloadCliente("I"));
       const encontrado = await service.obterPorId(criado.id);
       expect(encontrado.codigo).toBe(criado.codigo);
     });
@@ -254,7 +246,7 @@ describe("ClientesService (integração — MongoDB real)", () => {
 
     it("lista clientes com paginação e meta", async () => {
       const nomeUnico = `Listagem ${Date.now()}`;
-      await service.criar(payloadCliente("J", { nome: nomeUnico }), null);
+      await service.criar(payloadCliente("J", { nome: nomeUnico }));
       const resultado = await service.listar(queryPadrao({ busca: nomeUnico }));
       expect(resultado.data).toHaveLength(1);
       expect(resultado.meta.total).toBe(1);
@@ -264,7 +256,7 @@ describe("ClientesService (integração — MongoDB real)", () => {
 
     it("busca por telefone também encontra o cliente", async () => {
       const telefone = telefoneUnico();
-      await service.criar(payloadCliente("K", { telefone }), null);
+      await service.criar(payloadCliente("K", { telefone }));
       const resultado = await service.listar(queryPadrao({ busca: telefone }));
       expect(resultado.data).toHaveLength(1);
     });
@@ -272,7 +264,7 @@ describe("ClientesService (integração — MongoDB real)", () => {
     it("pagina corretamente quando há mais registros que o limite", async () => {
       const prefixo = `Pag${Date.now()}`;
       await Promise.all(
-        Array.from({ length: 5 }, (_, indice) => service.criar(payloadCliente(`${prefixo}-${indice}`, { nome: `${prefixo} ${indice}` }), null)),
+        Array.from({ length: 5 }, (_, indice) => service.criar(payloadCliente(`${prefixo}-${indice}`, { nome: `${prefixo} ${indice}` }))),
       );
       const primeiraPagina = await service.listar(queryPadrao({ busca: prefixo, limit: 2, page: 1 }));
       const segundaPagina = await service.listar(queryPadrao({ busca: prefixo, limit: 2, page: 2 }));
@@ -285,7 +277,7 @@ describe("ClientesService (integração — MongoDB real)", () => {
 
     it("Fase 29B.2 — página além do total: data vazio, meta consistente, sem erro", async () => {
       const prefixo = `AlemDoLimite${Date.now()}`;
-      await service.criar(payloadCliente(prefixo, { nome: prefixo }), null);
+      await service.criar(payloadCliente(prefixo, { nome: prefixo }));
 
       const resultado = await service.listar(queryPadrao({ busca: prefixo, page: 999, limit: 20 }));
       expect(resultado.data).toEqual([]);
@@ -297,8 +289,8 @@ describe("ClientesService (integração — MongoDB real)", () => {
 
     it("ordena por nome (asc/desc)", async () => {
       const prefixo = `Ord${Date.now()}`;
-      await service.criar(payloadCliente("Z", { nome: `${prefixo} Zulu` }), null);
-      await service.criar(payloadCliente("A", { nome: `${prefixo} Alfa` }), null);
+      await service.criar(payloadCliente("Z", { nome: `${prefixo} Zulu` }));
+      await service.criar(payloadCliente("A", { nome: `${prefixo} Alfa` }));
       const asc = await service.listar(queryPadrao({ busca: prefixo, ordenarPor: "nome", ordem: "asc" }));
       const desc = await service.listar(queryPadrao({ busca: prefixo, ordenarPor: "nome", ordem: "desc" }));
       expect(asc.data[0]?.nome).toContain("Alfa");
@@ -309,8 +301,8 @@ describe("ClientesService (integração — MongoDB real)", () => {
   describe("filtros (facetas)", () => {
     it("filtro observacao=com só retorna clientes com observação preenchida", async () => {
       const prefixo = `Obs${Date.now()}`;
-      await service.criar(payloadCliente("com-obs", { nome: `${prefixo} Com`, observacao: "Gosta de vestidos longos." }), null);
-      await service.criar(payloadCliente("sem-obs", { nome: `${prefixo} Sem` }), null);
+      await service.criar(payloadCliente("com-obs", { nome: `${prefixo} Com`, observacao: "Gosta de vestidos longos." }));
+      await service.criar(payloadCliente("sem-obs", { nome: `${prefixo} Sem` }));
 
       const comObservacao = await service.listar(queryPadrao({ busca: prefixo, observacao: ["com"] }));
       expect(comObservacao.data).toHaveLength(1);
@@ -319,22 +311,22 @@ describe("ClientesService (integração — MongoDB real)", () => {
 
     it("filtro historico=sem retorna clientes sem nenhuma compra (todos, hoje)", async () => {
       const prefixo = `Hist${Date.now()}`;
-      await service.criar(payloadCliente("hist", { nome: prefixo }), null);
+      await service.criar(payloadCliente("hist", { nome: prefixo }));
       const resultado = await service.listar(queryPadrao({ busca: prefixo, historico: ["sem"] }));
       expect(resultado.data).toHaveLength(1);
     });
 
     it("filtro historico=com não retorna clientes sem nenhuma compra registrada", async () => {
       const prefixo = `HistCom${Date.now()}`;
-      await service.criar(payloadCliente("histcom", { nome: prefixo }), null);
+      await service.criar(payloadCliente("histcom", { nome: prefixo }));
       const resultado = await service.listar(queryPadrao({ busca: prefixo, historico: ["com"] }));
       expect(resultado.data).toHaveLength(0);
     });
 
     it("filtro aniversario=com só retorna clientes com data de nascimento cadastrada", async () => {
       const prefixo = `Aniv${Date.now()}`;
-      await service.criar(payloadCliente("com-data", { nome: `${prefixo} Com`, dataNascimento: "1998-05-20" }), null);
-      await service.criar(payloadCliente("sem-data", { nome: `${prefixo} Sem` }), null);
+      await service.criar(payloadCliente("com-data", { nome: `${prefixo} Com`, dataNascimento: "1998-05-20" }));
+      await service.criar(payloadCliente("sem-data", { nome: `${prefixo} Sem` }));
 
       const comData = await service.listar(queryPadrao({ busca: prefixo, aniversario: ["com"] }));
       expect(comData.data).toHaveLength(1);
@@ -343,9 +335,9 @@ describe("ClientesService (integração — MongoDB real)", () => {
 
     it("facets do grupo observacao contam sobre o conjunto completo, não a página", async () => {
       const prefixo = `Facet${Date.now()}`;
-      await service.criar(payloadCliente("f1", { nome: `${prefixo} 1`, observacao: "Nota" }), null);
-      await service.criar(payloadCliente("f2", { nome: `${prefixo} 2` }), null);
-      await service.criar(payloadCliente("f3", { nome: `${prefixo} 3` }), null);
+      await service.criar(payloadCliente("f1", { nome: `${prefixo} 1`, observacao: "Nota" }));
+      await service.criar(payloadCliente("f2", { nome: `${prefixo} 2` }));
+      await service.criar(payloadCliente("f3", { nome: `${prefixo} 3` }));
 
       const resultado = await service.listar(queryPadrao({ busca: prefixo, limit: 1 }));
       expect(resultado.data).toHaveLength(1); // página pequena...
@@ -359,22 +351,22 @@ describe("ClientesService (integração — MongoDB real)", () => {
 
   describe("atualização", () => {
     it("atualiza os dados cadastrais do cliente", async () => {
-      const criado = await service.criar(payloadCliente("L"), null);
-      const atualizado = await service.atualizar(criado.id, payloadCliente("L", { nome: "Nome Atualizado", telefone: criado.telefone }), null);
+      const criado = await service.criar(payloadCliente("L"));
+      const atualizado = await service.atualizar(criado.id, payloadCliente("L", { nome: "Nome Atualizado", telefone: criado.telefone }));
       expect(atualizado.nome).toBe("Nome Atualizado");
     });
 
     it("lança NOT_FOUND ao atualizar um cliente inexistente", async () => {
       await expect(
-        service.atualizar("65f1a2b3c4d5e6f7a8b9c0d1", payloadCliente("M"), null),
+        service.atualizar("65f1a2b3c4d5e6f7a8b9c0d1", payloadCliente("M")),
       ).rejects.toThrow(ApiException);
     });
   });
 
   describe("exclusão (soft delete)", () => {
     it("some da listagem/detalhe após excluído, mas o documento continua no banco", async () => {
-      const criado = await service.criar(payloadCliente("N"), null);
-      await service.excluir(criado.id, null);
+      const criado = await service.criar(payloadCliente("N"));
+      await service.excluir(criado.id);
       await expect(service.obterPorId(criado.id)).rejects.toThrow(ApiException);
 
       const bruto = await connection.collection("clientes").findOne({ codigo: criado.codigo });
@@ -382,24 +374,24 @@ describe("ClientesService (integração — MongoDB real)", () => {
     });
 
     it("não reaproveita o código de um cliente excluído", async () => {
-      const excluido = await service.criar(payloadCliente("O1"), null);
-      await service.excluir(excluido.id, null);
-      const novo = await service.criar(payloadCliente("O2"), null);
+      const excluido = await service.criar(payloadCliente("O1"));
+      await service.excluir(excluido.id);
+      const novo = await service.criar(payloadCliente("O2"));
       expect(novo.codigo).not.toBe(excluido.codigo);
     });
 
     it("permite recadastrar o telefone de um cliente já excluído", async () => {
       const telefone = telefoneUnico();
-      const excluido = await service.criar(payloadCliente("P1", { telefone }), null);
-      await service.excluir(excluido.id, null);
-      const novo = await service.criar(payloadCliente("P2", { telefone }), null);
+      const excluido = await service.criar(payloadCliente("P1", { telefone }));
+      await service.excluir(excluido.id);
+      const novo = await service.criar(payloadCliente("P2", { telefone }));
       expect(novo.telefone).toBe(telefone);
     });
   });
 
   describe("histórico de vendas: cliente sem nenhuma venda", () => {
     it("devolve lista vazia para um cliente existente sem vendas", async () => {
-      const cliente = await service.criar(payloadCliente("Q"), null);
+      const cliente = await service.criar(payloadCliente("Q"));
       const vendas = await service.listarVendas(cliente.id);
       expect(vendas.data).toEqual([]);
       expect(vendas.meta.total).toBe(0);
@@ -410,8 +402,8 @@ describe("ClientesService (integração — MongoDB real)", () => {
     });
 
     it("lança NOT_FOUND para um cliente soft-deleted (mesma regra de obterPorId)", async () => {
-      const cliente = await service.criar(payloadCliente("Q2"), null);
-      await service.excluir(cliente.id, null);
+      const cliente = await service.criar(payloadCliente("Q2"));
+      await service.excluir(cliente.id);
       await expect(service.listarVendas(cliente.id)).rejects.toThrow(ApiException);
     });
   });
@@ -420,7 +412,7 @@ describe("ClientesService (integração — MongoDB real)", () => {
     it("listarTodosAtivos() devolve todos os clientes ativos, sem truncar por um limite padrão", async () => {
       const prefixo = `Full${Date.now()}`;
       await Promise.all(
-        Array.from({ length: 25 }, (_, indice) => service.criar(payloadCliente(`${prefixo}-${indice}`, { nome: `${prefixo} ${indice}` }), null)),
+        Array.from({ length: 25 }, (_, indice) => service.criar(payloadCliente(`${prefixo}-${indice}`, { nome: `${prefixo} ${indice}` }))),
       );
       const todos = await service.listarTodosAtivos();
       const doPrefixo = todos.filter((cliente) => cliente.nome.startsWith(prefixo));
@@ -428,9 +420,9 @@ describe("ClientesService (integração — MongoDB real)", () => {
     });
 
     it("listarTodosAtivos() nunca inclui clientes excluídos (soft delete)", async () => {
-      const ativo = await service.criar(payloadCliente("Vis"), null);
-      const excluido = await service.criar(payloadCliente("Inv"), null);
-      await service.excluir(excluido.id, null);
+      const ativo = await service.criar(payloadCliente("Vis"));
+      const excluido = await service.criar(payloadCliente("Inv"));
+      await service.excluir(excluido.id);
 
       const todos = await service.listarTodosAtivos();
       const ids = todos.map((cliente) => cliente.id);
@@ -443,8 +435,8 @@ describe("ClientesService (integração — MongoDB real)", () => {
     it("duas criações concorrentes com o MESMO telefone: exatamente uma sucede, a outra é rejeitada por conflito, nunca dois clientes ativos", async () => {
       const telefone = telefoneUnico();
       const resultados = await Promise.allSettled([
-        service.criar(payloadCliente("Corr1", { telefone }), null),
-        service.criar(payloadCliente("Corr2", { telefone }), null),
+        service.criar(payloadCliente("Corr1", { telefone })),
+        service.criar(payloadCliente("Corr2", { telefone })),
       ]);
 
       expect(resultados.filter((r) => r.status === "fulfilled")).toHaveLength(1);
@@ -464,12 +456,12 @@ describe("ClientesService (integração — MongoDB real)", () => {
     // num erro cru de driver vazando da chamada.
     it("duas atualizações concorrentes de clientes DIFERENTES para o MESMO telefone novo: uma sucede, a outra falha com ApiException (nunca erro cru do driver)", async () => {
       const telefoneAlvo = telefoneUnico();
-      const clienteA = await service.criar(payloadCliente("UpdA"), null);
-      const clienteB = await service.criar(payloadCliente("UpdB"), null);
+      const clienteA = await service.criar(payloadCliente("UpdA"));
+      const clienteB = await service.criar(payloadCliente("UpdB"));
 
       const resultados = await Promise.allSettled([
-        service.atualizar(clienteA.id, { nome: clienteA.nome, telefone: telefoneAlvo }, null),
-        service.atualizar(clienteB.id, { nome: clienteB.nome, telefone: telefoneAlvo }, null),
+        service.atualizar(clienteA.id, { nome: clienteA.nome, telefone: telefoneAlvo }),
+        service.atualizar(clienteB.id, { nome: clienteB.nome, telefone: telefoneAlvo }),
       ]);
 
       expect(resultados.filter((r) => r.status === "fulfilled")).toHaveLength(1);
@@ -504,18 +496,17 @@ describe("ClientesService (integração — MongoDB real)", () => {
       return executarComConflitosDeVersao(
         repositorio,
         conflitos,
-        () => service.atualizar(cliente.id, { nome: "Cliente Operação A", telefone: cliente.telefone }, null),
-        (indice) => service.atualizar(cliente.id, { nome: cliente.nome, telefone: cliente.telefone, observacao: `Concorrente ${indice + 1}` }, null),
+        () => service.atualizar(cliente.id, { nome: "Cliente Operação A", telefone: cliente.telefone }),
+        (indice) => service.atualizar(cliente.id, { nome: cliente.nome, telefone: cliente.telefone, observacao: `Concorrente ${indice + 1}` }),
       );
     }
 
     async function removerFixture(id: string) {
       await connection.collection("clientes").deleteOne({ _id: new Types.ObjectId(id) });
-      await connection.collection("eventos_cliente").deleteMany({ clienteId: { $in: [id, new Types.ObjectId(id)] } });
     }
 
     it("A. 1 conflito e depois sucesso: exatamente 2 tentativas, alteração persistida", async () => {
-      const cliente = await service.criar(payloadCliente("Conflito A"), null);
+      const cliente = await service.criar(payloadCliente("Conflito A"));
       try {
         const { resultado, tentativas } = await renomearComConflitos(cliente, 1);
         expect(resultado.ok).toBe(true);
@@ -529,7 +520,7 @@ describe("ClientesService (integração — MongoDB real)", () => {
     });
 
     it("B. 3 conflitos: 409 CONFLICT com a mensagem do domínio, 3 tentativas, nada da operação gravado", async () => {
-      const cliente = await service.criar(payloadCliente("Conflito B"), null);
+      const cliente = await service.criar(payloadCliente("Conflito B"));
       try {
         const { resultado, tentativas } = await renomearComConflitos(cliente, 3);
         expect(resultado.ok).toBe(false);
@@ -548,7 +539,7 @@ describe("ClientesService (integração — MongoDB real)", () => {
     });
 
     it("C. erro de validação do schema no save() não vira 409 nem é retentado", async () => {
-      const cliente = await service.criar(payloadCliente("Conflito C"), null);
+      const cliente = await service.criar(payloadCliente("Conflito C"));
       try {
         const { resultado, tentativas } = await executarComConflitosDeVersao(
           repositorio,
@@ -618,24 +609,19 @@ describe("ClientesService.listarVendas — histórico real (Etapa 13.2, integra�
 
   afterAll(async () => {
     await connection.collection("vendas").deleteMany({});
-    await connection.collection("eventos_venda").deleteMany({});
     await connection.collection("produtos").deleteMany({});
-    await connection.collection("eventos_produto").deleteMany({});
     await connection.collection("vendedores").deleteMany({});
-    await connection.collection("eventos_vendedor").deleteMany({});
     await connection.collection("clientes").deleteMany({});
-    await connection.collection("eventos_cliente").deleteMany({});
     await connection.collection("caixas").deleteMany({});
     await connection.collection("movimentos_caixa").deleteMany({});
-    await connection.collection("eventos_caixa").deleteMany({});
     await connection.collection<Sequencia>("sequencias").deleteMany({ _id: { $in: ["venda", "produto", "vendedor", "cliente", "caixa"] } });
     await moduleRef.close();
   });
 
   async function criarProdutoComEstoque(quantidade: number) {
     const s = sufixo();
-    const produto = await produtosService.criar({ nome: `Produto Histórico ${s}`, categoria: "Vestidos", precoCusto: 50, precoVenda: 100, ehNovidade: false }, null);
-    const variante = await produtosService.adicionarVariante(produto.id, { cor: "Azul" }, null);
+    const produto = await produtosService.criar({ nome: `Produto Histórico ${s}`, categoria: "Vestidos", precoVenda: 100, ehNovidade: false });
+    const variante = await produtosService.adicionarVariante(produto.id, { cor: "Azul" });
     const { tamanhoId } = await produtosService.ajustarQuantidadeTamanho(produto.id, String(variante._id), { tamanho: "M", delta: quantidade, exigirExistente: false });
     return { produtoId: produto.id, varianteId: String(variante._id), tamanhoId };
   }
@@ -643,12 +629,12 @@ describe("ClientesService.listarVendas — histórico real (Etapa 13.2, integra�
   async function criarVendedor() {
     const s = sufixo();
     const dto: CriarVendedorDto = { nome: `Vendedor Histórico ${s}`, telefone: `1197${String(contador).padStart(6, "0")}`, ativo: true, senha: "senha123" };
-    return vendedoresService.criar(dto, null);
+    return vendedoresService.criar(dto);
   }
 
   async function criarCliente() {
     const s = sufixo();
-    return clientesService.criar({ nome: `Cliente Histórico ${s}`, telefone: `8392${String(contador).padStart(6, "0")}` }, null);
+    return clientesService.criar({ nome: `Cliente Histórico ${s}`, telefone: `8392${String(contador).padStart(6, "0")}` });
   }
 
   it("cliente sem vendas: lista vazia", async () => {
@@ -662,7 +648,7 @@ describe("ClientesService.listarVendas — histórico real (Etapa 13.2, integra�
     const cliente = await criarCliente();
     const vendedor = await criarVendedor();
     const produto = await criarProdutoComEstoque(5);
-    const caixaAberto = await caixasService.abrir({ valorInicial: 1000, observacao: "" }, null);
+    const caixaAberto = await caixasService.abrir({ valorInicial: 1000, observacao: "" });
     const venda = await vendasService.criar(
       {
         clienteId: cliente.id,
@@ -673,7 +659,7 @@ describe("ClientesService.listarVendas — histórico real (Etapa 13.2, integra�
       },
       null,
     );
-    await caixasService.fechar(caixaAberto.id, { valorInformado: 1100 }, null);
+    await caixasService.fechar(caixaAberto.id, { valorInformado: 1100 });
 
     const resultado = await clientesService.listarVendas(cliente.id);
     expect(resultado.data).toHaveLength(1);
@@ -696,7 +682,7 @@ describe("ClientesService.listarVendas — histórico real (Etapa 13.2, integra�
 
     for (let indice = 0; indice < 3; indice += 1) {
       const produto = await criarProdutoComEstoque(5);
-      const caixa = await caixasService.abrir({ valorInicial: 1000, observacao: "" }, null);
+      const caixa = await caixasService.abrir({ valorInicial: 1000, observacao: "" });
       await vendasService.criar(
         {
           clienteId: cliente.id,
@@ -707,7 +693,7 @@ describe("ClientesService.listarVendas — histórico real (Etapa 13.2, integra�
         },
         null,
       );
-      await caixasService.fechar(caixa.id, { valorInformado: 1100 }, null);
+      await caixasService.fechar(caixa.id, { valorInformado: 1100 });
     }
 
     const resultado = await clientesService.listarVendas(cliente.id);
@@ -721,12 +707,12 @@ describe("ClientesService.listarVendas — histórico real (Etapa 13.2, integra�
     const vendedor = await criarVendedor();
 
     const produtoA = await criarProdutoComEstoque(5);
-    const caixaA = await caixasService.abrir({ valorInicial: 1000, observacao: "" }, null);
+    const caixaA = await caixasService.abrir({ valorInicial: 1000, observacao: "" });
     await vendasService.criar(
       { clienteId: clienteA.id, vendedorId: vendedor.id, caixaId: caixaA.id, itens: [{ produtoId: produtoA.produtoId, varianteId: produtoA.varianteId, tamanhoId: produtoA.tamanhoId, quantidade: 1 }], pagamentos: [{ forma: "DINHEIRO", valor: 100 }] },
       null,
     );
-    await caixasService.fechar(caixaA.id, { valorInformado: 1100 }, null);
+    await caixasService.fechar(caixaA.id, { valorInformado: 1100 });
 
     const resultadoA = await clientesService.listarVendas(clienteA.id);
     const resultadoB = await clientesService.listarVendas(clienteB.id);
@@ -739,13 +725,13 @@ describe("ClientesService.listarVendas — histórico real (Etapa 13.2, integra�
     const cliente = await criarCliente();
     const vendedor = await criarVendedor();
     const produto = await criarProdutoComEstoque(5);
-    const caixa = await caixasService.abrir({ valorInicial: 1000, observacao: "" }, null);
+    const caixa = await caixasService.abrir({ valorInicial: 1000, observacao: "" });
     const venda = await vendasService.criar(
       { clienteId: cliente.id, vendedorId: vendedor.id, caixaId: caixa.id, itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }], pagamentos: [{ forma: "DINHEIRO", valor: 100 }] },
       null,
     );
     await vendasService.cancelar(venda.id, { tipo: "integral", motivo: "Teste histórico cliente" }, null);
-    await caixasService.fechar(caixa.id, { valorInformado: 1000 }, null);
+    await caixasService.fechar(caixa.id, { valorInformado: 1000 });
 
     const resultado = await clientesService.listarVendas(cliente.id);
     expect(resultado.data).toHaveLength(1);

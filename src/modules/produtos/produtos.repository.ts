@@ -3,8 +3,8 @@ import { InjectModel } from "@nestjs/mongoose";
 import { Error as MongooseErrors, isValidObjectId, type ClientSession, type Model, type PipelineStage, type Types } from "mongoose";
 import { ApiException } from "../../common/exceptions/api.exception.js";
 import type { ApiFacets, FacetOption } from "../../common/types/api-response.interface.js";
-import { COM_ESTOQUE, EH_NOVIDADE, EM_PROMOCAO, FACETAS_PRODUTO, SEM_ESTOQUE, SEM_NOVIDADE, SEM_PROMOCAO } from "./produtos.constants.js";
-import { combinarFiltros, filtroSempreAtivo, type SelecaoFacetas } from "./produtos-filtros.util.js";
+import { APTOS_EXCLUSAO, COM_ESTOQUE, EH_NOVIDADE, EM_PROMOCAO, FACETAS_PRODUTO, SEM_ESTOQUE, SEM_NOVIDADE, SEM_PROMOCAO } from "./produtos.constants.js";
+import { combinarFiltros, condicaoAptosExclusao, filtroSempreAtivo, type SelecaoFacetas } from "./produtos-filtros.util.js";
 import type { DadosCriarProduto, DadosNovaVariante } from "./produtos.types.js";
 import { Produto, type ProdutoDocument } from "./schemas/produto.schema.js";
 
@@ -51,6 +51,16 @@ export class ProdutosRepository implements OnModuleInit {
   }
 
   /**
+   * Aquisições (spec v3, seção 12.5; ajuste A-2) — recria o cadastro operacional de um produto excluído fisicamente,
+   * com o MESMO `_id` (aquisição, vendas e ledger voltam a apontar para ele sem nenhuma atualização em massa). Na
+   * transação da devolução.
+   */
+  async reconstruir(dados: Record<string, unknown>, sessao: ClientSession): Promise<ProdutoDocument> {
+    const [produto] = await this.produtoModel.create([dados], { session: sessao });
+    return produto!;
+  }
+
+  /**
    * Fase 8.1 (DT-02) — produto criado com a `idempotencyKey`, INCLUSIVE se já foi excluído (soft delete): a chave
    * continua pertencendo a ele. `null` se a chave nunca foi usada.
    */
@@ -61,7 +71,14 @@ export class ProdutosRepository implements OnModuleInit {
   /** Fase 60.4.3.4.15 — `sessao` opcional: dentro de uma transação a leitura usa o snapshot dela. */
   async encontrarPorId(id: string, sessao?: ClientSession): Promise<ProdutoDocument | null> {
     if (!isValidObjectId(id)) return null;
-    return this.produtoModel.findOne({ _id: id, excluidoEm: null }).session(sessao ?? null).exec();
+    return this.produtoModel.findOne({ _id: id }).session(sessao ?? null).exec();
+  }
+
+  /** Aquisições — produtos existentes entre os ids informados (os excluídos simplesmente não voltam). */
+  async listarPorIds(ids: readonly (string | Types.ObjectId)[]): Promise<ProdutoDocument[]> {
+    const validos = ids.map(String).filter((id) => isValidObjectId(id));
+    if (validos.length === 0) return [];
+    return this.produtoModel.find({ _id: { $in: validos } }).exec();
   }
 
   async encontrarPorIdOuFalhar(id: string, sessao?: ClientSession): Promise<ProdutoDocument> {
@@ -78,14 +95,15 @@ export class ProdutosRepository implements OnModuleInit {
    * documento casar o filtro, o retorno é `null` (produto não existe, já foi
    * excluído, ou a cor já está cadastrada — o service decide qual).
    */
-  async adicionarVarianteAtomico(produtoId: string, variante: DadosNovaVariante): Promise<ProdutoDocument | null> {
+  async adicionarVarianteAtomico(produtoId: string, variante: DadosNovaVariante, sessao?: ClientSession): Promise<ProdutoDocument | null> {
     if (!isValidObjectId(produtoId)) return null;
     return this.produtoModel
       .findOneAndUpdate(
-        { _id: produtoId, excluidoEm: null, "variantes.corNormalizada": { $ne: variante.corNormalizada } },
+        { _id: produtoId, "variantes.corNormalizada": { $ne: variante.corNormalizada } },
         { $push: { variantes: variante } },
         { returnDocument: "after" },
       )
+      .session(sessao ?? null)
       .exec();
   }
 
@@ -193,6 +211,7 @@ export class ProdutosRepository implements OnModuleInit {
               },
             },
           ],
+          aptos: [{ $match: { $and: [combinarFiltros(base, params.selecao, FACETAS_PRODUTO.estoque), condicaoAptosExclusao()] } }, { $count: "count" }],
           promocao: [
             { $match: combinarFiltros(base, params.selecao, FACETAS_PRODUTO.promocao) },
             {
@@ -235,7 +254,10 @@ export class ProdutosRepository implements OnModuleInit {
       [FACETAS_PRODUTO.colecoes]: mapearOpcoes(resultado?.colecoes),
       [FACETAS_PRODUTO.campanhas]: mapearOpcoes(resultado?.campanhas),
       [FACETAS_PRODUTO.fornecedores]: mapearOpcoes(resultado?.fornecedores),
-      [FACETAS_PRODUTO.estoque]: mapearOpcoesFixas(resultado?.estoque, ROTULOS_ESTOQUE),
+      [FACETAS_PRODUTO.estoque]: [
+        ...mapearOpcoesFixas(resultado?.estoque, ROTULOS_ESTOQUE),
+        { valor: APTOS_EXCLUSAO, count: (resultado?.aptos?.[0]?.count as number | undefined) ?? 0 },
+      ],
       [FACETAS_PRODUTO.promocao]: mapearOpcoesFixas(resultado?.promocao, ROTULOS_PROMOCAO),
       [FACETAS_PRODUTO.novidade]: mapearOpcoesFixas(resultado?.novidade, ROTULOS_NOVIDADE),
     };
@@ -244,34 +266,17 @@ export class ProdutosRepository implements OnModuleInit {
   }
 
   /**
-   * Fase 8.6 (B-14) — produtos EXCLUÍDOS que ainda guardam mídias na galeria (os arquivos continuam no R2). Usado só
-   * pela manutenção da galeria (`GaleriaService.executarManutencao`).
+   * Aquisições — EXCLUSÃO FÍSICA (na transação da exclusão): apaga o produto só se ele continua na versão lida e com
+   * saldo zero. `false` = outra operação mexeu nele (venda, entrada, edição) — a exclusão é recusada.
    */
-  async listarExcluidosComMidias(limite: number): Promise<ProdutoDocument[]> {
-    return this.produtoModel
-      .find({ excluidoEm: { $ne: null }, "midias.0": { $exists: true } })
-      .sort({ excluidoEm: 1 })
-      .limit(limite)
-      .exec();
-  }
-
-  /**
-   * Fase 8.6 (B-14) — tira as mídias informadas de um produto EXCLUÍDO numa escrita só (e zera as principais das
-   * variantes). Nunca toca um produto ativo: o filtro exige `excluidoEm`.
-   */
-  async retirarMidiasDeExcluido(produtoId: Types.ObjectId | string, midiaIds: string[]): Promise<boolean> {
-    const resultado = await this.produtoModel
-      .updateOne(
-        { _id: produtoId, excluidoEm: { $ne: null } },
-        { $pull: { midias: { _id: { $in: midiaIds } } }, $set: { "variantes.$[].midiaPrincipalId": null } },
-      )
-      .exec();
-    return resultado.modifiedCount === 1;
+  async apagarSeVersaoZerada(produtoId: string, versao: number, sessao: ClientSession): Promise<boolean> {
+    const resultado = await this.produtoModel.deleteOne({ _id: produtoId, __v: versao, quantidadeTotal: 0 }).session(sessao).exec();
+    return resultado.deletedCount === 1;
   }
 
   /** Usado pela listagem de Estoque — sem paginação nem facetas, mesma base de filtros simples de hoje. */
   async listarTodosAtivos(filtro: Record<string, unknown> = {}): Promise<ProdutoDocument[]> {
-    return this.produtoModel.find({ excluidoEm: null, ...filtro }).exec();
+    return this.produtoModel.find({ ...filtro }).exec();
   }
 }
 

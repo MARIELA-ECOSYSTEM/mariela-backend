@@ -85,24 +85,16 @@ describe("HTTP — PDV Vendas (integração — servidor real)", () => {
 
   afterAll(async () => {
     await connection.collection("vendas").deleteMany({});
-    await connection.collection("eventos_venda").deleteMany({});
     await connection.collection("produtos").deleteMany({});
-    await connection.collection("eventos_produto").deleteMany({});
     await connection.collection("vendedores").deleteMany({});
-    await connection.collection("eventos_vendedor").deleteMany({});
     await connection.collection("clientes").deleteMany({});
-    await connection.collection("eventos_cliente").deleteMany({});
     await connection.collection("vendedor_refresh_tokens").deleteMany({});
-    await connection.collection("eventos_pdv_auth").deleteMany({});
     await connection.collection("caixas").deleteMany({});
     await connection.collection("movimentos_caixa").deleteMany({});
-    await connection.collection("eventos_caixa").deleteMany({});
     await connection.collection("adquirentes").deleteMany({});
-    await connection.collection("eventos_adquirente").deleteMany({});
     await connection.collection<Sequencia>("sequencias").deleteMany({ _id: { $in: ["venda", "produto", "vendedor", "cliente", "caixa", "usuario"] } });
     await connection.collection("usuarios").deleteMany({});
     await connection.collection("refresh_tokens").deleteMany({});
-    await connection.collection("eventos_auth").deleteMany({});
     await app.close();
   });
 
@@ -110,7 +102,7 @@ describe("HTTP — PDV Vendas (integração — servidor real)", () => {
     const caixasService = app.get(CaixasService);
     const atual = await caixasService.obterAtual();
     // Fase 22.8.9.12 — o fechamento confere o dinheiro físico (`dinheiroEsperado`), não o saldo de todas as formas.
-    if (atual) await caixasService.fechar(atual.id, { valorInformado: atual.resumo.dinheiroEsperado }, null);
+    if (atual) await caixasService.fechar(atual.id, { valorInformado: atual.resumo.dinheiroEsperado });
   }
 
   /**
@@ -127,22 +119,22 @@ describe("HTTP — PDV Vendas (integração — servidor real)", () => {
   async function criarELogarVendedor(ativo = true): Promise<{ id: string; codigo: string; accessToken: string }> {
     const vendedoresService = app.get(VendedoresService);
     const pdvAuthService = app.get(PdvAuthService);
-    const vendedor = await vendedoresService.criar({ nome: "Vendedora HTTP PDV Vendas", telefone: telefoneUnico(), ativo: true, senha: "senha123" }, null);
+    const vendedor = await vendedoresService.criar({ nome: "Vendedora HTTP PDV Vendas", telefone: telefoneUnico(), ativo: true, senha: "senha123" });
     const login = await pdvAuthService.login({ codigo: vendedor.codigo, senha: "senha123" }, { ip: null, userAgent: null });
-    if (!ativo) await vendedoresService.alterarStatus(vendedor.id, { ativo: false }, null);
+    if (!ativo) await vendedoresService.alterarStatus(vendedor.id, { ativo: false });
     return { id: vendedor.id, codigo: vendedor.codigo, accessToken: login.accessToken };
   }
 
   async function criarCliente(): Promise<{ id: string }> {
     const clientesService = app.get(ClientesService);
-    const cliente = await clientesService.criar({ nome: `Cliente HTTP PDV Vendas ${Date.now()}`, telefone: telefoneUnico() }, null);
+    const cliente = await clientesService.criar({ nome: `Cliente HTTP PDV Vendas ${Date.now()}`, telefone: telefoneUnico() });
     return { id: cliente.id };
   }
 
   async function criarProdutoComEstoque(precoVenda: number, quantidade: number) {
     const produtosService = app.get(ProdutosService);
-    const produto = await produtosService.criar({ nome: `Produto HTTP PDV Vendas ${Date.now()}`, categoria: "Vestidos", precoCusto: precoVenda / 2, precoVenda, ehNovidade: false }, null);
-    const variante = await produtosService.adicionarVariante(produto.id, { cor: "Azul" }, null);
+    const produto = await produtosService.criar({ nome: `Produto HTTP PDV Vendas ${Date.now()}`, categoria: "Vestidos", precoVenda, ehNovidade: false });
+    const variante = await produtosService.adicionarVariante(produto.id, { cor: "Azul" });
     const varianteId = String(variante._id);
     const { tamanhoId } = await produtosService.ajustarQuantidadeTamanho(produto.id, varianteId, { tamanho: "M", delta: quantidade, exigirExistente: false });
     return { produtoId: produto.id, varianteId, tamanhoId };
@@ -294,11 +286,17 @@ describe("HTTP — PDV Vendas (integração — servidor real)", () => {
     expect(corpoVenda.data.vendedorId).toBe(vendedor.id);
     expect(corpoVenda.data.caixaId).toBe(caixaId);
 
-    // Backoffice (ADMIN) continua enxergando a venda normalmente.
+    // Aquisições — a resposta do PDV nunca leva os campos administrativos do item (custo, lote, fornecedor, receita).
+    const itemPdv = corpoVenda.data.itens[0] as Record<string, unknown>;
+    for (const campo of ["custoUnitario", "custoClassificacao", "aquisicaoId", "fornecedorId", "receitaLiquida"]) expect(itemPdv).not.toHaveProperty(campo);
+    expect(itemPdv).toMatchObject({ produtoId: produto.produtoId, quantidade: 2 });
+
+    // Backoffice (ADMIN) continua enxergando a venda normalmente — com o snapshot de custo do item.
     const respostaAdmin = await fetch(`${baseUrl}/api/v1/vendas/${corpoVenda.data.id}`, { headers: jsonHeaders(adminAccessToken) });
     expect(respostaAdmin.status).toBe(200);
-    const corpoAdmin = (await respostaAdmin.json()) as { data: { codigo: string } };
+    const corpoAdmin = (await respostaAdmin.json()) as { data: { codigo: string; itens: Record<string, unknown>[] } };
     expect(corpoAdmin.data.codigo).toBe(corpoVenda.data.codigo);
+    expect(corpoAdmin.data.itens[0]).toMatchObject({ custoClassificacao: "estimado", custoUnitario: 83.29, receitaLiquida: 399.8 });
 
     // Estoque baixado.
     const produtoAtualizado = await app.get(ProdutosService).obterPorId(produto.produtoId);
@@ -318,7 +316,7 @@ describe("HTTP — PDV Vendas (integração — servidor real)", () => {
 
     // Fase 22.8.9.12 — a venda foi em PIX: a gaveta continua com os 1000 da abertura (antes: 1399.8, "falta" falsa).
     expect(detalheCaixa.resumo.dinheiroEsperado).toBe(1000);
-    const fechado = await caixasService.fechar(caixaId, { valorInformado: 1000 }, null);
+    const fechado = await caixasService.fechar(caixaId, { valorInformado: 1000 });
     expect(fechado.fechamento?.diferenca).toBe(0);
   });
 

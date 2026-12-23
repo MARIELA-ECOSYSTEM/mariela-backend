@@ -27,6 +27,7 @@ import { PdvPagamentosModule } from "./modules/pdv-pagamentos/pdv-pagamentos.mod
 import { PdvProdutosModule } from "./modules/pdv-produtos/pdv-produtos.module.js";
 import { PdvVendasModule } from "./modules/pdv-vendas/pdv-vendas.module.js";
 import { ProdutosModule } from "./modules/produtos/produtos.module.js";
+import { AquisicoesModule } from "./modules/aquisicoes/aquisicoes.module.js";
 import { RelatoriosModule } from "./modules/relatorios/relatorios.module.js";
 import { SaudeModule } from "./modules/saude/saude.module.js";
 import { VendasModule } from "./modules/vendas/vendas.module.js";
@@ -81,6 +82,7 @@ import { VendedoresModule } from "./modules/vendedores/vendedores.module.js";
     AuthModule,
     AdquirentesModule,
     ProdutosModule,
+    AquisicoesModule,
     EstoqueModule,
     ClientesModule,
     FornecedoresModule,

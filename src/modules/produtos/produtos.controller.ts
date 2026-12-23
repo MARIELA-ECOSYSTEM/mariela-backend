@@ -11,6 +11,7 @@ import { AtualizarProdutoDto } from "./dto/atualizar-produto.dto.js";
 import { AtualizarVarianteDto } from "./dto/atualizar-variante.dto.js";
 import { CriarProdutoDto } from "./dto/criar-produto.dto.js";
 import { CriarVarianteDto } from "./dto/criar-variante.dto.js";
+import { DefinirPrecoVendaDto } from "./dto/definir-preco-venda.dto.js";
 import { DefinirNovidadeDto } from "./dto/definir-novidade.dto.js";
 import { DefinirPromocaoDto } from "./dto/definir-promocao.dto.js";
 import { ListarProdutosQueryDto } from "./dto/listar-produtos-query.dto.js";
@@ -35,8 +36,8 @@ export class ProdutosController {
 
   @Post()
   @ApiOperation({ summary: "Cria um produto (sem estoque nem variantes)." })
-  async criar(@Body() dto: CriarProdutoDto, @CurrentUser("sub") usuarioId: string) {
-    return { data: await this.produtosService.criar(dto, usuarioId) };
+  async criar(@Body() dto: CriarProdutoDto) {
+    return { data: await this.produtosService.criar(dto) };
   }
 
   /**
@@ -73,18 +74,8 @@ export class ProdutosController {
 
   @Put(":id")
   @ApiOperation({ summary: "Atualiza os dados cadastrais e de preço do produto (substituição completa)." })
-  async atualizar(@Param("id") id: string, @Body() dto: AtualizarProdutoDto, @CurrentUser("sub") usuarioId: string) {
-    return { data: await this.produtosService.atualizar(id, dto, usuarioId) };
-  }
-
-  @Delete(":id")
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({
-    summary: "Remove o produto (soft delete — o histórico é preservado). Com saldo em qualquer tamanho: 409 PRODUCT_HAS_STOCK.",
-  })
-  async excluir(@Param("id") id: string, @CurrentUser("sub") usuarioId: string) {
-    await this.produtosService.excluir(id, usuarioId);
-    return { data: { id } };
+  async atualizar(@Param("id") id: string, @Body() dto: AtualizarProdutoDto) {
+    return { data: await this.produtosService.atualizar(id, dto) };
   }
 
   @Patch(":id/promocao")
@@ -92,9 +83,14 @@ export class ProdutosController {
   async definirPromocao(
     @Param("id") id: string,
     @Body() dto: DefinirPromocaoDto,
-    @CurrentUser("sub") usuarioId: string,
   ) {
-    return { data: await this.produtosService.definirPromocao(id, dto, usuarioId) };
+    return { data: await this.produtosService.definirPromocao(id, dto) };
+  }
+
+  @Patch(":id/preco-venda")
+  @ApiOperation({ summary: "Aplica um novo preço de venda ao produto (ação explícita; ex.: preço sugerido de uma aquisição)." })
+  async definirPrecoVenda(@Param("id") id: string, @Body() dto: DefinirPrecoVendaDto) {
+    return { data: await this.produtosService.definirPrecoVenda(id, dto) };
   }
 
   @Patch(":id/novidade")
@@ -102,9 +98,8 @@ export class ProdutosController {
   async definirNovidade(
     @Param("id") id: string,
     @Body() dto: DefinirNovidadeDto,
-    @CurrentUser("sub") usuarioId: string,
   ) {
-    return { data: await this.produtosService.definirNovidade(id, dto, usuarioId) };
+    return { data: await this.produtosService.definirNovidade(id, dto) };
   }
 
   @Get(":id/variantes")
@@ -119,9 +114,8 @@ export class ProdutosController {
   async adicionarVariante(
     @Param("id") id: string,
     @Body() dto: CriarVarianteDto,
-    @CurrentUser("sub") usuarioId: string,
   ) {
-    return { data: await this.produtosService.adicionarVariante(id, dto, usuarioId) };
+    return { data: await this.produtosService.adicionarVariante(id, dto) };
   }
 
   @Put(":id/variantes/:varianteId")
@@ -130,9 +124,8 @@ export class ProdutosController {
     @Param("id") id: string,
     @Param("varianteId") varianteId: string,
     @Body() dto: AtualizarVarianteDto,
-    @CurrentUser("sub") usuarioId: string,
   ) {
-    return { data: await this.produtosService.atualizarVariante(id, varianteId, dto, usuarioId) };
+    return { data: await this.produtosService.atualizarVariante(id, varianteId, dto) };
   }
 
   @Delete(":id/variantes/:varianteId")
@@ -141,9 +134,8 @@ export class ProdutosController {
   async removerVariante(
     @Param("id") id: string,
     @Param("varianteId") varianteId: string,
-    @CurrentUser("sub") usuarioId: string,
   ) {
-    await this.produtosService.removerVariante(id, varianteId, usuarioId);
+    await this.produtosService.removerVariante(id, varianteId);
     return { data: { id: varianteId } };
   }
 
@@ -176,9 +168,8 @@ export class ProdutosController {
     @Param("id") id: string,
     @Param("varianteId") varianteId: string,
     @Param("tamanhoId") tamanhoId: string,
-    @CurrentUser("sub") usuarioId: string,
   ) {
-    await this.produtosService.removerTamanho(id, varianteId, tamanhoId, usuarioId);
+    await this.produtosService.removerTamanho(id, varianteId, tamanhoId);
     return { data: { id: tamanhoId } };
   }
 }

@@ -1,6 +1,5 @@
 import { Body, Controller, Get, Post, UseGuards } from "@nestjs/common";
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
-import { VendedorPdv } from "../pdv-auth/decorators/vendedor-pdv.decorator.js";
 import { PdvJwtAuthGuard } from "../pdv-auth/guards/pdv-jwt-auth.guard.js";
 import { AbrirCaixaPdvDto } from "./dto/abrir-caixa-pdv.dto.js";
 import { PdvCaixaService } from "./pdv-caixa.service.js";
@@ -26,7 +25,7 @@ export class PdvCaixaController {
 
   @Post("abertura")
   @ApiOperation({ summary: "Abre um novo caixa — o vendedor autenticado é sempre o responsável, nunca um valor enviado pelo cliente." })
-  async abrir(@Body() dto: AbrirCaixaPdvDto, @VendedorPdv("id") vendedorId: string) {
-    return { data: await this.pdvCaixaService.abrir(vendedorId, dto) };
+  async abrir(@Body() dto: AbrirCaixaPdvDto) {
+    return { data: await this.pdvCaixaService.abrir(dto) };
   }
 }

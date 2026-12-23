@@ -7,7 +7,7 @@ import { PdvCaixaService } from "./pdv-caixa.service.js";
 
 /**
  * Não cria nenhuma collection nova nem schema novo: reutiliza integralmente
- * `caixas`/`movimentos_caixa`/`eventos_caixa` através de `CaixasModule`
+ * `caixas`/`movimentos_caixa` através de `CaixasModule`
  * (mesma instância de `CaixasService` usada pelo Backoffice — um único
  * agregado financeiro, dois contextos de autenticação).
  *

@@ -14,11 +14,18 @@ const HOMOLOGACAO = "homologacao-fase76";
 describe("produção (sem prefixo): chaves EXATAMENTE como antes", () => {
   const chaves = new ChavesR2();
 
-  it("galeria e foto da venda sem nenhum prefixo", () => {
+  it("galeria e foto histórica sem nenhum prefixo", () => {
     expect(chaves.prefixo).toBe("");
     expect(chaves.raiz).toBe("");
     expect(chaves.chaveDaGaleria(PRODUTO, UPLOAD, "jpg")).toBe(`products/${PRODUTO}/${UPLOAD}.jpg`);
-    expect(chaves.chaveDaFotoDaVenda(VENDA, ITEM, "webp")).toBe(`sales-snapshots/${VENDA}/${ITEM}.webp`);
+    expect(chaves.chaveDaFotoHistorica(PRODUTO, 3, "0123456789abcdef")).toBe(`historico/${PRODUTO}-v3-0123456789abcdef.webp`);
+    expect(chaves.pertenceAoHistoricoDoProduto(`historico/${PRODUTO}-v3-0123456789abcdef.webp`, PRODUTO)).toBe(true);
+    // Formato anterior (sem tentativa) continua reconhecido, para a limpeza de registros antigos.
+    expect(chaves.pertenceAoHistoricoDoProduto(`historico/${PRODUTO}-v3.webp`, PRODUTO)).toBe(true);
+    expect(chaves.pertenceAoHistoricoDoProduto(`historico/${PRODUTO}-v3.webp/x`, PRODUTO)).toBe(false);
+    expect(chaves.pertenceAoHistoricoDoProduto(`historico/${PRODUTO}-v3-XYZ.webp`, PRODUTO)).toBe(false);
+    expect(chaves.pertenceAoHistoricoDoProduto(`historico/${PRODUTO}-v3-0123456789abcdef0.webp`, PRODUTO)).toBe(false);
+    expect(chaves.pertenceAoHistoricoDoProduto(`products/${PRODUTO}/x.webp`, PRODUTO)).toBe(false);
     expect(chaves.diretorioDoProduto(PRODUTO)).toBe(`products/${PRODUTO}/`);
   });
 
@@ -39,10 +46,11 @@ describe("produção (sem prefixo): chaves EXATAMENTE como antes", () => {
 describe("homologação (R2_KEY_PREFIX=homologacao-fase76): tudo sob homologacao-fase76/", () => {
   const chaves = new ChavesR2(HOMOLOGACAO);
 
-  it("galeria (imagem de variante) e foto preservada da venda ficam sob o prefixo", () => {
+  it("galeria (imagem de variante) e foto histórica ficam sob o prefixo", () => {
     expect(chaves.raiz).toBe("homologacao-fase76/");
     expect(chaves.chaveDaGaleria(PRODUTO, UPLOAD, "jpg")).toBe(`homologacao-fase76/products/${PRODUTO}/${UPLOAD}.jpg`);
-    expect(chaves.chaveDaFotoDaVenda(VENDA, ITEM, "webp")).toBe(`homologacao-fase76/sales-snapshots/${VENDA}/${ITEM}.webp`);
+    expect(chaves.chaveDaFotoHistorica(PRODUTO, 0, "ffffffffffffffff")).toBe(`homologacao-fase76/historico/${PRODUTO}-v0-ffffffffffffffff.webp`);
+    expect(chaves.pertenceAoHistoricoDoProduto(`historico/${PRODUTO}-v0-ffffffffffffffff.webp`, PRODUTO)).toBe(false);
   });
 
   it("escopo: só chaves sob o prefixo; as de produção ficam FORA", () => {
@@ -76,8 +84,11 @@ describe("homologação (R2_KEY_PREFIX=homologacao-fase76): tudo sob homologacao
     for (const malicioso of ["..", ".", "../outro", "a/b", "a\\b", "", " x", "x ", "%2e%2e", `${PRODUTO}/../..`]) {
       expect(() => chaves.chaveDaGaleria(malicioso, UPLOAD, "jpg")).toThrow(ChaveR2ForaDoEscopoError);
       expect(() => chaves.chaveDaGaleria(PRODUTO, malicioso, "jpg")).toThrow(ChaveR2ForaDoEscopoError);
-      expect(() => chaves.chaveDaFotoDaVenda(malicioso, ITEM, "webp")).toThrow(ChaveR2ForaDoEscopoError);
-      expect(() => chaves.chaveDaFotoDaVenda(VENDA, malicioso, "webp")).toThrow(ChaveR2ForaDoEscopoError);
+      expect(() => chaves.chaveDaFotoHistorica(malicioso, 1, "0123456789abcdef")).toThrow(ChaveR2ForaDoEscopoError);
+      expect(() => chaves.chaveDaFotoHistorica(PRODUTO, 1, malicioso)).toThrow(ChaveR2ForaDoEscopoError);
+    }
+    for (const tentativa of ["0123456789ABCDEF", "0123456789abcde", "0123456789abcdef0", "../0123456789abcd"]) {
+      expect(() => chaves.chaveDaFotoHistorica(PRODUTO, 1, tentativa)).toThrow(ChaveR2ForaDoEscopoError);
     }
     for (const extensao of ["", "j/pg", "../x", "JPG", "jpegxyz"]) {
       expect(() => chaves.chaveDaGaleria(PRODUTO, UPLOAD, extensao)).toThrow(ChaveR2ForaDoEscopoError);

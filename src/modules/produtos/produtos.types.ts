@@ -6,6 +6,7 @@
  */
 
 import type { Types } from "mongoose";
+import type { CustoProduto } from "./schemas/custo-produto.schema.js";
 import type { Variante } from "./schemas/variante.schema.js";
 
 export interface DadosCriarProduto {
@@ -16,15 +17,15 @@ export interface DadosCriarProduto {
   colecaoId: string | null;
   campanhaId: string | null;
   fornecedorId: string | null;
-  precoCusto: number;
   precoVenda: number;
-  margemLucro: number;
+  aquisicaoId: null;
+  custo: CustoProduto;
+  reconstruidoEm: null;
   ehNovidade: boolean;
   ehPromocao: false;
   precoPromocional: null;
   quantidadeTotal: 0;
   estoqueZeradoEm: null;
-  excluidoEm: null;
   variantes: [];
   /** A galeria sempre nasce vazia: mídia só entra por upload confirmado, depois do produto (e da variante) existir. */
   midias: [];

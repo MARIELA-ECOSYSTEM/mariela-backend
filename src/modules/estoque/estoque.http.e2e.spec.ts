@@ -37,10 +37,9 @@ describe("HTTP — Estoque (integração — servidor real)", () => {
   async function criarProdutoComTamanho(quantidadeInicial: number) {
     const produtosService = app.get(ProdutosService);
     const produto = await produtosService.criar(
-      { nome: `Produto HTTP Estoque ${Date.now()}`, categoria: "Vestidos", precoCusto: 50, precoVenda: 150, ehNovidade: false },
-      null,
+      { nome: `Produto HTTP Estoque ${Date.now()}`, categoria: "Vestidos", precoVenda: 150, ehNovidade: false },
     );
-    const variante = await produtosService.adicionarVariante(produto.id, { cor: "Preto" }, null);
+    const variante = await produtosService.adicionarVariante(produto.id, { cor: "Preto" });
     const varianteComTamanho = await produtosService.adicionarTamanho(produto.id, String(variante._id), { tamanho: "M", quantidade: quantidadeInicial }, null);
     return { produtoId: produto.id, varianteId: String(variante._id), tamanhoId: String(varianteComTamanho.tamanhos[0]!._id) };
   }
@@ -86,12 +85,10 @@ describe("HTTP — Estoque (integração — servidor real)", () => {
 
   afterAll(async () => {
     await connection.collection("produtos").deleteMany({});
-    await connection.collection("eventos_produto").deleteMany({});
     await connection.collection("movimentacoes_estoque").deleteMany({});
     await connection.collection<Sequencia>("sequencias").deleteMany({ _id: { $in: ["produto", "usuario"] } });
     await connection.collection("usuarios").deleteMany({});
     await connection.collection("refresh_tokens").deleteMany({});
-    await connection.collection("eventos_auth").deleteMany({});
     await app.close();
   });
 
@@ -210,7 +207,7 @@ describe("HTTP — Estoque (integração — servidor real)", () => {
       expect(corpo.meta).toEqual({ total: 2, page: 1, limit: 10, totalPages: 1 });
       expect(corpo.data.map((m) => [m.tipo, m.origem, m.motivo])).toEqual([
         ["saida", "manual", "Avaria HTTP"],
-        ["entrada", "cadastro", "Saldo inicial do tamanho M"],
+        ["entrada", "abertura", "Saldo inicial do tamanho M"],
       ]);
       expect(JSON.stringify(corpo)).not.toContain("idempotency");
     });

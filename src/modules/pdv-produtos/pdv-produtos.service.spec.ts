@@ -16,6 +16,7 @@ import { ProdutosService } from "../produtos/produtos.service.js";
 import { PdvProdutosModule } from "./pdv-produtos.module.js";
 import { PdvProdutosService } from "./pdv-produtos.service.js";
 import type { Sequencia } from "../sequencias/schemas/sequencia.schema.js";
+import { excluirProdutoParaTeste } from "../../test-utils/produtos-teste.util.js";
 
 // `ProdutosController`/`VendedoresController` (importados transitivamente)
 // usam `JwtAuthGuard` do ADMIN via `@UseGuards`, que precisa de um
@@ -64,7 +65,6 @@ describe("PdvProdutosService (integração — MongoDB real)", () => {
 
   afterAll(async () => {
     await connection.collection("produtos").deleteMany({});
-    await connection.collection("eventos_produto").deleteMany({});
     await connection.collection<Sequencia>("sequencias").deleteMany({ _id: { $in: ["produto"] } });
     await moduleRef.close();
   });
@@ -74,17 +74,17 @@ describe("PdvProdutosService (integração — MongoDB real)", () => {
     const dto: CriarProdutoDto = {
       nome: `Produto Catálogo PDV ${s}`,
       categoria: "Vestidos",
-      precoCusto: 50,
+      
       precoVenda: 150,
       ehNovidade: false,
       ...extra,
     };
-    return produtosService.criar(dto, null);
+    return produtosService.criar(dto);
   }
 
   /** Fase 7 — `foto` informada vira uma imagem da GALERIA da variante (as variantes não têm mais `foto` própria). */
   async function adicionarVarianteComEstoque(produtoId: string, cor: string, tamanhos: { tamanho: string; quantidade: number }[], foto: string | null = null) {
-    const variante = await produtosService.adicionarVariante(produtoId, { cor }, null);
+    const variante = await produtosService.adicionarVariante(produtoId, { cor });
     const varianteId = String(variante._id);
     for (const { tamanho, quantidade } of tamanhos) {
       await produtosService.adicionarTamanho(produtoId, varianteId, { tamanho, quantidade }, null);
@@ -96,7 +96,7 @@ describe("PdvProdutosService (integração — MongoDB real)", () => {
   describe("listar", () => {
     it("produto excluído não aparece no catálogo", async () => {
       const produto = await criarProduto();
-      await produtosService.excluir(produto.id, null);
+      await excluirProdutoParaTeste(connection, produto.id);
 
       const resultado = await service.listar({ busca: produto.nome, ordenarPor: "nome", ordem: "asc", page: 1, limit: 30 });
       expect(resultado.data.some((item) => item.id === produto.id)).toBe(false);
@@ -176,7 +176,7 @@ describe("PdvProdutosService (integração — MongoDB real)", () => {
       expect(itemSemPromo.precoPromocional).toBeNull();
 
       const comPromocao = await criarProduto({ precoVenda: 200 });
-      await produtosService.definirPromocao(comPromocao.id, { ehPromocao: true, precoPromocional: 150 }, null);
+      await produtosService.definirPromocao(comPromocao.id, { ehPromocao: true, precoPromocional: 150 });
       const resultadoComPromo = await service.listar({ busca: comPromocao.nome, ordenarPor: "nome", ordem: "asc", page: 1, limit: 30 });
       const itemComPromo = resultadoComPromo.data.find((p) => p.id === comPromocao.id)!;
       expect(itemComPromo.precoEfetivo).toBe(150);
@@ -227,7 +227,7 @@ describe("PdvProdutosService (integração — MongoDB real)", () => {
 
     it("produto excluído responde como inexistente (404), nunca é retornado", async () => {
       const produto = await criarProduto();
-      await produtosService.excluir(produto.id, null);
+      await excluirProdutoParaTeste(connection, produto.id);
       await expect(service.obterPorId(produto.id)).rejects.toThrow(ApiException);
     });
   });

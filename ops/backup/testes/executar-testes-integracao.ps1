@@ -97,20 +97,25 @@ try {
     "outroDB e test recusados antes do dump (BANCO_DIVERGENTE); nenhum archive"
   }
 
-  Caso "T03" "lista positiva: exatamente as 27 coleções no archive (sem as históricas do WhatsApp)" {
+  Caso "T03" "lista positiva: exatamente as 17 coleções no archive (sem as históricas do WhatsApp e de auditoria)" {
     $v = Invoke-CliBackup -Argumentos @("validar-para-restore", "--arquivo", $archiveA, "--manifesto", ($archiveA -replace '\.archive\.gz$', '.manifest.json'))
     Exigir $v.resultado.ok "validação do archive falhou"
     $exatas = $v.resultado.verificacoes | Where-Object { $_.id -eq "archive.colecoes_exatas" }
-    Exigir ($exatas.ok -and $exatas.detalhe -match "^27 coleções") "não são 27: $($exatas.detalhe)"
+    Exigir ($exatas.ok -and $exatas.detalhe -match "^17 coleções") "não são 17: $($exatas.detalhe)"
     $exatas.detalhe
   }
 
-  Caso "T04" "excluídas (sessões e as 3 históricas do WhatsApp fora do archive; existiam na origem, com documentos)" {
+  # Aquisições (22/12/2026): as 12 `eventos_*` (auditoria removida do código) são históricas EXCLUÍDAS; `aquisicoes` e
+  # `fotos_historicas` entram na lista positiva (com documentos e índices na origem sintética).
+  Caso "T04" "excluídas (sessões, 3 históricas do WhatsApp e 12 eventos_* fora do archive; existiam na origem, com documentos)" {
     $nomes = @($manA.archive.documentosPorColecao.PSObject.Properties.Name)
-    $excluidas = @("refresh_tokens", "vendedor_refresh_tokens", "mensagens_whatsapp", "whatsapp_bloqueios", "whatsapp_janelas")
-    Exigir ($nomes.Count -eq 27 -and @($excluidas | Where-Object { $nomes -contains $_ }).Count -eq 0) "excluídas presentes"
+    $auditoria = @("eventos_adquirente", "eventos_auth", "eventos_caixa", "eventos_campanha", "eventos_cliente", "eventos_colecao", "eventos_configuracao", "eventos_fornecedor", "eventos_pdv_auth", "eventos_produto", "eventos_venda", "eventos_vendedor")
+    $excluidas = @("refresh_tokens", "vendedor_refresh_tokens", "mensagens_whatsapp", "whatsapp_bloqueios", "whatsapp_janelas") + $auditoria
+    Exigir ($nomes.Count -eq 17 -and @($excluidas | Where-Object { $nomes -contains $_ }).Count -eq 0) "excluídas presentes"
+    Exigir (($nomes -contains "aquisicoes") -and ($nomes -contains "fotos_historicas")) "aquisicoes/fotos_historicas ausentes do archive"
+    Exigir ($manA.archive.documentosPorColecao.aquisicoes -ge 1 -and $manA.archive.documentosPorColecao.fotos_historicas -ge 1) "aquisicoes/fotos_historicas sem documentos no archive"
     Exigir (@($manA.politica.colecoesExcluidas) -join "," -eq ($excluidas -join ",")) "política divergente"
-    "origem tinha 32 coleções (com documentos em cada excluída); archive tem 27"
+    "origem tinha 34 coleções (com documentos em cada excluída); archive tem 17, com aquisicoes e fotos_historicas"
   }
 
   Caso "T05" "manifesto completo e coerente" {
@@ -302,7 +307,7 @@ try {
     "JA_REALIZADO; retomada às 09:00 do dia seguinte coletou só depois das verificações"
   }
 
-  Caso "T19" "restore sintético isolado (27118): 27 coleções, índices, contagens, referências, sequências" {
+  Caso "T19" "restore sintético isolado (27118): 17 coleções, índices, contagens, referências, sequências" {
     $r = Restore $archiveA @("-BancoDestino", "mariela_restore_20260101_000002")
     Exigir ($r.Codigo -eq 0) "restore falhou: $($r.Saida) $($r.Erro)"
     $rel = Get-Content -LiteralPath (Join-Path $raiz "relatorios\restore_mariela_restore_20260101_000002.json") -Raw -Encoding UTF8 | ConvertFrom-Json

@@ -53,9 +53,14 @@ export function fotoDaVariante(produto: Pick<GaleriaParaLeitura, "midias">, vari
 
 /** Capa do produto: principal da primeira variante com imagens; `null` sem nenhuma imagem. */
 export function urlCapaDoProduto(produto: GaleriaParaLeitura): string | null {
+  return midiaCapaDoProduto(produto)?.url ?? null;
+}
+
+/** Aquisições — a mídia da capa (a "fotografia principal" do produto), base da foto histórica na exclusão física. */
+export function midiaCapaDoProduto<T extends MidiaParaLeitura>(produto: { midias: readonly T[]; variantes: readonly VarianteParaLeitura[] }): T | null {
   for (const variante of produto.variantes) {
-    const foto = fotoDaVariante(produto, variante);
-    if (foto) return foto;
+    const midia = midiaPrincipalDaVariante(produto, variante);
+    if (midia) return midia;
   }
   return null;
 }

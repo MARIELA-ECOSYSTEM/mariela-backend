@@ -1,6 +1,7 @@
 import { ApiPropertyOptional } from "@nestjs/swagger";
 import { Type } from "class-transformer";
 import { IsIn, IsInt, IsMongoId, IsOptional, Matches, Max, Min } from "class-validator";
+import { ORIGENS_MOVIMENTACAO_ESTOQUE, type OrigemMovimentacaoEstoque } from "../schemas/movimentacao-estoque.schema.js";
 
 export const PAGINA_PADRAO_MOVIMENTACOES = 1;
 export const LIMITE_PADRAO_MOVIMENTACOES = 20;
@@ -33,6 +34,16 @@ export class ListarMovimentacoesQueryDto {
   @IsOptional()
   @IsIn(["entrada", "saida"], { message: "Tipo deve ser entrada ou saida." })
   tipo?: "entrada" | "saida";
+
+  @ApiPropertyOptional({ enum: ORIGENS_MOVIMENTACAO_ESTOQUE, description: "Aquisições — origem da movimentação." })
+  @IsOptional()
+  @IsIn(ORIGENS_MOVIMENTACAO_ESTOQUE, { message: "Origem inválida." })
+  origem?: OrigemMovimentacaoEstoque;
+
+  @ApiPropertyOptional({ description: "Aquisições — id da aquisição." })
+  @IsOptional()
+  @IsMongoId({ message: "Id de aquisição inválido." })
+  aquisicaoId?: string;
 
   @ApiPropertyOptional({ example: "2026-12-01", description: "Primeiro dia do período (AAAA-MM-DD, Brasília, inclusivo)." })
   @IsOptional()

@@ -78,13 +78,12 @@ describe("VendedoresService (integração — MongoDB real)", () => {
   afterAll(async () => {
     await connection.collection("vendedores").deleteMany({});
     await connection.collection<Sequencia>("sequencias").deleteMany({ _id: "vendedor" });
-    await connection.collection("eventos_vendedor").deleteMany({});
     await moduleRef.close();
   });
 
   describe("criação, código e senha", () => {
     it("cria um vendedor com código sequencial gerado pelo backend e agregados zerados", async () => {
-      const vendedor = await service.criar(payloadVendedor("A"), null);
+      const vendedor = await service.criar(payloadVendedor("A"));
       expect(vendedor.codigo).toMatch(/^VEN-\d{4}$/);
       expect(vendedor.vendas).toBe(0);
       expect(vendedor.totalVendido).toBe(0);
@@ -92,8 +91,8 @@ describe("VendedoresService (integração — MongoDB real)", () => {
     });
 
     it("gera códigos distintos e sequenciais para vendedores sucessivos", async () => {
-      const primeiro = await service.criar(payloadVendedor("B1"), null);
-      const segundo = await service.criar(payloadVendedor("B2"), null);
+      const primeiro = await service.criar(payloadVendedor("B1"));
+      const segundo = await service.criar(payloadVendedor("B2"));
       const seqPrimeiro = Number(primeiro.codigo.split("-")[1]);
       const seqSegundo = Number(segundo.codigo.split("-")[1]);
       expect(seqSegundo).toBe(seqPrimeiro + 1);
@@ -101,34 +100,27 @@ describe("VendedoresService (integração — MongoDB real)", () => {
 
     it("rejeita criação sem senha", async () => {
       const { senha: _senha, ...semSenha } = payloadVendedor("C");
-      await expect(service.criar(semSenha as CriarVendedorDto, null)).rejects.toThrow(ApiException);
+      await expect(service.criar(semSenha as CriarVendedorDto)).rejects.toThrow(ApiException);
     });
 
     it("nunca expõe senha nem senhaHash na resposta pública", async () => {
-      const vendedor = await service.criar(payloadVendedor("D"), null);
+      const vendedor = await service.criar(payloadVendedor("D"));
       const serializado = JSON.parse(JSON.stringify(vendedor)) as Record<string, unknown>;
       expect(serializado["senha"]).toBeUndefined();
       expect(serializado["senhaHash"]).toBeUndefined();
     });
 
     it("grava um hash argon2id verificável, nunca a senha em texto puro", async () => {
-      const vendedor = await service.criar(payloadVendedor("E", { senha: "minhaSenhaSegura" }), null);
+      const vendedor = await service.criar(payloadVendedor("E", { senha: "minhaSenhaSegura" }));
       const bruto = await connection.collection("vendedores").findOne({ codigo: vendedor.codigo });
       expect(bruto?.["senhaHash"]).not.toBe("minhaSenhaSegura");
       expect(typeof bruto?.["senhaHash"]).toBe("string");
       expect(await Bun.password.verify("minhaSenhaSegura", bruto!["senhaHash"] as string)).toBe(true);
     });
 
-    it("registra o evento vendedor.criado com o usuário autenticado, sem detalhes sensíveis", async () => {
-      const vendedor = await service.criar(payloadVendedor("F"), "usuario-teste-1");
-      const eventos = await connection.collection("eventos_vendedor").find({ tipo: "vendedor.criado" }).toArray();
-      const evento = eventos.find((item) => String(item["vendedorId"]) === vendedor.id);
-      expect(evento?.["usuarioId"]).toBe("usuario-teste-1");
-      expect(JSON.stringify(evento?.["detalhes"])).not.toContain("senha");
-    });
 
     it("nunca repete nem pula código sob criações concorrentes", async () => {
-      const chamadas = Array.from({ length: 15 }, (_, indice) => service.criar(payloadVendedor(`CONC-${indice}`), null));
+      const chamadas = Array.from({ length: 15 }, (_, indice) => service.criar(payloadVendedor(`CONC-${indice}`)));
       const vendedores = await Promise.all(chamadas);
       const codigos = new Set(vendedores.map((vendedor) => vendedor.codigo));
       expect(codigos.size).toBe(15);
@@ -138,28 +130,28 @@ describe("VendedoresService (integração — MongoDB real)", () => {
   describe("duplicidade de telefone", () => {
     it("rejeita cadastrar duas vezes o mesmo telefone", async () => {
       const telefone = telefoneUnico();
-      await service.criar(payloadVendedor("G1", { telefone }), null);
-      await expect(service.criar(payloadVendedor("G2", { telefone }), null)).rejects.toThrow(ApiException);
+      await service.criar(payloadVendedor("G1", { telefone }));
+      await expect(service.criar(payloadVendedor("G2", { telefone }))).rejects.toThrow(ApiException);
     });
 
     it("permite manter o próprio telefone ao atualizar", async () => {
-      const vendedor = await service.criar(payloadVendedor("H"), null);
-      const atualizado = await service.atualizar(vendedor.id, payloadVendedor("H", { telefone: vendedor.telefone }), null);
+      const vendedor = await service.criar(payloadVendedor("H"));
+      const atualizado = await service.atualizar(vendedor.id, payloadVendedor("H", { telefone: vendedor.telefone }));
       expect(atualizado.telefone).toBe(vendedor.telefone);
     });
 
     it("rejeita telefone com quantidade de dígitos inválida", async () => {
-      await expect(service.criar(payloadVendedor("I", { telefone: "123" }), null)).rejects.toThrow(ApiException);
+      await expect(service.criar(payloadVendedor("I", { telefone: "123" }))).rejects.toThrow(ApiException);
     });
   });
 
   describe("atualização e senha", () => {
     it("atualiza dados cadastrais sem alterar a senha quando ela não é enviada", async () => {
-      const vendedor = await service.criar(payloadVendedor("J", { senha: "senhaOriginal" }), null);
+      const vendedor = await service.criar(payloadVendedor("J", { senha: "senhaOriginal" }));
       const antes = await connection.collection("vendedores").findOne({ codigo: vendedor.codigo });
 
       const { senha: _semSenha, ...payloadSemSenha } = payloadVendedor("J", { telefone: vendedor.telefone });
-      const atualizado = await service.atualizar(vendedor.id, { ...payloadSemSenha, nome: "Nome Atualizado" } as CriarVendedorDto, null);
+      const atualizado = await service.atualizar(vendedor.id, { ...payloadSemSenha, nome: "Nome Atualizado" } as CriarVendedorDto);
       const depois = await connection.collection("vendedores").findOne({ codigo: vendedor.codigo });
 
       expect(atualizado.nome).toBe("Nome Atualizado");
@@ -167,37 +159,32 @@ describe("VendedoresService (integração — MongoDB real)", () => {
     });
 
     it("substitui a senha quando enviada em atualizar()", async () => {
-      const vendedor = await service.criar(payloadVendedor("K", { senha: "senhaAntiga1" }), null);
-      await service.atualizar(vendedor.id, payloadVendedor("K", { telefone: vendedor.telefone, senha: "senhaNova12" }), null);
+      const vendedor = await service.criar(payloadVendedor("K", { senha: "senhaAntiga1" }));
+      await service.atualizar(vendedor.id, payloadVendedor("K", { telefone: vendedor.telefone, senha: "senhaNova12" }));
       const bruto = await connection.collection("vendedores").findOne({ codigo: vendedor.codigo });
       expect(await Bun.password.verify("senhaNova12", bruto!["senhaHash"] as string)).toBe(true);
     });
 
     it("lança NOT_FOUND ao atualizar um vendedor inexistente", async () => {
-      await expect(service.atualizar("65f1a2b3c4d5e6f7a8b9c0d1", payloadVendedor("L"), null)).rejects.toThrow(ApiException);
+      await expect(service.atualizar("65f1a2b3c4d5e6f7a8b9c0d1", payloadVendedor("L"))).rejects.toThrow(ApiException);
     });
   });
 
   describe("redefinição dedicada de senha", () => {
-    it("substitui o hash e registra evento sem senha nos detalhes", async () => {
-      const vendedor = await service.criar(payloadVendedor("M", { senha: "senhaInicial1" }), null);
-      await service.redefinirSenha(vendedor.id, { senha: "senhaRedefinida1" }, "admin-teste");
+    it("substitui o hash da senha", async () => {
+      const vendedor = await service.criar(payloadVendedor("M", { senha: "senhaInicial1" }));
+      await service.redefinirSenha(vendedor.id, { senha: "senhaRedefinida1" });
       const bruto = await connection.collection("vendedores").findOne({ codigo: vendedor.codigo });
       expect(await Bun.password.verify("senhaRedefinida1", bruto!["senhaHash"] as string)).toBe(true);
-
-      const eventos = await connection.collection("eventos_vendedor").find({ tipo: "vendedor.senha_redefinida" }).toArray();
-      const evento = eventos.find((item) => String(item["vendedorId"]) === vendedor.id);
-      expect(evento?.["usuarioId"]).toBe("admin-teste");
-      expect(JSON.stringify(evento?.["detalhes"] ?? {})).not.toContain("senha");
     });
   });
 
   describe("status (ativo/inativo)", () => {
     it("inativa e reativa um vendedor", async () => {
-      const vendedor = await service.criar(payloadVendedor("N"), null);
-      const inativado = await service.alterarStatus(vendedor.id, { ativo: false }, null);
+      const vendedor = await service.criar(payloadVendedor("N"));
+      const inativado = await service.alterarStatus(vendedor.id, { ativo: false });
       expect(inativado.ativo).toBe(false);
-      const reativado = await service.alterarStatus(vendedor.id, { ativo: true }, null);
+      const reativado = await service.alterarStatus(vendedor.id, { ativo: true });
       expect(reativado.ativo).toBe(true);
     });
   });
@@ -205,7 +192,7 @@ describe("VendedoresService (integração — MongoDB real)", () => {
   describe("busca, paginação e ordenação", () => {
     it("lista vendedores com paginação e meta", async () => {
       const nomeUnico = `Listagem ${Date.now()}`;
-      await service.criar(payloadVendedor("O", { nome: nomeUnico }), null);
+      await service.criar(payloadVendedor("O", { nome: nomeUnico }));
       const resultado = await service.listar(queryPadrao({ busca: nomeUnico }));
       expect(resultado.data).toHaveLength(1);
       expect(resultado.meta.total).toBe(1);
@@ -214,7 +201,7 @@ describe("VendedoresService (integração — MongoDB real)", () => {
     });
 
     it("busca por código e por telefone também encontra o vendedor", async () => {
-      const vendedor = await service.criar(payloadVendedor("P"), null);
+      const vendedor = await service.criar(payloadVendedor("P"));
       const porCodigo = await service.listar(queryPadrao({ busca: vendedor.codigo }));
       expect(porCodigo.data).toHaveLength(1);
       const porTelefone = await service.listar(queryPadrao({ busca: vendedor.telefone }));
@@ -224,7 +211,7 @@ describe("VendedoresService (integração — MongoDB real)", () => {
     it("pagina corretamente quando há mais registros que o limite", async () => {
       const prefixo = `Pag${Date.now()}`;
       await Promise.all(
-        Array.from({ length: 5 }, (_, indice) => service.criar(payloadVendedor(`${prefixo}-${indice}`, { nome: `${prefixo} ${indice}` }), null)),
+        Array.from({ length: 5 }, (_, indice) => service.criar(payloadVendedor(`${prefixo}-${indice}`, { nome: `${prefixo} ${indice}` }))),
       );
       const primeiraPagina = await service.listar(queryPadrao({ busca: prefixo, limit: 2, page: 1 }));
       const segundaPagina = await service.listar(queryPadrao({ busca: prefixo, limit: 2, page: 2 }));
@@ -237,8 +224,8 @@ describe("VendedoresService (integração — MongoDB real)", () => {
 
     it("ordena por nome (asc/desc)", async () => {
       const prefixo = `Ord${Date.now()}`;
-      await service.criar(payloadVendedor("Z", { nome: `${prefixo} Zulu` }), null);
-      await service.criar(payloadVendedor("A", { nome: `${prefixo} Alfa` }), null);
+      await service.criar(payloadVendedor("Z", { nome: `${prefixo} Zulu` }));
+      await service.criar(payloadVendedor("A", { nome: `${prefixo} Alfa` }));
       const asc = await service.listar(queryPadrao({ busca: prefixo, ordenarPor: "nome", ordem: "asc" }));
       const desc = await service.listar(queryPadrao({ busca: prefixo, ordenarPor: "nome", ordem: "desc" }));
       expect(asc.data[0]?.nome).toContain("Alfa");
@@ -249,8 +236,8 @@ describe("VendedoresService (integração — MongoDB real)", () => {
   describe("filtros (facetas)", () => {
     it("filtro status=inativos só retorna vendedores inativos", async () => {
       const prefixo = `Status${Date.now()}`;
-      await service.criar(payloadVendedor("ativo", { nome: `${prefixo} Ativo` }), null);
-      await service.criar(payloadVendedor("inativo", { nome: `${prefixo} Inativo`, ativo: false }), null);
+      await service.criar(payloadVendedor("ativo", { nome: `${prefixo} Ativo` }));
+      await service.criar(payloadVendedor("inativo", { nome: `${prefixo} Inativo`, ativo: false }));
 
       const inativos = await service.listar(queryPadrao({ busca: prefixo, status: ["inativos"] }));
       expect(inativos.data).toHaveLength(1);
@@ -259,22 +246,22 @@ describe("VendedoresService (integração — MongoDB real)", () => {
 
     it("filtro vendas=sem retorna vendedores recém-criados (agregado vendas=0 até a primeira venda real)", async () => {
       const prefixo = `Vendas${Date.now()}`;
-      await service.criar(payloadVendedor("v1", { nome: prefixo }), null);
+      await service.criar(payloadVendedor("v1", { nome: prefixo }));
       const resultado = await service.listar(queryPadrao({ busca: prefixo, vendas: ["sem"] }));
       expect(resultado.data).toHaveLength(1);
     });
 
     it("filtro vendas=21+ não retorna vendedores com o agregado `vendas` abaixo da faixa", async () => {
       const prefixo = `Vendas21${Date.now()}`;
-      await service.criar(payloadVendedor("v2", { nome: prefixo }), null);
+      await service.criar(payloadVendedor("v2", { nome: prefixo }));
       const resultado = await service.listar(queryPadrao({ busca: prefixo, vendas: ["21+"] }));
       expect(resultado.data).toHaveLength(0);
     });
 
     it("filtro nascimento=com só retorna vendedores com data de nascimento cadastrada", async () => {
       const prefixo = `Nasc${Date.now()}`;
-      await service.criar(payloadVendedor("com-data", { nome: `${prefixo} Com`, dataNascimento: "1994-03-12" }), null);
-      await service.criar(payloadVendedor("sem-data", { nome: `${prefixo} Sem` }), null);
+      await service.criar(payloadVendedor("com-data", { nome: `${prefixo} Com`, dataNascimento: "1994-03-12" }));
+      await service.criar(payloadVendedor("sem-data", { nome: `${prefixo} Sem` }));
 
       const comData = await service.listar(queryPadrao({ busca: prefixo, nascimento: ["com"] }));
       expect(comData.data).toHaveLength(1);
@@ -283,9 +270,9 @@ describe("VendedoresService (integração — MongoDB real)", () => {
 
     it("facets do grupo observacao contam sobre o conjunto completo, não a página", async () => {
       const prefixo = `Facet${Date.now()}`;
-      await service.criar(payloadVendedor("f1", { nome: `${prefixo} 1`, observacao: "Nota" }), null);
-      await service.criar(payloadVendedor("f2", { nome: `${prefixo} 2` }), null);
-      await service.criar(payloadVendedor("f3", { nome: `${prefixo} 3` }), null);
+      await service.criar(payloadVendedor("f1", { nome: `${prefixo} 1`, observacao: "Nota" }));
+      await service.criar(payloadVendedor("f2", { nome: `${prefixo} 2` }));
+      await service.criar(payloadVendedor("f3", { nome: `${prefixo} 3` }));
 
       const resultado = await service.listar(queryPadrao({ busca: prefixo, limit: 1 }));
       expect(resultado.data).toHaveLength(1); // página pequena...
@@ -299,8 +286,8 @@ describe("VendedoresService (integração — MongoDB real)", () => {
 
   describe("exclusão (soft delete)", () => {
     it("some da listagem/detalhe após excluído, mas o documento continua no banco", async () => {
-      const criado = await service.criar(payloadVendedor("Q"), null);
-      await service.excluir(criado.id, null);
+      const criado = await service.criar(payloadVendedor("Q"));
+      await service.excluir(criado.id);
       await expect(service.obterPorId(criado.id)).rejects.toThrow(ApiException);
 
       const bruto = await connection.collection("vendedores").findOne({ codigo: criado.codigo });
@@ -308,24 +295,24 @@ describe("VendedoresService (integração — MongoDB real)", () => {
     });
 
     it("não reaproveita o código de um vendedor excluído", async () => {
-      const excluido = await service.criar(payloadVendedor("R1"), null);
-      await service.excluir(excluido.id, null);
-      const novo = await service.criar(payloadVendedor("R2"), null);
+      const excluido = await service.criar(payloadVendedor("R1"));
+      await service.excluir(excluido.id);
+      const novo = await service.criar(payloadVendedor("R2"));
       expect(novo.codigo).not.toBe(excluido.codigo);
     });
 
     it("permite recadastrar o telefone de um vendedor já excluído", async () => {
       const telefone = telefoneUnico();
-      const excluido = await service.criar(payloadVendedor("S1", { telefone }), null);
-      await service.excluir(excluido.id, null);
-      const novo = await service.criar(payloadVendedor("S2", { telefone }), null);
+      const excluido = await service.criar(payloadVendedor("S1", { telefone }));
+      await service.excluir(excluido.id);
+      const novo = await service.criar(payloadVendedor("S2", { telefone }));
       expect(novo.telefone).toBe(telefone);
     });
   });
 
   describe("histórico de vendas: vendedor sem nenhuma venda", () => {
     it("devolve lista vazia para um vendedor existente sem vendas", async () => {
-      const vendedor = await service.criar(payloadVendedor("T"), null);
+      const vendedor = await service.criar(payloadVendedor("T"));
       const vendas = await service.listarVendas(vendedor.id);
       expect(vendas.data).toEqual([]);
       expect(vendas.meta.total).toBe(0);
@@ -336,8 +323,8 @@ describe("VendedoresService (integração — MongoDB real)", () => {
     });
 
     it("lança NOT_FOUND para um vendedor soft-deleted (mesma regra de obterPorId)", async () => {
-      const vendedor = await service.criar(payloadVendedor("T2"), null);
-      await service.excluir(vendedor.id, null);
+      const vendedor = await service.criar(payloadVendedor("T2"));
+      await service.excluir(vendedor.id);
       await expect(service.listarVendas(vendedor.id)).rejects.toThrow(ApiException);
     });
   });
@@ -346,7 +333,7 @@ describe("VendedoresService (integração — MongoDB real)", () => {
     it("listarTodosAtivos() devolve todos os vendedores ativos, sem truncar por um limite padrão", async () => {
       const prefixo = `Full${Date.now()}`;
       await Promise.all(
-        Array.from({ length: 25 }, (_, indice) => service.criar(payloadVendedor(`${prefixo}-${indice}`, { nome: `${prefixo} ${indice}` }), null)),
+        Array.from({ length: 25 }, (_, indice) => service.criar(payloadVendedor(`${prefixo}-${indice}`, { nome: `${prefixo} ${indice}` }))),
       );
       const todos = await service.listarTodosAtivos();
       const doPrefixo = todos.filter((vendedor) => vendedor.nome.startsWith(prefixo));
@@ -354,9 +341,9 @@ describe("VendedoresService (integração — MongoDB real)", () => {
     });
 
     it("listarTodosAtivos() nunca inclui vendedores excluídos (soft delete)", async () => {
-      const ativo = await service.criar(payloadVendedor("Vis"), null);
-      const excluido = await service.criar(payloadVendedor("Inv"), null);
-      await service.excluir(excluido.id, null);
+      const ativo = await service.criar(payloadVendedor("Vis"));
+      const excluido = await service.criar(payloadVendedor("Inv"));
+      await service.excluir(excluido.id);
 
       const todos = await service.listarTodosAtivos();
       const ids = todos.map((vendedor) => vendedor.id);
@@ -369,8 +356,8 @@ describe("VendedoresService (integração — MongoDB real)", () => {
     it("duas criações concorrentes com o MESMO telefone: exatamente uma sucede, a outra é rejeitada por conflito, nunca dois vendedores ativos", async () => {
       const telefone = telefoneUnico();
       const resultados = await Promise.allSettled([
-        service.criar(payloadVendedor("Corr1", { telefone }), null),
-        service.criar(payloadVendedor("Corr2", { telefone }), null),
+        service.criar(payloadVendedor("Corr1", { telefone })),
+        service.criar(payloadVendedor("Corr2", { telefone })),
       ]);
 
       expect(resultados.filter((r) => r.status === "fulfilled")).toHaveLength(1);
@@ -392,12 +379,12 @@ describe("VendedoresService (integração — MongoDB real)", () => {
     // Fornecedores/Etapa 18.9).
     it("duas atualizações concorrentes de vendedores DIFERENTES para o MESMO telefone novo: uma sucede, a outra falha com ApiException (nunca erro cru do driver)", async () => {
       const telefoneAlvo = telefoneUnico();
-      const vendedorA = await service.criar(payloadVendedor("UpdA"), null);
-      const vendedorB = await service.criar(payloadVendedor("UpdB"), null);
+      const vendedorA = await service.criar(payloadVendedor("UpdA"));
+      const vendedorB = await service.criar(payloadVendedor("UpdB"));
 
       const resultados = await Promise.allSettled([
-        service.atualizar(vendedorA.id, { nome: vendedorA.nome, telefone: telefoneAlvo, ativo: true }, null),
-        service.atualizar(vendedorB.id, { nome: vendedorB.nome, telefone: telefoneAlvo, ativo: true }, null),
+        service.atualizar(vendedorA.id, { nome: vendedorA.nome, telefone: telefoneAlvo, ativo: true }),
+        service.atualizar(vendedorB.id, { nome: vendedorB.nome, telefone: telefoneAlvo, ativo: true }),
       ]);
 
       expect(resultados.filter((r) => r.status === "fulfilled")).toHaveLength(1);
@@ -432,19 +419,18 @@ describe("VendedoresService (integração — MongoDB real)", () => {
       return executarComConflitosDeVersao(
         repositorio,
         conflitos,
-        () => service.alterarStatus(vendedor.id, { ativo: false }, null),
+        () => service.alterarStatus(vendedor.id, { ativo: false }),
         (indice) =>
-          service.atualizar(vendedor.id, { nome: vendedor.nome, telefone: vendedor.telefone, ativo: true, observacao: `Concorrente ${indice + 1}` }, null),
+          service.atualizar(vendedor.id, { nome: vendedor.nome, telefone: vendedor.telefone, ativo: true, observacao: `Concorrente ${indice + 1}` }),
       );
     }
 
     async function removerFixture(id: string) {
       await connection.collection("vendedores").deleteOne({ _id: new Types.ObjectId(id) });
-      await connection.collection("eventos_vendedor").deleteMany({ vendedorId: { $in: [id, new Types.ObjectId(id)] } });
     }
 
     it("A. 1 conflito e depois sucesso: exatamente 2 tentativas, alteração persistida sobre o estado novo", async () => {
-      const vendedor = await service.criar(payloadVendedor("Conflito A"), null);
+      const vendedor = await service.criar(payloadVendedor("Conflito A"));
       try {
         const { resultado, tentativas } = await inativarComConflitos(vendedor, 1);
         expect(resultado.ok).toBe(true);
@@ -458,7 +444,7 @@ describe("VendedoresService (integração — MongoDB real)", () => {
     });
 
     it("B. 3 conflitos: 409 CONFLICT com a mensagem do domínio, 3 tentativas, nada da operação gravado", async () => {
-      const vendedor = await service.criar(payloadVendedor("Conflito B"), null);
+      const vendedor = await service.criar(payloadVendedor("Conflito B"));
       try {
         const { resultado, tentativas } = await inativarComConflitos(vendedor, 3);
         expect(resultado.ok).toBe(false);
@@ -477,7 +463,7 @@ describe("VendedoresService (integração — MongoDB real)", () => {
     });
 
     it("C. erro de validação do schema no save() não vira 409 nem é retentado", async () => {
-      const vendedor = await service.criar(payloadVendedor("Conflito C"), null);
+      const vendedor = await service.criar(payloadVendedor("Conflito C"));
       try {
         const { resultado, tentativas } = await executarComConflitosDeVersao(
           repositorio,
@@ -546,22 +532,18 @@ describe("VendedoresService.listarVendas — histórico real (Etapa 17.2, integr
 
   afterAll(async () => {
     await connection.collection("vendas").deleteMany({});
-    await connection.collection("eventos_venda").deleteMany({});
     await connection.collection("produtos").deleteMany({});
-    await connection.collection("eventos_produto").deleteMany({});
     await connection.collection("vendedores").deleteMany({});
-    await connection.collection("eventos_vendedor").deleteMany({});
     await connection.collection("caixas").deleteMany({});
     await connection.collection("movimentos_caixa").deleteMany({});
-    await connection.collection("eventos_caixa").deleteMany({});
     await connection.collection<Sequencia>("sequencias").deleteMany({ _id: { $in: ["venda", "produto", "vendedor", "caixa"] } });
     await moduleRef.close();
   });
 
   async function criarProdutoComEstoque(quantidade: number) {
     const s = sufixo();
-    const produto = await produtosService.criar({ nome: `Produto Histórico Vendedor ${s}`, categoria: "Vestidos", precoCusto: 50, precoVenda: 100, ehNovidade: false }, null);
-    const variante = await produtosService.adicionarVariante(produto.id, { cor: "Azul" }, null);
+    const produto = await produtosService.criar({ nome: `Produto Histórico Vendedor ${s}`, categoria: "Vestidos", precoVenda: 100, ehNovidade: false });
+    const variante = await produtosService.adicionarVariante(produto.id, { cor: "Azul" });
     const { tamanhoId } = await produtosService.ajustarQuantidadeTamanho(produto.id, String(variante._id), { tamanho: "M", delta: quantidade, exigirExistente: false });
     return { produtoId: produto.id, varianteId: String(variante._id), tamanhoId };
   }
@@ -569,7 +551,7 @@ describe("VendedoresService.listarVendas — histórico real (Etapa 17.2, integr
   async function criarVendedor() {
     const s = sufixo();
     const dto: CriarVendedorDto = { nome: `Vendedor Histórico ${s}`, telefone: `1198${String(contador).padStart(6, "0")}`, ativo: true, senha: "senha123" };
-    return vendedoresService.criar(dto, null);
+    return vendedoresService.criar(dto);
   }
 
   it("vendedor sem vendas: lista vazia", async () => {
@@ -582,7 +564,7 @@ describe("VendedoresService.listarVendas — histórico real (Etapa 17.2, integr
   it("vendedor com UMA venda: a venda aparece no histórico, com o formato de VendaResumo", async () => {
     const vendedor = await criarVendedor();
     const produto = await criarProdutoComEstoque(5);
-    const caixaAberto = await caixasService.abrir({ valorInicial: 1000, observacao: "" }, null);
+    const caixaAberto = await caixasService.abrir({ valorInicial: 1000, observacao: "" });
     const venda = await vendasService.criar(
       {
         vendedorId: vendedor.id,
@@ -592,7 +574,7 @@ describe("VendedoresService.listarVendas — histórico real (Etapa 17.2, integr
       },
       null,
     );
-    await caixasService.fechar(caixaAberto.id, { valorInformado: 1100 }, null);
+    await caixasService.fechar(caixaAberto.id, { valorInformado: 1100 });
 
     const resultado = await vendedoresService.listarVendas(vendedor.id);
     expect(resultado.data).toHaveLength(1);
@@ -614,7 +596,7 @@ describe("VendedoresService.listarVendas — histórico real (Etapa 17.2, integr
 
     for (let indice = 0; indice < 3; indice += 1) {
       const produto = await criarProdutoComEstoque(5);
-      const caixa = await caixasService.abrir({ valorInicial: 1000, observacao: "" }, null);
+      const caixa = await caixasService.abrir({ valorInicial: 1000, observacao: "" });
       await vendasService.criar(
         {
           vendedorId: vendedor.id,
@@ -624,7 +606,7 @@ describe("VendedoresService.listarVendas — histórico real (Etapa 17.2, integr
         },
         null,
       );
-      await caixasService.fechar(caixa.id, { valorInformado: 1100 }, null);
+      await caixasService.fechar(caixa.id, { valorInformado: 1100 });
     }
 
     const resultado = await vendedoresService.listarVendas(vendedor.id);
@@ -637,12 +619,12 @@ describe("VendedoresService.listarVendas — histórico real (Etapa 17.2, integr
     const vendedorB = await criarVendedor();
 
     const produtoA = await criarProdutoComEstoque(5);
-    const caixaA = await caixasService.abrir({ valorInicial: 1000, observacao: "" }, null);
+    const caixaA = await caixasService.abrir({ valorInicial: 1000, observacao: "" });
     await vendasService.criar(
       { vendedorId: vendedorA.id, caixaId: caixaA.id, itens: [{ produtoId: produtoA.produtoId, varianteId: produtoA.varianteId, tamanhoId: produtoA.tamanhoId, quantidade: 1 }], pagamentos: [{ forma: "DINHEIRO", valor: 100 }] },
       null,
     );
-    await caixasService.fechar(caixaA.id, { valorInformado: 1100 }, null);
+    await caixasService.fechar(caixaA.id, { valorInformado: 1100 });
 
     const resultadoA = await vendedoresService.listarVendas(vendedorA.id);
     const resultadoB = await vendedoresService.listarVendas(vendedorB.id);
@@ -654,13 +636,13 @@ describe("VendedoresService.listarVendas — histórico real (Etapa 17.2, integr
   it("vendas CANCELADAS continuam aparecendo no histórico — nunca apaga histórico (mesma regra do Cliente)", async () => {
     const vendedor = await criarVendedor();
     const produto = await criarProdutoComEstoque(5);
-    const caixa = await caixasService.abrir({ valorInicial: 1000, observacao: "" }, null);
+    const caixa = await caixasService.abrir({ valorInicial: 1000, observacao: "" });
     const venda = await vendasService.criar(
       { vendedorId: vendedor.id, caixaId: caixa.id, itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }], pagamentos: [{ forma: "DINHEIRO", valor: 100 }] },
       null,
     );
     await vendasService.cancelar(venda.id, { tipo: "integral", motivo: "Teste histórico vendedor" }, null);
-    await caixasService.fechar(caixa.id, { valorInformado: 1000 }, null);
+    await caixasService.fechar(caixa.id, { valorInformado: 1000 });
 
     const resultado = await vendedoresService.listarVendas(vendedor.id);
     expect(resultado.data).toHaveLength(1);

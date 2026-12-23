@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Injectable, Logger } from "@nestjs/common";
-import { InjectModel } from "@nestjs/mongoose";
-import { mongo, type Model } from "mongoose";
+import { mongo } from "mongoose";
 import { ApiException } from "../../common/exceptions/api.exception.js";
 import { ProdutosRepository } from "../produtos/produtos.repository.js";
 import { normalizarCategoria, normalizarCor, normalizarTamanho } from "../produtos/utils/normalizacao.util.js";
@@ -16,7 +15,6 @@ import type { DadosLoja } from "./configuracoes.types.js";
 import type { AtualizarLojaDto } from "./dto/atualizar-loja.dto.js";
 import type { SalvarMensagemWhatsappDto } from "./dto/salvar-mensagem-whatsapp.dto.js";
 import type { ConfiguracaoDocument } from "./schemas/configuracao.schema.js";
-import { EventoConfiguracao, type EventoConfiguracaoDocument } from "./schemas/evento-configuracao.schema.js";
 
 type ListaProtegidaContraExclusao = "cores" | "tamanhos" | "categorias";
 
@@ -118,18 +116,6 @@ const NOMES_LISTA: Record<CampoLista, string> = {
   cores: "cores",
 };
 
-/** Nomes (nunca valores) dos campos de `DadosLoja` cujo conteúdo difere entre dois estados — endereço aninhado como `endereco.<campo>`. */
-function camposLojaAlterados(anterior: DadosLoja, novo: DadosLoja): string[] {
-  const alterados: string[] = [];
-  for (const campo of ["nome", "logo", "telefone", "whatsapp", "email"] as const) {
-    if (anterior[campo] !== novo[campo]) alterados.push(campo);
-  }
-  for (const campo of Object.keys(novo.endereco) as (keyof DadosLoja["endereco"])[]) {
-    if (anterior.endereco[campo] !== novo.endereco[campo]) alterados.push(`endereco.${campo}`);
-  }
-  return alterados;
-}
-
 /**
  * Configuração administrativa global e única da loja (Etapa 11.2) — contrato
  * fechado, extraído do Backoffice já implementado. Autoridade das regras:
@@ -147,14 +133,13 @@ export class ConfiguracoesService {
   constructor(
     private readonly configuracoesRepository: ConfiguracoesRepository,
     private readonly produtosRepository: ProdutosRepository,
-    @InjectModel(EventoConfiguracao.name) private readonly eventoModel: Model<EventoConfiguracaoDocument>,
   ) {}
 
   async obter(): Promise<ConfiguracaoDocument> {
     return this.configuracoesRepository.obter();
   }
 
-  async atualizarLoja(dto: AtualizarLojaDto, usuarioId: string | null): Promise<ConfiguracaoDocument> {
+  async atualizarLoja(dto: AtualizarLojaDto): Promise<ConfiguracaoDocument> {
     const novaLoja: DadosLoja = {
       nome: dto.nome.trim(),
       logo: dto.logo.trim(),
@@ -172,18 +157,10 @@ export class ConfiguracoesService {
       },
     };
 
-    // Leitura só para a trilha de auditoria (quais campos mudaram) — a escrita continua sendo a mesma operação atômica de sempre.
-    const anterior = await this.configuracoesRepository.obter();
-    const resultado = await this.configuracoesRepository.atualizarLoja(novaLoja);
-
-    const lojaAnterior = anterior.loja as unknown as DadosLoja;
-    await this.registrarEvento("configuracao.loja_atualizada", usuarioId, {
-      camposAlterados: camposLojaAlterados(lojaAnterior, novaLoja),
-    });
-    return resultado;
+    return this.configuracoesRepository.atualizarLoja(novaLoja);
   }
 
-  async adicionarItem(lista: string, valorBruto: string, usuarioId: string | null): Promise<ConfiguracaoDocument> {
+  async adicionarItem(lista: string, valorBruto: string): Promise<ConfiguracaoDocument> {
     const campo = this.validarCampoLista(lista);
     const valor = valorBruto.trim();
     if (!valor) {
@@ -194,7 +171,6 @@ export class ConfiguracoesService {
     if (!resultado) {
       throw ApiException.conflict(`"${valor}" já existe na lista de ${NOMES_LISTA[campo]}.`);
     }
-    await this.registrarEvento("configuracao.item_adicionado", usuarioId, { lista: campo, valor });
     return resultado;
   }
 
@@ -217,7 +193,7 @@ export class ConfiguracoesService {
    * Fase 56.4.1 — compensação robusta (ver `removerItemProtegido`).
    * Fase 56.4.2 — intenção durável (`remocoesPendentes`) gravada junto com o `$pull`.
    */
-  async removerItem(lista: string, valorBruto: string, usuarioId: string | null): Promise<ConfiguracaoDocument> {
+  async removerItem(lista: string, valorBruto: string): Promise<ConfiguracaoDocument> {
     const campo = this.validarCampoLista(lista);
     const valor = valorBruto.trim();
 
@@ -228,7 +204,6 @@ export class ConfiguracoesService {
       throw ApiException.notFound(`"${valor}" não existe na lista de ${NOMES_LISTA[campo]}.`);
     }
 
-    await this.registrarEvento("configuracao.item_removido", usuarioId, { lista: campo, valor });
     return resultado;
   }
 
@@ -560,7 +535,7 @@ export class ConfiguracoesService {
 
   // ─── Fase 22.8.9.10.7.3 — mensagens padrão de WhatsApp ────────────────────────────────────────────────────────────
 
-  async criarMensagemWhatsapp(dto: SalvarMensagemWhatsappDto, usuarioId: string | null): Promise<ConfiguracaoDocument> {
+  async criarMensagemWhatsapp(dto: SalvarMensagemWhatsappDto): Promise<ConfiguracaoDocument> {
     const { titulo, conteudo } = this.validarMensagemWhatsapp(dto);
     const id = randomUUID();
     const resultado = await this.configuracoesRepository.criarMensagemWhatsapp({ id, titulo, conteudo, atualizadoEm: new Date() });
@@ -571,11 +546,10 @@ export class ConfiguracoesService {
       }
       throw ApiException.conflict(`Já existe uma mensagem padrão com o título "${titulo}".`);
     }
-    await this.registrarEvento("configuracao.mensagem_whatsapp_criada", usuarioId, { id });
     return resultado;
   }
 
-  async atualizarMensagemWhatsapp(id: string, dto: SalvarMensagemWhatsappDto, usuarioId: string | null): Promise<ConfiguracaoDocument> {
+  async atualizarMensagemWhatsapp(id: string, dto: SalvarMensagemWhatsappDto): Promise<ConfiguracaoDocument> {
     const { titulo, conteudo } = this.validarMensagemWhatsapp(dto);
     const resultado = await this.configuracoesRepository.atualizarMensagemWhatsapp(id, titulo, conteudo, new Date());
     if (!resultado) {
@@ -583,14 +557,12 @@ export class ConfiguracoesService {
       if (!atuais.some((m) => m.id === id)) throw ApiException.notFound("Mensagem padrão não encontrada.");
       throw ApiException.conflict(`Já existe uma mensagem padrão com o título "${titulo}".`);
     }
-    await this.registrarEvento("configuracao.mensagem_whatsapp_atualizada", usuarioId, { id });
     return resultado;
   }
 
-  async excluirMensagemWhatsapp(id: string, usuarioId: string | null): Promise<ConfiguracaoDocument> {
+  async excluirMensagemWhatsapp(id: string): Promise<ConfiguracaoDocument> {
     const resultado = await this.configuracoesRepository.excluirMensagemWhatsapp(id);
     if (!resultado) throw ApiException.notFound("Mensagem padrão não encontrada.");
-    await this.registrarEvento("configuracao.mensagem_whatsapp_excluida", usuarioId, { id });
     return resultado;
   }
 
@@ -605,9 +577,6 @@ export class ConfiguracoesService {
     return { titulo, conteudo };
   }
 
-  private async registrarEvento(tipo: string, usuarioId: string | null, detalhes: Record<string, unknown>): Promise<void> {
-    await this.eventoModel.create({ tipo, usuarioId, detalhes });
-  }
 
   private validarCampoLista(lista: string): CampoLista {
     if (!(CAMPOS_LISTA as readonly string[]).includes(lista)) {

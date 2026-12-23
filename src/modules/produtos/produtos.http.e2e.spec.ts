@@ -40,7 +40,7 @@ describe("HTTP — Produtos (integração — servidor real)", () => {
     return {
       nome: `Produto HTTP ${Date.now()}-${Math.random()}`,
       categoria: "Vestidos",
-      precoCusto: 50,
+      
       precoVenda: 100,
       ehNovidade: false,
       ...extra,
@@ -112,11 +112,9 @@ describe("HTTP — Produtos (integração — servidor real)", () => {
 
   afterAll(async () => {
     await connection.collection("produtos").deleteMany({});
-    await connection.collection("eventos_produto").deleteMany({});
     await connection.collection<Sequencia>("sequencias").deleteMany({ _id: { $in: ["produto", "usuario"] } });
     await connection.collection("usuarios").deleteMany({});
     await connection.collection("refresh_tokens").deleteMany({});
-    await connection.collection("eventos_auth").deleteMany({});
     await app.close();
   });
 
@@ -142,7 +140,11 @@ describe("HTTP — Produtos (integração — servidor real)", () => {
       expect(resposta.status).toBe(201);
       const corpo = (await resposta.json()) as { data: Record<string, unknown> };
       expect(corpo.data["codProduto"]).toMatch(/^PROD-\d{4}$/);
-      expect(corpo.data["margemLucro"]).toBe(100); // custo 50, venda 100 → (100-50)/50*100
+      // Aquisições — sem custo único nem margem no cadastro; o lote nasce sem aquisição e com custo desconhecido.
+      expect(corpo.data["margemLucro"]).toBeUndefined();
+      expect(corpo.data["precoCusto"]).toBeUndefined();
+      expect(corpo.data["aquisicaoId"]).toBeNull();
+      expect(corpo.data["custo"]).toEqual({ unitario: null, classificacao: "desconhecido", definidoEm: null });
       expect(corpo.data["quantidadeTotal"]).toBe(0);
       expect(corpo.data["variantes"]).toEqual([]);
       expect(corpo.data["id"]).toBeTruthy();
@@ -162,6 +164,9 @@ describe("HTTP — Produtos (integração — servidor real)", () => {
       for (const campoExtra of [
         { codProduto: "PROD-9999" },
         { margemLucro: 999 },
+        { precoCusto: 50 },
+        { custo: { unitario: 10, classificacao: "real" } },
+        { aquisicaoId: "6b2aa577975d461ef20e70df" },
         { quantidadeTotal: 100 },
         { ehPromocao: true },
         { precoPromocional: 1 },
@@ -275,21 +280,20 @@ describe("HTTP — Produtos (integração — servidor real)", () => {
   });
 
   describe("PUT /produtos/:id", () => {
-    it("atualiza os dados cadastrais e recalcula a margem", async () => {
-      const produto = await criarProdutoViaHttp({ precoCusto: 50, precoVenda: 100 });
+    it("atualiza os dados cadastrais", async () => {
+      const produto = await criarProdutoViaHttp({ precoVenda: 100 });
       const resposta = await fetch(`${baseUrl}/api/v1/produtos/${produto.id}`, {
         method: "PUT",
         headers: jsonHeaders(adminAccessToken),
-        body: JSON.stringify(payloadProduto({ precoCusto: 60, precoVenda: 120 })),
+        body: JSON.stringify(payloadProduto({ precoVenda: 120 })),
       });
       expect(resposta.status).toBe(200);
       const corpo = (await resposta.json()) as { data: { precoVenda: number; margemLucro: number } };
       expect(corpo.data.precoVenda).toBe(120);
-      expect(corpo.data.margemLucro).toBe(100); // custo 60, venda 120 → (120-60)/60*100
     });
 
     it("reduzir o preço de venda abaixo da promoção ativa retorna 400 (nunca desativa a promoção silenciosamente)", async () => {
-      const produto = await criarProdutoViaHttp({ precoCusto: 50, precoVenda: 100 });
+      const produto = await criarProdutoViaHttp({ precoVenda: 100 });
       await fetch(`${baseUrl}/api/v1/produtos/${produto.id}/promocao`, {
         method: "PATCH",
         headers: jsonHeaders(adminAccessToken),
@@ -299,7 +303,7 @@ describe("HTTP — Produtos (integração — servidor real)", () => {
       const resposta = await fetch(`${baseUrl}/api/v1/produtos/${produto.id}`, {
         method: "PUT",
         headers: jsonHeaders(adminAccessToken),
-        body: JSON.stringify(payloadProduto({ precoCusto: 50, precoVenda: 70 })),
+        body: JSON.stringify(payloadProduto({ precoVenda: 70 })),
       });
       expect(resposta.status).toBe(400);
     });
@@ -315,16 +319,18 @@ describe("HTTP — Produtos (integração — servidor real)", () => {
   });
 
   describe("DELETE /produtos/:id", () => {
-    it("exclui (soft delete): some da API, mas o documento continua no banco", async () => {
+    it("Aquisições — exclusão FÍSICA: antes de 7 dias → 409; depois some da API e do banco", async () => {
       const produto = await criarProdutoViaHttp();
+      const cedo = await fetch(`${baseUrl}/api/v1/produtos/${produto.id}`, { method: "DELETE", headers: jsonHeaders(adminAccessToken) });
+      expect(cedo.status).toBe(409);
+      await connection.collection("produtos").updateOne({ codProduto: produto.codProduto }, { $set: { criadoEm: new Date(Date.now() - 8 * 24 * 60 * 60 * 1000) } });
       const resposta = await fetch(`${baseUrl}/api/v1/produtos/${produto.id}`, { method: "DELETE", headers: jsonHeaders(adminAccessToken) });
       expect(resposta.status).toBe(200);
 
       const detalhe = await fetch(`${baseUrl}/api/v1/produtos/${produto.id}`, { headers: jsonHeaders(adminAccessToken) });
       expect(detalhe.status).toBe(404);
 
-      const bruto = await connection.collection("produtos").findOne({ codProduto: produto.codProduto });
-      expect(bruto?.["excluidoEm"]).not.toBeNull();
+      expect(await connection.collection("produtos").findOne({ codProduto: produto.codProduto })).toBeNull();
     });
 
     it("Fase 8.1 (DT-01) — com saldo: 409 PRODUCT_HAS_STOCK no envelope padrão (campo produtoId); o produto continua ativo", async () => {
@@ -341,13 +347,11 @@ describe("HTTP — Produtos (integração — servidor real)", () => {
       expect(resposta.status).toBe(409);
       const corpo = (await resposta.json()) as { statusCode: number; code: string; message: string; errors: { field: string; message: string }[] };
       expect(corpo).toMatchObject({ statusCode: 409, code: "PRODUCT_HAS_STOCK" });
-      expect(corpo.message).toContain("4 peça(s)");
+      expect(corpo.message).toContain("estoque");
       expect(corpo.errors).toEqual([{ field: "produtoId", message: corpo.message }]);
 
       const detalhe = await fetch(`${baseUrl}/api/v1/produtos/${produto.id}`, { headers: jsonHeaders(adminAccessToken) });
       expect(detalhe.status).toBe(200);
-      const bruto = await connection.collection("produtos").findOne({ codProduto: produto.codProduto });
-      expect(bruto?.["excluidoEm"]).toBeNull();
     });
   });
 
@@ -431,7 +435,7 @@ describe("HTTP — Produtos (integração — servidor real)", () => {
 
   describe("PATCH /produtos/:id/promocao", () => {
     it("ativa a promoção com preço válido", async () => {
-      const produto = await criarProdutoViaHttp({ precoCusto: 50, precoVenda: 100 });
+      const produto = await criarProdutoViaHttp({ precoVenda: 100 });
       const resposta = await fetch(`${baseUrl}/api/v1/produtos/${produto.id}/promocao`, {
         method: "PATCH",
         headers: jsonHeaders(adminAccessToken),
@@ -441,11 +445,10 @@ describe("HTTP — Produtos (integração — servidor real)", () => {
       const corpo = (await resposta.json()) as { data: { ehPromocao: boolean; precoPromocional: number; margemLucro: number } };
       expect(corpo.data.ehPromocao).toBe(true);
       expect(corpo.data.precoPromocional).toBe(80);
-      expect(corpo.data.margemLucro).toBe(60); // custo 50, promocional 80 → (80-50)/50*100
     });
 
     it("preço promocional maior ou igual ao preço de venda retorna 400", async () => {
-      const produto = await criarProdutoViaHttp({ precoCusto: 50, precoVenda: 100 });
+      const produto = await criarProdutoViaHttp({ precoVenda: 100 });
       const resposta = await fetch(`${baseUrl}/api/v1/produtos/${produto.id}/promocao`, {
         method: "PATCH",
         headers: jsonHeaders(adminAccessToken),

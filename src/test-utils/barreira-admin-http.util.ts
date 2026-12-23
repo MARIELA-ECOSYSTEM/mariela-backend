@@ -40,7 +40,6 @@ async function removerUsuariosDeTeste(connection: Connection, padrao: RegExp): P
   const ids = usuarios.map((usuario) => usuario._id);
   if (ids.length === 0) return;
   await connection.collection("refresh_tokens").deleteMany({ usuarioId: { $in: ids } });
-  await connection.collection("eventos_auth").deleteMany({ usuarioId: { $in: ids } });
   await connection.collection("usuarios").deleteMany({ _id: { $in: ids } });
 }
 

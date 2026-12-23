@@ -17,12 +17,13 @@ import { ConfiguracoesRepository } from "./configuracoes.repository.js";
 import { ConfiguracoesService } from "./configuracoes.service.js";
 import type { AtualizarLojaDto } from "./dto/atualizar-loja.dto.js";
 import type { Configuracao, ConfiguracaoDocument } from "./schemas/configuracao.schema.js";
+import { excluirProdutoParaTeste } from "../../test-utils/produtos-teste.util.js";
 
 function payloadProduto(sufixo: string, extra: Partial<CriarProdutoDto> = {}): CriarProdutoDto {
   return {
     nome: `Produto Config Teste ${sufixo}`,
     categoria: "Vestidos",
-    precoCusto: 50,
+    
     precoVenda: 100,
     ehNovidade: false,
     ...extra,
@@ -39,9 +40,6 @@ const JWT_MODULO_DE_TESTE = JwtModule.register({
   signOptions: { expiresIn: "15m" },
 });
 
-const USUARIO_ID = "64b000000000000000000001";
-/** Ator exclusivo dos testes de auditoria: isola os eventos deles dos gerados pelos demais testes do arquivo. */
-const USUARIO_AUDITORIA_ID = "64b000000000000000000002";
 
 function lojaValida(extra: Partial<AtualizarLojaDto> = {}): AtualizarLojaDto {
   return {
@@ -75,7 +73,6 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
 
   afterAll(async () => {
     await connection.collection<Configuracao>("configuracoes").deleteMany({});
-    await connection.collection("eventos_configuracao").deleteMany({ usuarioId: { $in: [USUARIO_ID, USUARIO_AUDITORIA_ID] } });
     await connection.collection("produtos").deleteMany({ nome: /^Produto Config Teste / });
     await moduleRef.close();
   });
@@ -133,20 +130,20 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
       const antesDoUpdate = antes.atualizadoEm.getTime();
       await new Promise((resolve) => setTimeout(resolve, 5));
 
-      const atualizada = await service.atualizarLoja(lojaValida(), USUARIO_ID);
+      const atualizada = await service.atualizarLoja(lojaValida());
       expect(atualizada.loja.nome).toBe("Loja Exemplo");
       expect(atualizada.loja.endereco.cidade).toBe("São Paulo");
       expect(atualizada.atualizadoEm.getTime()).toBeGreaterThan(antesDoUpdate);
     });
 
     it("aplica trim nos campos da loja", async () => {
-      const atualizada = await service.atualizarLoja(lojaValida({ nome: "  Loja Com Espaços  " }), USUARIO_ID);
+      const atualizada = await service.atualizarLoja(lojaValida({ nome: "  Loja Com Espaços  " }));
       expect(atualizada.loja.nome).toBe("Loja Com Espaços");
     });
 
     it("uma segunda atualização substitui a anterior por inteiro", async () => {
-      await service.atualizarLoja(lojaValida({ nome: "Primeira" }), USUARIO_ID);
-      const segunda = await service.atualizarLoja(lojaValida({ nome: "Segunda" }), USUARIO_ID);
+      await service.atualizarLoja(lojaValida({ nome: "Primeira" }));
+      const segunda = await service.atualizarLoja(lojaValida({ nome: "Segunda" }));
       expect(segunda.loja.nome).toBe("Segunda");
 
       const total = await connection.collection<Configuracao>("configuracoes").countDocuments({});
@@ -157,32 +154,32 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
   describe("listas: adicionar/remover", () => {
     it("adiciona categoria, tamanho e cor", async () => {
       const chave = Date.now();
-      const apos1 = await service.adicionarItem("categorias", `Vestidos-${chave}`, USUARIO_ID);
+      const apos1 = await service.adicionarItem("categorias", `Vestidos-${chave}`);
       expect(apos1.categorias).toContain(`Vestidos-${chave}`);
 
-      const apos2 = await service.adicionarItem("tamanhos", `M-${chave}`, USUARIO_ID);
+      const apos2 = await service.adicionarItem("tamanhos", `M-${chave}`);
       expect(apos2.tamanhos).toContain(`M-${chave}`);
 
-      const apos3 = await service.adicionarItem("cores", `Azul-${chave}`, USUARIO_ID);
+      const apos3 = await service.adicionarItem("cores", `Azul-${chave}`);
       expect(apos3.cores).toContain(`Azul-${chave}`);
 
     });
 
     it("aplica trim no valor antes de adicionar", async () => {
       const chave = `Trim-${Date.now()}`;
-      const resultado = await service.adicionarItem("categorias", `  ${chave}  `, USUARIO_ID);
+      const resultado = await service.adicionarItem("categorias", `  ${chave}  `);
       expect(resultado.categorias).toContain(chave);
       expect(resultado.categorias).not.toContain(`  ${chave}  `);
     });
 
     it("rejeita valor vazio (só espaços) com VALIDATION_ERROR", async () => {
-      await expect(service.adicionarItem("categorias", "   ", USUARIO_ID)).rejects.toThrow(ApiException);
+      await expect(service.adicionarItem("categorias", "   ")).rejects.toThrow(ApiException);
     });
 
     it("rejeita item duplicado com CONFLICT, nunca duplica na lista", async () => {
       const chave = `Duplicada-${Date.now()}`;
-      await service.adicionarItem("cores", chave, USUARIO_ID);
-      await expect(service.adicionarItem("cores", chave, USUARIO_ID)).rejects.toThrow(ApiException);
+      await service.adicionarItem("cores", chave);
+      await expect(service.adicionarItem("cores", chave)).rejects.toThrow(ApiException);
 
       const configuracao = await service.obter();
       expect(configuracao.cores.filter((item) => item === chave)).toHaveLength(1);
@@ -190,122 +187,35 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
 
     it("remove item existente", async () => {
       const chave = `Remover-${Date.now()}`;
-      await service.adicionarItem("tamanhos", chave, USUARIO_ID);
-      const apos = await service.removerItem("tamanhos", chave, USUARIO_ID);
+      await service.adicionarItem("tamanhos", chave);
+      const apos = await service.removerItem("tamanhos", chave);
       expect(apos.tamanhos).not.toContain(chave);
     });
 
     it("rejeita remoção de item inexistente com NOT_FOUND", async () => {
-      await expect(service.removerItem("tamanhos", `Inexistente-${Date.now()}`, USUARIO_ID)).rejects.toThrow(ApiException);
+      await expect(service.removerItem("tamanhos", `Inexistente-${Date.now()}`)).rejects.toThrow(ApiException);
     });
 
     it("rejeita lista inválida tanto para adicionar quanto para remover", async () => {
-      await expect(service.adicionarItem("promocoes", "valor", USUARIO_ID)).rejects.toThrow(ApiException);
-      await expect(service.removerItem("promocoes", "valor", USUARIO_ID)).rejects.toThrow(ApiException);
+      await expect(service.adicionarItem("promocoes", "valor")).rejects.toThrow(ApiException);
+      await expect(service.removerItem("promocoes", "valor")).rejects.toThrow(ApiException);
     });
 
     it("listas ficam vazias novamente após remover o único item — contrato permite listas vazias", async () => {
       const chave = `Sozinho-${Date.now()}`;
-      await service.adicionarItem("cores", chave, USUARIO_ID);
-      const apos = await service.removerItem("cores", chave, USUARIO_ID);
+      await service.adicionarItem("cores", chave);
+      const apos = await service.removerItem("cores", chave);
       expect(apos.cores).not.toContain(chave);
     });
   });
 
-  describe("auditoria (eventos_configuracao)", () => {
-    const eventosDoAtor = () =>
-      connection.collection("eventos_configuracao").find({ usuarioId: USUARIO_AUDITORIA_ID }).sort({ criadoEm: 1 }).toArray();
-
-    beforeEach(async () => {
-      await connection.collection("eventos_configuracao").deleteMany({ usuarioId: USUARIO_AUDITORIA_ID });
-    });
-
-    it("atualizarLoja registra configuracao.loja_atualizada com o ator e só os NOMES dos campos alterados", async () => {
-      await service.atualizarLoja(lojaValida({ nome: "Base", telefone: "1", email: "a@b.com" }), USUARIO_ID);
-      await connection.collection("eventos_configuracao").deleteMany({ usuarioId: USUARIO_ID, tipo: "configuracao.loja_atualizada" });
-
-      await service.atualizarLoja(
-        lojaValida({
-          nome: "Nova Razão",
-          telefone: "1",
-          email: "a@b.com",
-          endereco: { cep: "01310-100", logradouro: "Av. Paulista", numero: "1000", complemento: "", bairro: "Bela Vista", cidade: "Campinas", estado: "SP" },
-        }),
-        USUARIO_AUDITORIA_ID,
-      );
-
-      const eventos = await eventosDoAtor();
-      expect(eventos).toHaveLength(1);
-      expect(eventos[0]!.tipo).toBe("configuracao.loja_atualizada");
-      expect(eventos[0]!.usuarioId).toBe(USUARIO_AUDITORIA_ID);
-      expect(eventos[0]!.criadoEm).toBeInstanceOf(Date);
-      expect([...(eventos[0]!.detalhes.camposAlterados as string[])].sort()).toEqual(["endereco.cidade", "nome"]);
-    });
-
-    it("o evento da loja não carrega valores nem o documento inteiro (nem e-mail, telefone, logo)", async () => {
-      await service.atualizarLoja(lojaValida({ email: "segredo-pessoal@loja.com", telefone: "11955554444", nome: "Nome Sensível" }), USUARIO_AUDITORIA_ID);
-
-      const [evento] = await eventosDoAtor();
-      expect(Object.keys(evento!.detalhes)).toEqual(["camposAlterados"]);
-      const serializado = JSON.stringify(evento);
-      for (const valor of ["segredo-pessoal@loja.com", "11955554444", "Nome Sensível", "https://exemplo.com/logo.png", "Bela Vista"]) {
-        expect(serializado).not.toContain(valor);
-      }
-    });
-
-    it("atualizarLoja sem nenhuma diferença ainda registra o evento, com camposAlterados vazio", async () => {
-      await service.atualizarLoja(lojaValida(), USUARIO_ID);
-      await connection.collection("eventos_configuracao").deleteMany({ usuarioId: USUARIO_AUDITORIA_ID });
-      await service.atualizarLoja(lojaValida(), USUARIO_AUDITORIA_ID);
-
-      const eventos = await eventosDoAtor();
-      expect(eventos).toHaveLength(1);
-      expect(eventos[0]!.detalhes.camposAlterados).toEqual([]);
-    });
-
-    it("adicionarItem registra configuracao.item_adicionado com lista, valor (já com trim) e ator", async () => {
-      const chave = `Auditada-${Date.now()}`;
-      await service.adicionarItem("categorias", `  ${chave}  `, USUARIO_AUDITORIA_ID);
-
-      const eventos = await eventosDoAtor();
-      expect(eventos).toHaveLength(1);
-      expect(eventos[0]!.tipo).toBe("configuracao.item_adicionado");
-      expect(eventos[0]!.usuarioId).toBe(USUARIO_AUDITORIA_ID);
-      expect(eventos[0]!.detalhes).toEqual({ lista: "categorias", valor: chave });
-    });
-
-    it("removerItem registra configuracao.item_removido com lista, valor e ator", async () => {
-      const chave = `AuditadaRemocao-${Date.now()}`;
-      await service.adicionarItem("cores", chave, USUARIO_ID);
-      await service.removerItem("cores", chave, USUARIO_AUDITORIA_ID);
-
-      const eventos = await eventosDoAtor();
-      expect(eventos).toHaveLength(1);
-      expect(eventos[0]!.tipo).toBe("configuracao.item_removido");
-      expect(eventos[0]!.usuarioId).toBe(USUARIO_AUDITORIA_ID);
-      expect(eventos[0]!.detalhes).toEqual({ lista: "cores", valor: chave });
-    });
-
-    it("operações que falham (lista inválida, valor vazio, duplicado, inexistente) não geram evento", async () => {
-      const chave = `SemEvento-${Date.now()}`;
-      await service.adicionarItem("tamanhos", chave, USUARIO_ID);
-
-      await expect(service.adicionarItem("promocoes", "x", USUARIO_AUDITORIA_ID)).rejects.toThrow(ApiException);
-      await expect(service.adicionarItem("tamanhos", "   ", USUARIO_AUDITORIA_ID)).rejects.toThrow(ApiException);
-      await expect(service.adicionarItem("tamanhos", chave, USUARIO_AUDITORIA_ID)).rejects.toThrow(ApiException);
-      await expect(service.removerItem("tamanhos", `Inexistente-${Date.now()}`, USUARIO_AUDITORIA_ID)).rejects.toThrow(ApiException);
-      await expect(service.removerItem("promocoes", "x", USUARIO_AUDITORIA_ID)).rejects.toThrow(ApiException);
-
-      expect(await eventosDoAtor()).toHaveLength(0);
-    });
-  });
 
   describe("concorrência", () => {
     it("N adições concorrentes de valores DIFERENTES: todas persistem, nenhuma perdida (nunca lost update)", async () => {
       const chave = Date.now();
       const valores = Array.from({ length: 10 }, (_, indice) => `Concorrente-${chave}-${indice}`);
 
-      const resultados = await Promise.allSettled(valores.map((valor) => service.adicionarItem("categorias", valor, USUARIO_ID)));
+      const resultados = await Promise.allSettled(valores.map((valor) => service.adicionarItem("categorias", valor)));
       expect(resultados.every((r) => r.status === "fulfilled")).toBe(true);
 
       const final = await service.obter();
@@ -316,7 +226,7 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
 
     it("N adições concorrentes do MESMO valor: só uma persiste, as demais rejeitam por conflito", async () => {
       const chave = `Corrida-${Date.now()}`;
-      const resultados = await Promise.allSettled(Array.from({ length: 5 }, () => service.adicionarItem("cores", chave, USUARIO_ID)));
+      const resultados = await Promise.allSettled(Array.from({ length: 5 }, () => service.adicionarItem("cores", chave)));
 
       expect(resultados.filter((r) => r.status === "fulfilled")).toHaveLength(1);
       expect(resultados.filter((r) => r.status === "rejected")).toHaveLength(4);
@@ -332,7 +242,7 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
       const base = `Grafite${Date.now()}`;
       const normalizada = base.toLowerCase();
       const grafias = [base, normalizada, `   ${base.toUpperCase()}   `, base.replace("a", "á"), base.replace("e", "É")];
-      const resultados = await Promise.allSettled(grafias.map((grafia) => service.adicionarItem("cores", grafia, USUARIO_ID)));
+      const resultados = await Promise.allSettled(grafias.map((grafia) => service.adicionarItem("cores", grafia)));
 
       expect(resultados.filter((r) => r.status === "fulfilled")).toHaveLength(1);
       expect(resultados.filter((r) => r.status === "rejected")).toHaveLength(grafias.length - 1);
@@ -365,14 +275,14 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
 
     it("normalização real: caixa e espaços nas pontas são equivalentes; acento e espaço interno distinguem tamanhos", async () => {
       const n = Date.now();
-      await service.adicionarItem("tamanhos", `p${n}`, USUARIO_ID);
-      await expect(service.adicionarItem("tamanhos", `P${n}`, USUARIO_ID)).rejects.toThrow(ApiException);
-      await expect(service.adicionarItem("tamanhos", `   p${n}   `, USUARIO_ID)).rejects.toThrow(ApiException);
+      await service.adicionarItem("tamanhos", `p${n}`);
+      await expect(service.adicionarItem("tamanhos", `P${n}`)).rejects.toThrow(ApiException);
+      await expect(service.adicionarItem("tamanhos", `   p${n}   `)).rejects.toThrow(ApiException);
       // NÃO equivalentes para `normalizarTamanho` (sem remoção de acento nem colapso de espaços):
-      await service.adicionarItem("tamanhos", `Ú${n}`, USUARIO_ID);
-      await service.adicionarItem("tamanhos", `U${n}`, USUARIO_ID);
-      await service.adicionarItem("tamanhos", `G ${n}`, USUARIO_ID);
-      await service.adicionarItem("tamanhos", `G  ${n}`, USUARIO_ID);
+      await service.adicionarItem("tamanhos", `Ú${n}`);
+      await service.adicionarItem("tamanhos", `U${n}`);
+      await service.adicionarItem("tamanhos", `G ${n}`);
+      await service.adicionarItem("tamanhos", `G  ${n}`);
 
       const documento = await documentoConfiguracao();
       expectEspelhoConsistente(documento?.tamanhos ?? [], documento?.tamanhosNormalizados ?? [], [`P${n}`, `Ú${n}`, `U${n}`, `G ${n}`, `G  ${n}`]);
@@ -381,8 +291,8 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
 
     it("'u' e ' U ' são a mesma coisa que 'U' (tamanho único) na configuração", async () => {
       await garantirItemConfiguracao(service, "tamanhos", "U");
-      await expect(service.adicionarItem("tamanhos", "u", USUARIO_ID)).rejects.toThrow(ApiException);
-      await expect(service.adicionarItem("tamanhos", " U ", USUARIO_ID)).rejects.toThrow(ApiException);
+      await expect(service.adicionarItem("tamanhos", "u")).rejects.toThrow(ApiException);
+      await expect(service.adicionarItem("tamanhos", " U ")).rejects.toThrow(ApiException);
       const documento = await documentoConfiguracao();
       expect((documento?.tamanhosNormalizados ?? []).filter((item) => item === "U")).toHaveLength(1);
     });
@@ -390,7 +300,7 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
     it("garantia: N inclusões concorrentes de tamanhos DISTINTOS — todas persistem, sem perda de atualização, espelho consistente", async () => {
       const n = Date.now();
       const tamanhos = Array.from({ length: 8 }, (_, indice) => `D${n}-${indice}`);
-      const resultados = await Promise.allSettled(tamanhos.map((tamanho) => service.adicionarItem("tamanhos", tamanho, USUARIO_ID)));
+      const resultados = await Promise.allSettled(tamanhos.map((tamanho) => service.adicionarItem("tamanhos", tamanho)));
       expect(resultados.every((r) => r.status === "fulfilled")).toBe(true);
       const documento = await documentoConfiguracao();
       expectEspelhoConsistente(documento?.tamanhos ?? [], documento?.tamanhosNormalizados ?? [], tamanhos);
@@ -398,7 +308,7 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
 
     it("garantia: N inclusões concorrentes do MESMO tamanho — só uma persiste, as demais rejeitam por duplicidade", async () => {
       const tamanho = `S${Date.now()}`;
-      const resultados = await Promise.allSettled(Array.from({ length: 5 }, () => service.adicionarItem("tamanhos", tamanho, USUARIO_ID)));
+      const resultados = await Promise.allSettled(Array.from({ length: 5 }, () => service.adicionarItem("tamanhos", tamanho)));
       expect(resultados.filter((r) => r.status === "fulfilled")).toHaveLength(1);
       expect(resultados.filter((r) => r.status === "rejected")).toHaveLength(4);
       const documento = await documentoConfiguracao();
@@ -408,7 +318,7 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
     it("garantia: N inclusões concorrentes de grafias EQUIVALENTES (caixa/espaços nas pontas) — só uma persiste e o espelho tem uma única entrada", async () => {
       const n = Date.now();
       const grafias = [`xl${n}`, `XL${n}`, `  Xl${n}  `, `xL${n}`];
-      const resultados = await Promise.allSettled(grafias.map((grafia) => service.adicionarItem("tamanhos", grafia, USUARIO_ID)));
+      const resultados = await Promise.allSettled(grafias.map((grafia) => service.adicionarItem("tamanhos", grafia)));
       expect(resultados.filter((r) => r.status === "fulfilled")).toHaveLength(1);
       expect(resultados.filter((r) => r.status === "rejected")).toHaveLength(grafias.length - 1);
       const documento = await documentoConfiguracao();
@@ -419,14 +329,14 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
   describe("unicidade case-insensitive (Fase 54.0)", () => {
     it("cadastra 'Preto' normalmente", async () => {
       const chave = `Preto-${Date.now()}`;
-      const resultado = await service.adicionarItem("cores", chave, USUARIO_ID);
+      const resultado = await service.adicionarItem("cores", chave);
       expect(resultado.cores).toContain(chave);
     });
 
     it("rejeita cadastrar a mesma cor em minúsculas ('preto')", async () => {
       const chave = `Preto2-${Date.now()}`;
-      await service.adicionarItem("cores", chave, USUARIO_ID);
-      await expect(service.adicionarItem("cores", chave.toLowerCase(), USUARIO_ID)).rejects.toThrow(ApiException);
+      await service.adicionarItem("cores", chave);
+      await expect(service.adicionarItem("cores", chave.toLowerCase())).rejects.toThrow(ApiException);
 
       const final = await service.obter();
       // A forma ORIGINALMENTE cadastrada é preservada — nenhuma reescrita de apresentação.
@@ -436,26 +346,26 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
 
     it("rejeita cadastrar a mesma cor em MAIÚSCULAS ('PRETO')", async () => {
       const chave = `Preto3-${Date.now()}`;
-      await service.adicionarItem("cores", chave, USUARIO_ID);
-      await expect(service.adicionarItem("cores", chave.toUpperCase(), USUARIO_ID)).rejects.toThrow(ApiException);
+      await service.adicionarItem("cores", chave);
+      await expect(service.adicionarItem("cores", chave.toUpperCase())).rejects.toThrow(ApiException);
     });
 
     it("cadastra 'P' (tamanho) normalmente", async () => {
       const chave = `P-${Date.now()}`;
-      const resultado = await service.adicionarItem("tamanhos", chave, USUARIO_ID);
+      const resultado = await service.adicionarItem("tamanhos", chave);
       expect(resultado.tamanhos).toContain(chave);
     });
 
     it("rejeita cadastrar o mesmo tamanho em minúsculas ('p')", async () => {
       const chave = `P2-${Date.now()}`;
-      await service.adicionarItem("tamanhos", chave, USUARIO_ID);
-      await expect(service.adicionarItem("tamanhos", chave.toLowerCase(), USUARIO_ID)).rejects.toThrow(ApiException);
+      await service.adicionarItem("tamanhos", chave);
+      await expect(service.adicionarItem("tamanhos", chave.toLowerCase())).rejects.toThrow(ApiException);
     });
 
     it("rejeita cadastrar o mesmo tamanho com espaços excedentes ('  P2-... ')", async () => {
       const chave = `P3-${Date.now()}`;
-      await service.adicionarItem("tamanhos", chave, USUARIO_ID);
-      await expect(service.adicionarItem("tamanhos", `   ${chave}   `, USUARIO_ID)).rejects.toThrow(ApiException);
+      await service.adicionarItem("tamanhos", chave);
+      await expect(service.adicionarItem("tamanhos", `   ${chave}   `)).rejects.toThrow(ApiException);
     });
 
     it(
@@ -468,15 +378,15 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
 
     it("exclusão de cor sem vínculo funciona normalmente", async () => {
       const chave = `SemVinculoCor-${Date.now()}`;
-      await service.adicionarItem("cores", chave, USUARIO_ID);
-      const resultado = await service.removerItem("cores", chave, USUARIO_ID);
+      await service.adicionarItem("cores", chave);
+      const resultado = await service.removerItem("cores", chave);
       expect(resultado.cores).not.toContain(chave);
     });
 
     it("exclusão de tamanho sem vínculo funciona normalmente", async () => {
       const chave = `SemVinculoTam-${Date.now()}`;
-      await service.adicionarItem("tamanhos", chave, USUARIO_ID);
-      const resultado = await service.removerItem("tamanhos", chave, USUARIO_ID);
+      await service.adicionarItem("tamanhos", chave);
+      const resultado = await service.removerItem("tamanhos", chave);
       expect(resultado.tamanhos).not.toContain(chave);
     });
   });
@@ -493,11 +403,11 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
 
     it("bloqueia a exclusão de cor usada por uma variante, com a mensagem de negócio exata, e preserva os dados", async () => {
       const chave = `Vermelho-${Date.now()}`;
-      await service.adicionarItem("cores", chave, USUARIO_ID);
-      const produto = await produtosService.criar(payloadProduto("P1"), null);
-      await produtosService.adicionarVariante(produto.id, { cor: chave }, null);
+      await service.adicionarItem("cores", chave);
+      const produto = await produtosService.criar(payloadProduto("P1"));
+      await produtosService.adicionarVariante(produto.id, { cor: chave });
 
-      await expect(service.removerItem("cores", chave, USUARIO_ID)).rejects.toThrow(
+      await expect(service.removerItem("cores", chave)).rejects.toThrow(
         "Não foi possível excluir esta cor porque existem produtos vinculados a ela no sistema. Remova ou altere os vínculos antes de tentar novamente.",
       );
 
@@ -507,25 +417,25 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
 
     it("bloqueia a exclusão de cor mesmo quando o caso usado na variante difere (case-insensitive)", async () => {
       const chave = `Verde-${Date.now()}`;
-      await service.adicionarItem("cores", chave, USUARIO_ID);
-      const produto = await produtosService.criar(payloadProduto("P2"), null);
+      await service.adicionarItem("cores", chave);
+      const produto = await produtosService.criar(payloadProduto("P2"));
       // Variante cadastrada com uma grafia diferente (minúsculas) da mesma cor.
-      await produtosService.adicionarVariante(produto.id, { cor: chave.toLowerCase() }, null);
+      await produtosService.adicionarVariante(produto.id, { cor: chave.toLowerCase() });
 
-      await expect(service.removerItem("cores", chave, USUARIO_ID)).rejects.toThrow(ApiException);
+      await expect(service.removerItem("cores", chave)).rejects.toThrow(ApiException);
     });
 
     it("bloqueia a exclusão de tamanho usado por uma variante, com a mensagem de negócio exata, e preserva os dados", async () => {
       const chave = `GG-${Date.now()}`;
       const corAuxiliar = `Qualquer-${Date.now()}`;
-      await service.adicionarItem("tamanhos", chave, USUARIO_ID);
+      await service.adicionarItem("tamanhos", chave);
       // Fase 54.2 — `adicionarVariante` agora exige que a cor exista em `configuracoes.cores`.
-      await service.adicionarItem("cores", corAuxiliar, USUARIO_ID);
-      const produto = await produtosService.criar(payloadProduto("P3"), null);
-      const variante = await produtosService.adicionarVariante(produto.id, { cor: corAuxiliar }, null);
+      await service.adicionarItem("cores", corAuxiliar);
+      const produto = await produtosService.criar(payloadProduto("P3"));
+      const variante = await produtosService.adicionarVariante(produto.id, { cor: corAuxiliar });
       await produtosService.adicionarTamanho(produto.id, String(variante._id), { tamanho: chave, quantidade: 1 }, null);
 
-      await expect(service.removerItem("tamanhos", chave, USUARIO_ID)).rejects.toThrow(
+      await expect(service.removerItem("tamanhos", chave)).rejects.toThrow(
         "Não foi possível excluir este tamanho porque existem produtos vinculados a ele no sistema. Remova ou altere os vínculos antes de tentar novamente.",
       );
 
@@ -535,28 +445,27 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
 
     it("uma tentativa de exclusão bloqueada não altera o produto/variante vinculados", async () => {
       const chave = `Rosa-${Date.now()}`;
-      await service.adicionarItem("cores", chave, USUARIO_ID);
-      const produto = await produtosService.criar(payloadProduto("P4"), null);
-      const variante = await produtosService.adicionarVariante(produto.id, { cor: chave }, null);
+      await service.adicionarItem("cores", chave);
+      const produto = await produtosService.criar(payloadProduto("P4"));
+      const variante = await produtosService.adicionarVariante(produto.id, { cor: chave });
 
-      await expect(service.removerItem("cores", chave, USUARIO_ID)).rejects.toThrow(ApiException);
+      await expect(service.removerItem("cores", chave)).rejects.toThrow(ApiException);
 
       const produtoBruto = await connection.collection("produtos").findOne({ codProduto: produto.codProduto });
-      expect(produtoBruto?.["excluidoEm"]).toBeNull();
       expect(produtoBruto?.["variantes"]).toHaveLength(1);
       expect((produtoBruto?.["variantes"] as Array<{ _id: unknown }>)[0]?._id?.toString()).toBe(String(variante._id));
     });
 
     it("depois que o produto/variante é removido, a exclusão da cor passa a funcionar", async () => {
       const chave = `Laranja-${Date.now()}`;
-      await service.adicionarItem("cores", chave, USUARIO_ID);
-      const produto = await produtosService.criar(payloadProduto("P5"), null);
-      const variante = await produtosService.adicionarVariante(produto.id, { cor: chave }, null);
+      await service.adicionarItem("cores", chave);
+      const produto = await produtosService.criar(payloadProduto("P5"));
+      const variante = await produtosService.adicionarVariante(produto.id, { cor: chave });
 
-      await expect(service.removerItem("cores", chave, USUARIO_ID)).rejects.toThrow(ApiException);
+      await expect(service.removerItem("cores", chave)).rejects.toThrow(ApiException);
 
-      await produtosService.removerVariante(produto.id, String(variante._id), null);
-      const resultado = await service.removerItem("cores", chave, USUARIO_ID);
+      await produtosService.removerVariante(produto.id, String(variante._id));
+      const resultado = await service.removerItem("cores", chave);
       expect(resultado.cores).not.toContain(chave);
     });
 
@@ -569,14 +478,14 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
   describe("categoria: unicidade, proteção de exclusão e campo-espelho (Fase 55.1)", () => {
     it("cadastra uma categoria normalmente", async () => {
       const chave = `Calcas-${Date.now()}`;
-      const resultado = await service.adicionarItem("categorias", chave, USUARIO_ID);
+      const resultado = await service.adicionarItem("categorias", chave);
       expect(resultado.categorias).toContain(chave);
     });
 
     it("rejeita cadastrar a mesma categoria em minúsculas", async () => {
       const chave = `Saias-${Date.now()}`;
-      await service.adicionarItem("categorias", chave, USUARIO_ID);
-      await expect(service.adicionarItem("categorias", chave.toLowerCase(), USUARIO_ID)).rejects.toThrow(ApiException);
+      await service.adicionarItem("categorias", chave);
+      await expect(service.adicionarItem("categorias", chave.toLowerCase())).rejects.toThrow(ApiException);
 
       const final = await service.obter();
       // A forma ORIGINALMENTE cadastrada é preservada — nenhuma reescrita de apresentação.
@@ -586,27 +495,27 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
 
     it("rejeita cadastrar a mesma categoria em MAIÚSCULAS", async () => {
       const chave = `Blusas-${Date.now()}`;
-      await service.adicionarItem("categorias", chave, USUARIO_ID);
-      await expect(service.adicionarItem("categorias", chave.toUpperCase(), USUARIO_ID)).rejects.toThrow(ApiException);
+      await service.adicionarItem("categorias", chave);
+      await expect(service.adicionarItem("categorias", chave.toUpperCase())).rejects.toThrow(ApiException);
     });
 
     it("rejeita cadastrar a mesma categoria com acentuação diferente ('Calçados' vs 'Calcados')", async () => {
       const chave = `Calçados-${Date.now()}`;
-      await service.adicionarItem("categorias", chave, USUARIO_ID);
+      await service.adicionarItem("categorias", chave);
       const semAcento = chave.replace("ç", "c");
-      await expect(service.adicionarItem("categorias", semAcento, USUARIO_ID)).rejects.toThrow(ApiException);
+      await expect(service.adicionarItem("categorias", semAcento)).rejects.toThrow(ApiException);
     });
 
     it("rejeita cadastrar a mesma categoria com espaços periféricos excedentes", async () => {
       const chave = `Macacoes-${Date.now()}`;
-      await service.adicionarItem("categorias", chave, USUARIO_ID);
-      await expect(service.adicionarItem("categorias", `   ${chave}   `, USUARIO_ID)).rejects.toThrow(ApiException);
+      await service.adicionarItem("categorias", chave);
+      await expect(service.adicionarItem("categorias", `   ${chave}   `)).rejects.toThrow(ApiException);
     });
 
     it("exclusão de categoria sem vínculo funciona normalmente", async () => {
       const chave = `SemVinculoCategoria-${Date.now()}`;
-      await service.adicionarItem("categorias", chave, USUARIO_ID);
-      const resultado = await service.removerItem("categorias", chave, USUARIO_ID);
+      await service.adicionarItem("categorias", chave);
+      const resultado = await service.removerItem("categorias", chave);
       expect(resultado.categorias).not.toContain(chave);
     });
 
@@ -619,10 +528,10 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
 
       it("bloqueia a exclusão de categoria usada por um produto ativo, com a mensagem de negócio exata, e preserva os dados", async () => {
         const chave = `Macacao-${Date.now()}`;
-        await service.adicionarItem("categorias", chave, USUARIO_ID);
-        const produto = await produtosService.criar(payloadProduto("CAT1", { categoria: chave }), null);
+        await service.adicionarItem("categorias", chave);
+        const produto = await produtosService.criar(payloadProduto("CAT1", { categoria: chave }));
 
-        await expect(service.removerItem("categorias", chave, USUARIO_ID)).rejects.toThrow(
+        await expect(service.removerItem("categorias", chave)).rejects.toThrow(
           "Não foi possível excluir esta categoria porque existem produtos vinculados a ela no sistema. Remova ou altere os vínculos antes de tentar novamente.",
         );
 
@@ -631,26 +540,25 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
 
         const produtoBruto = await connection.collection("produtos").findOne({ codProduto: produto.codProduto });
         expect(produtoBruto?.["categoria"]).toBe(chave);
-        expect(produtoBruto?.["excluidoEm"]).toBeNull();
       });
 
       it("bloqueia a exclusão de categoria mesmo quando o produto usa uma grafia diferente (case/acento-insensitive)", async () => {
         const chave = `Vestido-${Date.now()}`;
-        await service.adicionarItem("categorias", chave, USUARIO_ID);
-        await produtosService.criar(payloadProduto("CAT2", { categoria: chave.toUpperCase() }), null);
+        await service.adicionarItem("categorias", chave);
+        await produtosService.criar(payloadProduto("CAT2", { categoria: chave.toUpperCase() }));
 
-        await expect(service.removerItem("categorias", chave, USUARIO_ID)).rejects.toThrow(ApiException);
+        await expect(service.removerItem("categorias", chave)).rejects.toThrow(ApiException);
       });
 
       it("depois que o produto é excluído (soft-delete), a exclusão da categoria passa a funcionar", async () => {
         const chave = `Camisa-${Date.now()}`;
-        await service.adicionarItem("categorias", chave, USUARIO_ID);
-        const produto = await produtosService.criar(payloadProduto("CAT3", { categoria: chave }), null);
+        await service.adicionarItem("categorias", chave);
+        const produto = await produtosService.criar(payloadProduto("CAT3", { categoria: chave }));
 
-        await expect(service.removerItem("categorias", chave, USUARIO_ID)).rejects.toThrow(ApiException);
+        await expect(service.removerItem("categorias", chave)).rejects.toThrow(ApiException);
 
-        await produtosService.excluir(produto.id, null);
-        const resultado = await service.removerItem("categorias", chave, USUARIO_ID);
+        await excluirProdutoParaTeste(connection, produto.id);
+        const resultado = await service.removerItem("categorias", chave);
         expect(resultado.categorias).not.toContain(chave);
       });
 
@@ -660,7 +568,7 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
 
     it("o campo-espelho 'categoriasNormalizadas' nunca é exposto na serialização pública", async () => {
       const chave = `EspelhoInterno-${Date.now()}`;
-      await service.adicionarItem("categorias", chave, USUARIO_ID);
+      await service.adicionarItem("categorias", chave);
       const documento = await service.obter();
       const serializado: object = documento.toJSON();
       expect(Object.keys(serializado).sort()).toEqual(["atualizadoEm", "categorias", "cores", "loja", "mensagensWhatsapp", "tamanhos"].sort());
@@ -678,13 +586,13 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
       expect((antes?.["categoriasNormalizadas"] as string[] | undefined) ?? []).not.toContain(chave.toLowerCase());
 
       // Qualquer adição subsequente dispara o self-heal (`sincronizarEspelhoNormalizado`).
-      await service.adicionarItem("categorias", `Gatilho-${Date.now()}`, USUARIO_ID);
+      await service.adicionarItem("categorias", `Gatilho-${Date.now()}`);
 
       const depois = await connection.collection<Configuracao>("configuracoes").findOne({ _id: "global" });
       expect(depois?.["categoriasNormalizadas"] as string[]).toContain(chave.toLowerCase());
 
       // E a unicidade case-insensitive passa a valer também para o valor legado.
-      await expect(service.adicionarItem("categorias", chave.toUpperCase(), USUARIO_ID)).rejects.toThrow(ApiException);
+      await expect(service.adicionarItem("categorias", chave.toUpperCase())).rejects.toThrow(ApiException);
     });
   });
 
@@ -777,16 +685,16 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
 
       it("garantia (compensação): variante gravada ENTRE o $pull e a rechecagem → a cor é readicionada e a exclusão é rejeitada", async () => {
         const chave = `CorComp-${Date.now()}`;
-        await service.adicionarItem("cores", chave, USUARIO_ID);
-        const produto = await produtosService.criar(payloadProduto("DET-COR-1"), null);
+        await service.adicionarItem("cores", chave);
+        const produto = await produtosService.criar(payloadProduto("DET-COR-1"));
         const pausaVariante = novoPonto();
         const pausaExclusao = novoPonto();
         const espiaoVariante = pausarInsercaoDeVariante(pausaVariante);
         const espiaoExclusao = pausarExclusaoAntesDaRechecagem(pausaExclusao);
         try {
-          const inclusao = produtosService.adicionarVariante(produto.id, { cor: chave }, null);
+          const inclusao = produtosService.adicionarVariante(produto.id, { cor: chave });
           await pausaVariante.chegou.promessa; // a cor já foi validada como cadastrada
-          const exclusao = service.removerItem("cores", chave, USUARIO_ID);
+          const exclusao = service.removerItem("cores", chave);
           await pausaExclusao.chegou.promessa; // checagem inicial (sem vínculo) + $pull feitos
           expect((await service.obter()).cores).not.toContain(chave); // janela: removida, ainda sem rechecar
 
@@ -806,15 +714,15 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
 
       it("limitação residual documentada: variante validada ANTES e gravada DEPOIS da rechecagem fica com uma cor não cadastrada", async () => {
         const chave = `CorResidual-${Date.now()}`;
-        await service.adicionarItem("cores", chave, USUARIO_ID);
-        const produto = await produtosService.criar(payloadProduto("DET-COR-2"), null);
+        await service.adicionarItem("cores", chave);
+        const produto = await produtosService.criar(payloadProduto("DET-COR-2"));
         const pausaVariante = novoPonto();
         const espiaoVariante = pausarInsercaoDeVariante(pausaVariante);
         try {
-          const inclusao = produtosService.adicionarVariante(produto.id, { cor: chave }, null);
+          const inclusao = produtosService.adicionarVariante(produto.id, { cor: chave });
           await pausaVariante.chegou.promessa; // validada, ainda não gravada
           // A exclusão inteira (checagem → $pull → rechecagem) não vê vínculo nenhum.
-          expect((await service.removerItem("cores", chave, USUARIO_ID)).cores).not.toContain(chave);
+          expect((await service.removerItem("cores", chave)).cores).not.toContain(chave);
 
           pausaVariante.liberacao.liberar();
           await inclusao;
@@ -836,8 +744,8 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
       });
 
       async function produtoComVariante(sufixo: string): Promise<{ produtoId: string; varianteId: string }> {
-        const produto = await produtosService.criar(payloadProduto(`DET-TAM-${sufixo}`), null);
-        const variante = await produtosService.adicionarVariante(produto.id, { cor: "Azul" }, null);
+        const produto = await produtosService.criar(payloadProduto(`DET-TAM-${sufixo}`));
+        const variante = await produtosService.adicionarVariante(produto.id, { cor: "Azul" });
         return { produtoId: produto.id, varianteId: String(variante._id) };
       }
 
@@ -848,7 +756,7 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
 
       it("garantia (compensação): tamanho gravado na variante ENTRE o $pull e a rechecagem → o tamanho é readicionado e a exclusão é rejeitada", async () => {
         const chave = `TC${Date.now()}`;
-        await service.adicionarItem("tamanhos", chave, USUARIO_ID);
+        await service.adicionarItem("tamanhos", chave);
         const { produtoId, varianteId } = await produtoComVariante("1");
         const pausaTamanho = novoPonto();
         const pausaExclusao = novoPonto();
@@ -857,7 +765,7 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
         try {
           const inclusao = produtosService.adicionarTamanho(produtoId, varianteId, { tamanho: chave, quantidade: 2 }, null);
           await pausaTamanho.chegou.promessa; // tamanho já validado como cadastrado
-          const exclusao = service.removerItem("tamanhos", chave, USUARIO_ID);
+          const exclusao = service.removerItem("tamanhos", chave);
           await pausaExclusao.chegou.promessa;
           expect((await service.obter()).tamanhos).not.toContain(chave);
 
@@ -877,14 +785,14 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
 
       it("limitação residual documentada: tamanho validado ANTES e gravado na variante DEPOIS da rechecagem fica não cadastrado", async () => {
         const chave = `TR${Date.now()}`;
-        await service.adicionarItem("tamanhos", chave, USUARIO_ID);
+        await service.adicionarItem("tamanhos", chave);
         const { produtoId, varianteId } = await produtoComVariante("2");
         const pausaTamanho = novoPonto();
         const espiaoTamanho = pausarGravacaoDeTamanho(pausaTamanho);
         try {
           const inclusao = produtosService.adicionarTamanho(produtoId, varianteId, { tamanho: chave, quantidade: 2 }, null);
           await pausaTamanho.chegou.promessa;
-          expect((await service.removerItem("tamanhos", chave, USUARIO_ID)).tamanhos).not.toContain(chave);
+          expect((await service.removerItem("tamanhos", chave)).tamanhos).not.toContain(chave);
 
           pausaTamanho.liberacao.liberar();
           await inclusao;
@@ -902,15 +810,15 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
     describe("categoria × criação de produto", () => {
       it("garantia (compensação): produto gravado ENTRE o $pull e a rechecagem → a categoria é readicionada e a exclusão é rejeitada", async () => {
         const chave = `CatComp-${Date.now()}`;
-        await service.adicionarItem("categorias", chave, USUARIO_ID);
+        await service.adicionarItem("categorias", chave);
         const pausaProduto = novoPonto();
         const pausaExclusao = novoPonto();
         const espiaoProduto = pausarInsercaoDeProduto(pausaProduto);
         const espiaoExclusao = pausarExclusaoAntesDaRechecagem(pausaExclusao);
         try {
-          const criacao = produtosService.criar(payloadProduto("DET-CAT-1", { categoria: chave }), null);
+          const criacao = produtosService.criar(payloadProduto("DET-CAT-1", { categoria: chave }));
           await pausaProduto.chegou.promessa; // categoria já validada
-          const exclusao = service.removerItem("categorias", chave, USUARIO_ID);
+          const exclusao = service.removerItem("categorias", chave);
           await pausaExclusao.chegou.promessa;
           expect((await service.obter()).categorias).not.toContain(chave);
 
@@ -930,13 +838,13 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
 
       it("limitação residual documentada: produto validado ANTES e gravado DEPOIS da rechecagem fica ativo com uma categoria não cadastrada", async () => {
         const chave = `CatResidual-${Date.now()}`;
-        await service.adicionarItem("categorias", chave, USUARIO_ID);
+        await service.adicionarItem("categorias", chave);
         const pausaProduto = novoPonto();
         const espiaoProduto = pausarInsercaoDeProduto(pausaProduto);
         try {
-          const criacao = produtosService.criar(payloadProduto("DET-CAT-2", { categoria: chave }), null);
+          const criacao = produtosService.criar(payloadProduto("DET-CAT-2", { categoria: chave }));
           await pausaProduto.chegou.promessa;
-          expect((await service.removerItem("categorias", chave, USUARIO_ID)).categorias).not.toContain(chave);
+          expect((await service.removerItem("categorias", chave)).categorias).not.toContain(chave);
 
           pausaProduto.liberacao.liberar();
           const produto = await criacao;
@@ -996,9 +904,9 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
       contador += 1;
       const base = `Comp${rotulo}-${Date.now()}-${contador}`;
       const chave = `${base}-Alvo`;
-      await service.adicionarItem("cores", `${base}-Antes`, USUARIO_ID);
-      await service.adicionarItem("cores", chave, USUARIO_ID);
-      await service.adicionarItem("cores", `${base}-Depois`, USUARIO_ID);
+      await service.adicionarItem("cores", `${base}-Antes`);
+      await service.adicionarItem("cores", chave);
+      await service.adicionarItem("cores", `${base}-Depois`);
       return { chave, antes: `${base}-Antes`, depois: `${base}-Depois` };
     }
 
@@ -1024,7 +932,7 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
      * chamado DEPOIS do `$pull` (ver `aposPull`), cria o vínculo na janela.
      */
     async function vinculoPendente(chave: string) {
-      const produto = await produtosService.criar(payloadProduto(`COMP-${chave}`), null);
+      const produto = await produtosService.criar(payloadProduto(`COMP-${chave}`));
       const pausa = novoPonto();
       const original = produtosRepositorio.adicionarVarianteAtomico.bind(produtosRepositorio);
       const espiao = spyOn(produtosRepositorio, "adicionarVarianteAtomico").mockImplementation(async (produtoId, variante) => {
@@ -1032,7 +940,7 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
         await pausa.liberacao.promessa;
         return original(produtoId, variante);
       });
-      const inclusao = produtosService.adicionarVariante(produto.id, { cor: chave }, null);
+      const inclusao = produtosService.adicionarVariante(produto.id, { cor: chave });
       inclusao.catch(() => undefined); // se o teste falhar antes de `gravar()`, a rejeição não fica sem tratamento
       await pausa.chegou.promessa;
       espiao.mockRestore(); // a chamada pendente segue no próprio closure
@@ -1097,7 +1005,7 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
       const remocao = aposPull(vinculo.gravar);
       const restauracao = restauracaoComFalhas(["antes"]);
       try {
-        const erro = await capturarErro(service.removerItem("cores", chave, USUARIO_ID));
+        const erro = await capturarErro(service.removerItem("cores", chave));
         expect(erro).toBeInstanceOf(ApiException);
         expect(erro instanceof ApiException ? erro.getStatus() : null).toBe(400);
         expect(erro).toMatchObject({ code: "VALIDATION_ERROR", message: MENSAGEM_VINCULO_COR, errors: [{ field: "valor", message: MENSAGEM_VINCULO_COR }] });
@@ -1118,7 +1026,7 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
       const restauracao = restauracaoComFalhas(["antes", "antes", "antes"]);
       const logs = silenciarLogs();
       try {
-        const erro = await capturarErro(service.removerItem("cores", chave, USUARIO_ID));
+        const erro = await capturarErro(service.removerItem("cores", chave));
         expect(erro).toBeInstanceOf(Error);
         expect(erro).not.toBeInstanceOf(ApiException); // o filtro global responde 500 INTERNAL_ERROR
         expect(erro instanceof Error ? erro.message : "").toBe(`Falha ao restaurar "${chave}" na lista de cores após a remoção.`);
@@ -1148,7 +1056,7 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
       const remocao = aposPull(vinculo.gravar);
       const restauracao = restauracaoComFalhas(["depois"]);
       try {
-        const erro = await capturarErro(service.removerItem("cores", chave, USUARIO_ID));
+        const erro = await capturarErro(service.removerItem("cores", chave));
         expect(erro).toMatchObject({ code: "VALIDATION_ERROR", message: MENSAGEM_VINCULO_COR });
         expect(restauracao.chamadas()).toBe(2);
         expect(await representacao(chave)).toEqual({ naLista: 1, noEspelho: 1, indice });
@@ -1166,7 +1074,7 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
       const vinculo = await vinculoPendente(chave);
       const remocao = aposPull(vinculo.gravar);
       try {
-        expect(await capturarErro(service.removerItem("cores", chave, USUARIO_ID))).toMatchObject({ message: MENSAGEM_VINCULO_COR });
+        expect(await capturarErro(service.removerItem("cores", chave))).toMatchObject({ message: MENSAGEM_VINCULO_COR });
       } finally {
         vinculo.liberar();
         remocao.mockRestore();
@@ -1203,7 +1111,7 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
       const gravado = `Azul  Céu Comp${Date.now()}-${contador}`; // espaço duplo e acento, como foi cadastrado
       const pedido = gravado.toLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu, "").replace(/\s+/g, " ");
       expect(normalizarCor(pedido)).toBe(normalizarCor(gravado));
-      await service.adicionarItem("cores", gravado, USUARIO_ID);
+      await service.adicionarItem("cores", gravado);
       const listaAntes = (await coresCruas()).lista;
 
       expect(await repositorio.restaurarItemLista("cores", pedido, 0, null)).toBe("ja_presente");
@@ -1241,12 +1149,12 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
         const estado = await lerOriginal(campo);
         if (dentroDaRestauracao && !inclusaoFeita) {
           inclusaoFeita = true;
-          await service.adicionarItem("cores", outraGrafia, USUARIO_ID); // escrita concorrente REAL depois da leitura da restauração
+          await service.adicionarItem("cores", outraGrafia); // escrita concorrente REAL depois da leitura da restauração
         }
         return estado;
       });
       try {
-        const erro = await capturarErro(service.removerItem("cores", chave, USUARIO_ID));
+        const erro = await capturarErro(service.removerItem("cores", chave));
         expect(erro).toMatchObject({ code: "VALIDATION_ERROR", message: MENSAGEM_VINCULO_COR });
         expect(resultados).toEqual(["conflito", "ja_presente"]);
         const final = await representacao(chave);
@@ -1266,7 +1174,7 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
       const vinculo = await vinculoPendente(chave);
       const remocao = aposPull(vinculo.gravar);
       try {
-        await capturarErro(service.removerItem("cores", chave, USUARIO_ID));
+        await capturarErro(service.removerItem("cores", chave));
       } finally {
         vinculo.liberar();
         remocao.mockRestore();
@@ -1288,7 +1196,7 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
       const { chave } = await corComVizinhas("T10");
       const consulta = consultaDeVinculoComFalhas(new Map([[2, falhaDeRede]]));
       try {
-        const resultado = await service.removerItem("cores", chave, USUARIO_ID);
+        const resultado = await service.removerItem("cores", chave);
         expect(resultado.cores).not.toContain(chave);
         expect(consulta.chamadas()).toBe(3); // inicial + rechecagem que falhou + rechecagem repetida
         expect(await representacao(chave)).toEqual({ naLista: 0, noEspelho: 0, indice: -1 });
@@ -1304,7 +1212,7 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
       const consulta = consultaDeVinculoComFalhas(new Map([[2, () => falhaPermanente]]));
       const logs = silenciarLogs();
       try {
-        const erro = await capturarErro(service.removerItem("cores", chave, USUARIO_ID));
+        const erro = await capturarErro(service.removerItem("cores", chave));
         expect(erro).toBe(falhaPermanente); // nunca convertida em "sem vínculo"
         expect(consulta.chamadas()).toBe(2);
         expect(await representacao(chave)).toEqual({ naLista: 1, noEspelho: 1, indice });
@@ -1323,7 +1231,7 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
       const consulta = consultaDeVinculoComFalhas(new Map([[2, falhaDeRede], [3, falhaDeRede], [4, falhaDeRede]]));
       const logs = silenciarLogs();
       try {
-        const erro = await capturarErro(service.removerItem("cores", chave, USUARIO_ID));
+        const erro = await capturarErro(service.removerItem("cores", chave));
         expect(erro).toBeInstanceOf(mongo.MongoNetworkError);
         expect(consulta.chamadas()).toBe(4); // inicial + 3 tentativas da rechecagem
         expect(await representacao(chave)).toEqual({ naLista: 1, noEspelho: 1, indice });
@@ -1355,12 +1263,10 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
         const { chave } = await corComVizinhas("T12a");
         const remocao = remocaoComFalhaAmbigua(true);
         try {
-          const resultado = await service.removerItem("cores", chave, USUARIO_ID);
+          const resultado = await service.removerItem("cores", chave);
           expect(resultado.cores).not.toContain(chave);
           expect(remocao.chamadas()).toBe(1);
           expect(await representacao(chave)).toEqual({ naLista: 0, noEspelho: 0, indice: -1 });
-          const eventos = await connection.collection("eventos_configuracao").countDocuments({ tipo: "configuracao.item_removido", "detalhes.valor": chave });
-          expect(eventos).toBe(1);
         } finally {
           remocao.espiao.mockRestore();
         }
@@ -1372,7 +1278,7 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
         const vinculo = await vinculoPendente(chave);
         const remocao = remocaoComFalhaAmbigua(true, vinculo.gravar);
         try {
-          const erro = await capturarErro(service.removerItem("cores", chave, USUARIO_ID));
+          const erro = await capturarErro(service.removerItem("cores", chave));
           expect(erro).toMatchObject({ code: "VALIDATION_ERROR", message: MENSAGEM_VINCULO_COR });
           expect(remocao.chamadas()).toBe(1);
           expect(await representacao(chave)).toEqual({ naLista: 1, noEspelho: 1, indice });
@@ -1386,7 +1292,7 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
         const { chave } = await corComVizinhas("T12c");
         const remocao = remocaoComFalhaAmbigua(false);
         try {
-          const resultado = await service.removerItem("cores", chave, USUARIO_ID);
+          const resultado = await service.removerItem("cores", chave);
           expect(resultado.cores).not.toContain(chave);
           expect(remocao.chamadas()).toBe(2);
           expect(await representacao(chave)).toEqual({ naLista: 0, noEspelho: 0, indice: -1 });
@@ -1399,16 +1305,16 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
     it("13. contratos preservados: vínculo na checagem inicial (400, nada gravado) e item inexistente (404) com as mensagens de sempre", async () => {
       const { chave } = await corComVizinhas("T13");
       const { indice } = await representacao(chave);
-      const produto = await produtosService.criar(payloadProduto(`COMP-T13-${chave}`), null);
-      await produtosService.adicionarVariante(produto.id, { cor: chave }, null);
+      const produto = await produtosService.criar(payloadProduto(`COMP-T13-${chave}`));
+      await produtosService.adicionarVariante(produto.id, { cor: chave });
 
-      const erroVinculo = await capturarErro(service.removerItem("cores", chave, USUARIO_ID));
+      const erroVinculo = await capturarErro(service.removerItem("cores", chave));
       expect(erroVinculo instanceof ApiException ? erroVinculo.getStatus() : null).toBe(400);
       expect(erroVinculo).toMatchObject({ code: "VALIDATION_ERROR", message: MENSAGEM_VINCULO_COR, errors: [{ field: "valor", message: MENSAGEM_VINCULO_COR }] });
       expect(await representacao(chave)).toEqual({ naLista: 1, noEspelho: 1, indice });
 
       const inexistente = `Inexistente-${chave}`;
-      const erroNaoEncontrado = await capturarErro(service.removerItem("cores", inexistente, USUARIO_ID));
+      const erroNaoEncontrado = await capturarErro(service.removerItem("cores", inexistente));
       expect(erroNaoEncontrado instanceof ApiException ? erroNaoEncontrado.getStatus() : null).toBe(404);
       expect(erroNaoEncontrado).toMatchObject({ code: "NOT_FOUND", message: `"${inexistente}" não existe na lista de cores.`, errors: [] });
     });
@@ -1470,9 +1376,9 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
       contador += 1;
       const base = `Pend${rotulo}-${Date.now()}-${contador}`;
       const chave = `${base}-Alvo`;
-      await service.adicionarItem("cores", `${base}-Antes`, USUARIO_ID);
-      await service.adicionarItem("cores", chave, USUARIO_ID);
-      await service.adicionarItem("cores", `${base}-Depois`, USUARIO_ID);
+      await service.adicionarItem("cores", `${base}-Antes`);
+      await service.adicionarItem("cores", chave);
+      await service.adicionarItem("cores", `${base}-Depois`);
       return { chave, antes: `${base}-Antes`, depois: `${base}-Depois` };
     }
 
@@ -1497,7 +1403,7 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
 
     /** Variante validada (cor cadastrada) e pausada antes da gravação; `gravar()` a grava — usado DEPOIS do `$pull`. */
     async function vinculoPendente(chave: string) {
-      const produto = await produtosService.criar(payloadProduto(`PEND-${chave}`), null);
+      const produto = await produtosService.criar(payloadProduto(`PEND-${chave}`));
       const pausa = novoPonto();
       const original = produtosRepositorio.adicionarVarianteAtomico.bind(produtosRepositorio);
       const espiao = spyOn(produtosRepositorio, "adicionarVarianteAtomico").mockImplementation(async (produtoId, variante) => {
@@ -1505,7 +1411,7 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
         await pausa.liberacao.promessa;
         return original(produtoId, variante);
       });
-      const inclusao = produtosService.adicionarVariante(produto.id, { cor: chave }, null);
+      const inclusao = produtosService.adicionarVariante(produto.id, { cor: chave });
       inclusao.catch(() => undefined);
       await pausa.chegou.promessa;
       espiao.mockRestore();
@@ -1539,7 +1445,7 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
     async function pendenciaInterrompida(chave: string, aposGravar?: () => Promise<void>) {
       const interrupcao = interromperAposRemocao(aposGravar);
       try {
-        const erro = await capturarErro(service.removerItem("cores", chave, USUARIO_ID));
+        const erro = await capturarErro(service.removerItem("cores", chave));
         expect(erro instanceof Error ? erro.message : null).toBe("processo interrompido (simulado)");
       } finally {
         interrupcao.espiao.mockRestore();
@@ -1569,7 +1475,7 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
       expect(await representacao(chave)).toEqual({ naLista: 0, noEspelho: 0, indice: -1 });
 
       const outra = await corComVizinhas("T1b");
-      expect((await service.removerItem("cores", outra.chave, USUARIO_ID)).cores).not.toContain(outra.chave);
+      expect((await service.removerItem("cores", outra.chave)).cores).not.toContain(outra.chave);
       expect(await pendenciasDe(outra.chave)).toEqual([]);
       expect(await representacao(outra.chave)).toEqual({ naLista: 0, noEspelho: 0, indice: -1 });
     });
@@ -1582,7 +1488,7 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
         throw falha;
       });
       try {
-        expect(await capturarErro(service.removerItem("cores", chave, USUARIO_ID))).toBe(falha);
+        expect(await capturarErro(service.removerItem("cores", chave))).toBe(falha);
       } finally {
         espiao.mockRestore();
       }
@@ -1608,7 +1514,7 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
         return existe;
       });
       try {
-        expect((await service.removerItem("cores", chave, USUARIO_ID)).cores).not.toContain(chave);
+        expect((await service.removerItem("cores", chave)).cores).not.toContain(chave);
         expect(chamadas).toBe(1);
         expect(consultas).toEqual([true]);
         expect(await pendenciasDe(chave)).toEqual([]); // encerrada depois da rechecagem sem vínculo
@@ -1720,7 +1626,7 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
       });
       const logs = silenciarLogs();
       try {
-        const erro = await capturarErro(service.removerItem("cores", chave, USUARIO_ID));
+        const erro = await capturarErro(service.removerItem("cores", chave));
         expect(erro).not.toBeInstanceOf(ApiException);
         expect(erro instanceof Error ? erro.message : "").toBe(`Falha ao restaurar "${chave}" na lista de cores após a remoção.`);
         expect(String(logs.erro.mock.calls[0]?.[0])).toContain("a pendência fica no documento para processamento posterior");
@@ -1742,7 +1648,7 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
       const vinculo = await vinculoPendente(chave);
       try {
         const { pendencia } = await pendenciaInterrompida(chave, vinculo.gravar);
-        await service.adicionarItem("cores", chave, USUARIO_ID); // recadastrado manualmente antes do processamento
+        await service.adicionarItem("cores", chave); // recadastrado manualmente antes do processamento
         const posicaoRecadastrada = (await representacao(chave)).indice;
 
         expect(desfechoDe(await service.processarRemocoesPendentes(), pendencia.opId)).toEqual(["restaurada"]);
@@ -1842,7 +1748,7 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
           const estado = await lerOriginal(campo);
           if (dentroDaRestauracao && !alterou) {
             alterou = true;
-            await service.adicionarItem("cores", terceiro, USUARIO_ID); // escrita de terceiros entre a leitura e a escrita
+            await service.adicionarItem("cores", terceiro); // escrita de terceiros entre a leitura e a escrita
           }
           return estado;
         });
@@ -1878,7 +1784,7 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
         throw new Error("processo interrompido (simulado)");
       });
       try {
-        await capturarErro(service.removerItem("cores", chave, USUARIO_ID));
+        await capturarErro(service.removerItem("cores", chave));
       } finally {
         espiao.mockRestore();
         vinculo.liberar();
@@ -1902,7 +1808,7 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
       expect(await documentoCru()).not.toHaveProperty("remocoesPendentes");
 
       const { chave } = await corComVizinhas("T14");
-      expect((await service.removerItem("cores", chave, USUARIO_ID)).cores).not.toContain(chave);
+      expect((await service.removerItem("cores", chave)).cores).not.toContain(chave);
       expect(await representacao(chave)).toEqual({ naLista: 0, noEspelho: 0, indice: -1 });
       expect((await documentoCru())?.remocoesPendentes).toEqual([]); // criado pelo $push e já encerrado
     });
@@ -2056,7 +1962,7 @@ describe("ConfiguracoesService (integração — MongoDB real)", () => {
 
   describe("formas de pagamento fixas (Fase 5.1)", () => {
     it("formasPagamento deixou de ser lista editável: incluir e remover são recusados como lista inválida", async () => {
-      for (const tentativa of [service.adicionarItem("formasPagamento", "Vale-presente", USUARIO_ID), service.removerItem("formasPagamento", "Dinheiro", USUARIO_ID)]) {
+      for (const tentativa of [service.adicionarItem("formasPagamento", "Vale-presente"), service.removerItem("formasPagamento", "Dinheiro")]) {
         const erro = await tentativa.then(
           () => null,
           (e: unknown) => e,

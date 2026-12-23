@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { Type } from "class-transformer";
-import { IsInt, IsMongoId, IsNotEmpty, IsOptional, IsPositive, IsString, MaxLength } from "class-validator";
+import { IsInt, IsMongoId, IsNotEmpty, IsOptional, IsPositive, IsString, MaxLength, ValidateNested } from "class-validator";
+import { CustoAberturaDto } from "../../produtos/dto/custo-abertura.dto.js";
 
 /** Espelha `EntradaEstoqueRequest` (`src/types/estoque.ts`). */
 export class EntradaEstoqueDto {
@@ -38,4 +39,10 @@ export class EntradaEstoqueDto {
   @IsNotEmpty({ message: "idempotencyKey não pode ser vazia quando informada." })
   @MaxLength(120, { message: "Máximo de 120 caracteres." })
   idempotencyKey?: string;
+
+  @ApiPropertyOptional({ type: CustoAberturaDto, description: "Aquisições — custo da abertura (só na 1ª entrada de produto sem aquisição)." })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => CustoAberturaDto)
+  custoAbertura?: CustoAberturaDto;
 }

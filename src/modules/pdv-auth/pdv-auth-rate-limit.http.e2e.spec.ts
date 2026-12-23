@@ -65,9 +65,7 @@ describe("HTTP — PDV Auth: rate limiting de POST /pdv/auth/login (Etapa 24)", 
 
   afterEach(async () => {
     await connection.collection("vendedores").deleteMany({});
-    await connection.collection("eventos_vendedor").deleteMany({});
     await connection.collection("vendedor_refresh_tokens").deleteMany({});
-    await connection.collection("eventos_pdv_auth").deleteMany({});
     await connection.collection<Sequencia>("sequencias").deleteMany({ _id: "vendedor" });
     await app.close();
   });
@@ -76,7 +74,6 @@ describe("HTTP — PDV Auth: rate limiting de POST /pdv/auth/login (Etapa 24)", 
     const vendedoresService = app.get(VendedoresService);
     const vendedor = await vendedoresService.criar(
       { nome: "Vendedora Rate Limit", telefone: telefoneUnico(), ativo: true, senha: "senha123" },
-      null,
     );
     return fetch(`${baseUrl}/api/v1/pdv/auth/login`, {
       method: "POST",
@@ -114,7 +111,7 @@ describe("HTTP — PDV Auth: rate limiting de POST /pdv/auth/login (Etapa 24)", 
     const vendedoresService = app.get(VendedoresService);
     const vendedores = await Promise.all(
       Array.from({ length: PDV_AUTH_LOGIN_THROTTLE_LIMITE + 1 }, () =>
-        vendedoresService.criar({ nome: "Vendedora Rate Limit", telefone: telefoneUnico(), ativo: true, senha: "senha123" }, null),
+        vendedoresService.criar({ nome: "Vendedora Rate Limit", telefone: telefoneUnico(), ativo: true, senha: "senha123" }),
       ),
     );
     const tentar = (codigo: string) =>
@@ -147,7 +144,6 @@ describe("HTTP — PDV Auth: rate limiting de POST /pdv/auth/login (Etapa 24)", 
     const pdvAuthService = app.get(PdvAuthService);
     const vendedor = await vendedoresService.criar(
       { nome: "Vendedora Regressao", telefone: telefoneUnico(), ativo: true, senha: "senha123" },
-      null,
     );
     // Login via service direto (não passa pela rota throttled) — só para
     // obter um token válido e provar que /pdv/auth/me (rota DIFERENTE, seu

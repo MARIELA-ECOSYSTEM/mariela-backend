@@ -1,7 +1,6 @@
 import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Patch, Post, Put, Query, Req, UseGuards } from "@nestjs/common";
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
 import type { Request } from "express";
-import { CurrentUser } from "../../common/decorators/current-user.decorator.js";
 import { Roles } from "../../common/decorators/roles.decorator.js";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard.js";
 import { RolesGuard } from "../../common/guards/roles.guard.js";
@@ -29,8 +28,8 @@ export class CampanhasController {
 
   @Post()
   @ApiOperation({ summary: "Cadastra uma campanha." })
-  async criar(@Body() dto: CriarCampanhaDto, @CurrentUser("sub") usuarioId: string) {
-    return { data: await this.campanhasService.criar(dto, usuarioId) };
+  async criar(@Body() dto: CriarCampanhaDto) {
+    return { data: await this.campanhasService.criar(dto) };
   }
 
   /**
@@ -74,21 +73,21 @@ export class CampanhasController {
 
   @Put(":id")
   @ApiOperation({ summary: "Atualiza os dados da campanha (substituição completa)." })
-  async atualizar(@Param("id") id: string, @Body() dto: AtualizarCampanhaDto, @CurrentUser("sub") usuarioId: string) {
-    return { data: await this.campanhasService.atualizar(id, dto, usuarioId) };
+  async atualizar(@Param("id") id: string, @Body() dto: AtualizarCampanhaDto) {
+    return { data: await this.campanhasService.atualizar(id, dto) };
   }
 
   @Patch(":id/status")
   @ApiOperation({ summary: "Ativa ou inativa a campanha." })
-  async alterarStatus(@Param("id") id: string, @Body() dto: AlterarStatusCampanhaDto, @CurrentUser("sub") usuarioId: string) {
-    return { data: await this.campanhasService.alterarStatus(id, dto, usuarioId) };
+  async alterarStatus(@Param("id") id: string, @Body() dto: AlterarStatusCampanhaDto) {
+    return { data: await this.campanhasService.alterarStatus(id, dto) };
   }
 
   @Delete(":id")
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: "Remove a campanha (soft delete — bloqueado se houver produtos vinculados)." })
-  async excluir(@Param("id") id: string, @CurrentUser("sub") usuarioId: string) {
-    await this.campanhasService.excluir(id, usuarioId);
+  async excluir(@Param("id") id: string) {
+    await this.campanhasService.excluir(id);
     return { data: { id } };
   }
 }

@@ -9,7 +9,6 @@ import { PdvAuthController } from "./pdv-auth.controller.js";
 import { PdvAuthRepository } from "./pdv-auth.repository.js";
 import { PdvAuthService } from "./pdv-auth.service.js";
 import { PdvAuthLoginThrottleService } from "./pdv-auth-login-throttle.service.js";
-import { EventoPdvAuth, EventoPdvAuthSchema } from "./schemas/evento-pdv-auth.schema.js";
 import { VendedorRefreshToken, VendedorRefreshTokenSchema } from "./schemas/vendedor-refresh-token.schema.js";
 
 /**
@@ -47,7 +46,6 @@ const PdvJwtModule = JwtModule.registerAsync({
   imports: [
     MongooseModule.forFeature([
       { name: VendedorRefreshToken.name, schema: VendedorRefreshTokenSchema },
-      { name: EventoPdvAuth.name, schema: EventoPdvAuthSchema },
     ]),
     VendedoresModule,
     PdvJwtModule,

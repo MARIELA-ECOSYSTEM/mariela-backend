@@ -66,8 +66,8 @@ describe("HTTP — limite de requisições de upload de mídia por ADMIN (Fase 2
   const variantePadrao = new Map<string, string>();
   async function novoProduto(): Promise<string> {
     contador += 1;
-    const id = (await produtosService.criar({ nome: `Produto Limite Upload ${contador}`, categoria: "Vestidos", precoCusto: 50, precoVenda: 100, ehNovidade: false }, null)).id;
-    variantePadrao.set(id, String((await produtosService.adicionarVariante(id, { cor: "Azul" }, null))._id));
+    const id = (await produtosService.criar({ nome: `Produto Limite Upload ${contador}`, categoria: "Vestidos", precoVenda: 100, ehNovidade: false })).id;
+    variantePadrao.set(id, String((await produtosService.adicionarVariante(id, { cor: "Azul" }))._id));
     return id;
   }
 
@@ -111,7 +111,7 @@ describe("HTTP — limite de requisições de upload de mídia por ADMIN (Fase 2
     }
     await garantirItemConfiguracao(app.get(ConfiguracoesService), "categorias", "Vestidos");
     await garantirItemConfiguracao(app.get(ConfiguracoesService), "cores", "Azul");
-    const vendedor = await app.get(VendedoresService).criar({ nome: "Vendedora Limite", telefone: `1192${String(sufixo).slice(-6)}`, ativo: true, senha: "senha123" }, null);
+    const vendedor = await app.get(VendedoresService).criar({ nome: "Vendedora Limite", telefone: `1192${String(sufixo).slice(-6)}`, ativo: true, senha: "senha123" });
     tokenPdv = ((await chamar("POST", "/pdv/auth/login", undefined, { codigo: vendedor.codigo, senha: "senha123" })).json["data"] as { accessToken: string }).accessToken;
   });
 
@@ -123,16 +123,12 @@ describe("HTTP — limite de requisições de upload de mídia por ADMIN (Fase 2
 
   afterAll(async () => {
     await connection.collection("produtos").deleteMany({});
-    await connection.collection("eventos_produto").deleteMany({});
     await connection.collection("uploads_midia").deleteMany({});
     await connection.collection("vendedores").deleteMany({});
-    await connection.collection("eventos_vendedor").deleteMany({});
     await connection.collection("vendedor_refresh_tokens").deleteMany({});
-    await connection.collection("eventos_pdv_auth").deleteMany({});
     await connection.collection<Sequencia>("sequencias").deleteMany({ _id: { $in: ["produto", "vendedor", "usuario"] } });
     await connection.collection("usuarios").deleteMany({});
     await connection.collection("refresh_tokens").deleteMany({});
-    await connection.collection("eventos_auth").deleteMany({});
     await app.close();
     for (const [nome, valor] of Object.entries(originais)) {
       if (valor === undefined) delete process.env[nome];

@@ -1,9 +1,8 @@
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { Injectable, Logger, type OnModuleInit } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import { InjectModel } from "@nestjs/mongoose";
 import { JwtService } from "@nestjs/jwt";
-import { mongo, type Model, type Types } from "mongoose";
+import { mongo, type Types } from "mongoose";
 import { ApiException } from "../../common/exceptions/api.exception.js";
 import type { Configuration } from "../../config/configuration.js";
 import type { JwtPayload } from "../../common/types/jwt-payload.interface.js";
@@ -27,7 +26,6 @@ import { paraMilissegundos } from "./duracao.util.js";
 import type { LoginDto } from "./dto/login.dto.js";
 import type { RefreshTokenDto } from "./dto/refresh-token.dto.js";
 import { RefreshTokensRepository } from "./refresh-tokens.repository.js";
-import { EventoAuth, type EventoAuthDocument, type TipoEventoAuth } from "./schemas/evento-auth.schema.js";
 import type { UsuarioDocument } from "./schemas/usuario.schema.js";
 import type { ResultadoAutenticacao, UsuarioPublico } from "./types/usuario-publico.interface.js";
 import { UsuariosRepository } from "./usuarios.repository.js";
@@ -35,6 +33,7 @@ import { LoginThrottleService } from "./login-throttle.service.js";
 import { ProvisionamentoAdminService } from "./provisionamento-admin.service.js";
 import { RedefinicaoSenhaAdminService } from "./redefinicao-senha-admin.service.js";
 import { normalizarEmailAdmin, paraUsuarioPublico, gerarHashDeSenha } from "./usuario-admin.util.js";
+import { registrarEventoSeguranca, type TipoEventoAuth } from "../../common/logger/evento-seguranca.js";
 
 export interface ContextoRequisicao {
   ip: string | null;
@@ -75,7 +74,6 @@ export class AuthService implements OnModuleInit {
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService<Configuration>,
     private readonly loginThrottleService: LoginThrottleService,
-    @InjectModel(EventoAuth.name) private readonly eventoModel: Model<EventoAuthDocument>,
   ) {}
 
   /**
@@ -573,6 +571,10 @@ export class AuthService implements OnModuleInit {
     tipo: TipoEventoAuth,
     contexto: ContextoRequisicao,
   ): Promise<void> {
-    await this.eventoModel.create({ usuarioId, tipo, ip: contexto.ip, userAgent: contexto.userAgent });
+    registrarEventoSeguranca(tipo, {
+      usuarioId,
+      ip: contexto.ip,
+      userAgent: contexto.userAgent,
+    });
   }
 }

@@ -1,6 +1,6 @@
 /**
- * Espelha exatamente `src/types/dashboard.ts` do frontend — o contrato já
- * estava pronto para a API real antes desta etapa; aqui só é implementado.
+ * Aquisições (spec v3, seção 15.1) — Dashboard SIMPLES (página inicial): poucos indicadores de acompanhamento rápido.
+ * As análises completas ficam em Relatórios.
  */
 
 export interface MesReferencia {
@@ -12,136 +12,31 @@ export interface PontoEvolucaoVendas {
   data: string;
   label: string;
   vendas: number;
-  /** @deprecated Ambíguo — mantido por compatibilidade, sempre igual a `faturamentoBruto`. Use `faturamentoBruto`/`faturamentoLiquido`. */
-  faturamento: number;
-  /** Σ valorFinal (Fase 29B.1). */
-  faturamentoBruto: number;
-  /** Σ (valorFinal - valorDevolvido) (Fase 29B.1). */
-  faturamentoLiquido: number;
-}
-
-export interface VendaResumoDashboard {
-  id: string;
-  codigo: string;
-  numero: string;
-  dataVenda: string;
-  clienteId: string | null;
-  clienteNome: string;
-  vendedorId: string;
-  vendedorNome: string;
-  caixaId: string | null;
-  caixaCodigo: string | null;
-  totalItens: number;
-  valorBruto: number;
-  descontoPromocional: number;
-  descontoVenda: number;
-  descontoTotal: number;
-  valorFinal: number;
-  valorPago: number;
-  valorPendente: number;
-  valorDevolvido: number;
-  temPromocao: boolean;
-  temDesconto: boolean;
-  formaPagamento: string;
-
-  /** Fase 5.1 — `true` = texto histórico desconhecido em `formaPagamento` (ver `modules/vendas/formas-pagamento.ts`). */
-
-  status: string;
-}
-
-export interface DashboardVendas {
-  mesReferencia: string;
-  mesLabel: string;
-  mesesDisponiveis: MesReferencia[];
-  vendasHoje: number;
-  /** @deprecated Ambíguo — mantido por compatibilidade, sempre igual a `faturamentoBrutoHoje`. Use `faturamentoBrutoHoje`/`faturamentoLiquidoHoje`. */
-  faturamentoHoje: number;
-  faturamentoBrutoHoje: number;
-  faturamentoLiquidoHoje: number;
-  vendasSemana: number;
-  /** @deprecated Ambíguo — mantido por compatibilidade, sempre igual a `faturamentoBrutoSemana`. Use `faturamentoBrutoSemana`/`faturamentoLiquidoSemana`. */
-  faturamentoSemana: number;
-  faturamentoBrutoSemana: number;
-  faturamentoLiquidoSemana: number;
-  vendasMes: number;
-  /** @deprecated Ambíguo — mantido por compatibilidade, sempre igual a `faturamentoBrutoMes`. Use `faturamentoBrutoMes`/`faturamentoLiquidoMes`. */
-  faturamentoMes: number;
-  faturamentoBrutoMes: number;
-  faturamentoLiquidoMes: number;
-  ticketMedioMes: number;
-  vendasMesAnterior: number;
-  /** @deprecated Ambíguo — mantido por compatibilidade, sempre igual a `faturamentoBrutoMesAnterior`. Use `faturamentoBrutoMesAnterior`/`faturamentoLiquidoMesAnterior`. */
-  faturamentoMesAnterior: number;
-  faturamentoBrutoMesAnterior: number;
-  faturamentoLiquidoMesAnterior: number;
-  crescimentoMensalPercentual: number;
-  evolucao: PontoEvolucaoVendas[];
-  ultimasVendas: VendaResumoDashboard[];
-}
-
-export interface DashboardEstoque {
-  produtosCadastrados: number;
-  variantesCadastradas: number;
-  pecasEmEstoque: number;
-  produtosSemEstoque: number;
-  custoEstoque: number;
-  vendaPotencial: number;
-  lucroPotencial: number;
-  margemMediaPercentual: number;
-  ticketMedioEstoque: number;
-}
-
-export interface PessoaResumo {
-  id: string;
-  nome: string;
-  foto: string | null;
-  detalhe: string;
-  ativo: boolean;
-  criadoEm: string;
-}
-
-export interface DashboardClientes {
-  cadastrados: number;
-  ativos: number;
-  inativos: number;
-  novosNoMes: number;
-  compraramNoMes: number;
-  ticketMedioPorCliente: number;
-  recentes: PessoaResumo[];
-}
-
-export interface DashboardFornecedores {
-  cadastrados: number;
-  ativos: number;
-  inativos: number;
-  recentes: PessoaResumo[];
-}
-
-export interface RankingVendedor {
-  vendedorId: string;
-  nome: string;
-  foto: string | null;
-  vendas: number;
-  /** @deprecated Ambíguo — mantido por compatibilidade, sempre igual a `faturamentoBruto`. Use `faturamentoBruto`/`faturamentoLiquido`. */
-  faturamento: number;
-  faturamentoBruto: number;
-  faturamentoLiquido: number;
-  ticketMedio: number;
-}
-
-export interface DashboardVendedores {
-  cadastrados: number;
-  ativos: number;
-  inativos: number;
-  ranking: RankingVendedor[];
+  /** Σ valorFinal das vendas não canceladas do dia. */
+  receitaBruta: number;
 }
 
 export interface ResumoDashboard {
-  demonstracao: boolean;
-  geradoEm: string;
-  vendas: DashboardVendas;
-  estoque: DashboardEstoque;
-  clientes: DashboardClientes;
-  fornecedores: DashboardFornecedores;
-  vendedores: DashboardVendedores;
+  mesReferencia: string;
+  mesLabel: string;
+  mesesDisponiveis: MesReferencia[];
+  /** Hoje (sempre o dia corrente, independentemente do mês escolhido). */
+  vendasHoje: { quantidade: number; receitaBruta: number };
+  /** Mês de referência. Receita bruta = Σ valorFinal; líquida = depois das devoluções. */
+  mes: {
+    vendas: number;
+    receitaBruta: number;
+    receitaLiquida: number;
+    ticketMedio: number;
+    receitaBrutaMesAnterior: number;
+    /** `null` quando o mês anterior não teve receita. */
+    variacaoPercentual: number | null;
+  };
+  /** Estoque ATUAL: peças e valor a custo, real e estimado sempre separados. */
+  estoque: { pecas: number; valorCustoReal: number; valorCustoEstimado: number; pecasSemCusto: number };
+  /** Aquisições confirmadas no mês de referência. */
+  aquisicoesMes: { quantidade: number; pecas: number; desembolso: number };
+  /** Produtos zerados há 7 dias (aptos à exclusão). */
+  aptosExclusao: number;
+  evolucao: PontoEvolucaoVendas[];
 }

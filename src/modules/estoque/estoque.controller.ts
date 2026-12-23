@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Post, Query, UseGuards } from "@nestjs/common";
+import { Body, Controller, Get, Param, Post, Query, UseGuards } from "@nestjs/common";
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
 import { CurrentUser } from "../../common/decorators/current-user.decorator.js";
 import { Roles } from "../../common/decorators/roles.decorator.js";
@@ -38,6 +38,13 @@ export class EstoqueController {
   @ApiOperation({ summary: "Lista o histórico de movimentações de estoque (paginado, mais recentes primeiro)." })
   async listarMovimentacoes(@Query() query: ListarMovimentacoesQueryDto) {
     return this.estoqueService.listarMovimentacoes(query);
+  }
+
+  /** Aquisições — contadores por variante/tamanho do produto (adquirida, vendida, devolvida, saídas), do ledger. */
+  @Get("produtos/:produtoId/contadores")
+  @ApiOperation({ summary: "Contadores de estoque do produto por variante e tamanho (calculados do histórico)." })
+  async contadores(@Param("produtoId") produtoId: string) {
+    return { data: await this.estoqueService.contadoresDoProduto(produtoId) };
   }
 
   @Post("entrada")

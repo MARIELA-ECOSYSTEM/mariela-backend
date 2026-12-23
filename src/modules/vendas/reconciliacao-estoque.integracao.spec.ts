@@ -20,6 +20,7 @@ import type { VendaDocument } from "./schemas/venda.schema.js";
 import { VendasModule } from "./vendas.module.js";
 import { VendasRepository } from "./vendas.repository.js";
 import { VendasService, type ResultadoCicloReconciliacao } from "./vendas.service.js";
+import { excluirProdutoParaTeste } from "../../test-utils/produtos-teste.util.js";
 
 /**
  * Fase 60.4.3.4.18 — reconciliação PERSISTENTE de estoque em cancelamentos (integração — MongoDB real).
@@ -46,14 +47,10 @@ const CONFIG_TESTE: ReconciliacaoEstoqueConfig = {
 
 const COLECOES_DO_TESTE = [
   "vendas",
-  "eventos_venda",
   "produtos",
-  "eventos_produto",
   "vendedores",
-  "eventos_vendedor",
   "caixas",
   "movimentos_caixa",
-  "eventos_caixa",
   "movimentacoes_estoque",
 ] as const;
 
@@ -110,7 +107,7 @@ async function criarInstancia(config: ReconciliacaoEstoqueConfig = CONFIG_TESTE)
  */
 async function fecharCaixa(inst: Instancia, caixaId: string): Promise<void> {
   const detalhe = await inst.caixas.obterDetalhe(caixaId);
-  await inst.caixas.fechar(caixaId, { valorInformado: detalhe.resumo.dinheiroEsperado }, null);
+  await inst.caixas.fechar(caixaId, { valorInformado: detalhe.resumo.dinheiroEsperado });
 }
 
 /**
@@ -244,8 +241,8 @@ describe("Reconciliação persistente de estoque em cancelamentos (Fase 60.4.3.4
 
   async function criarProdutoComEstoque(inst: Instancia, quantidade: number) {
     contador += 1;
-    const produto = await inst.produtos.criar({ nome: `Produto Reconciliacao ${contador}`, categoria: "Vestidos", precoCusto: 50, precoVenda: 100, ehNovidade: false }, null);
-    const variante = await inst.produtos.adicionarVariante(produto.id, { cor: "Azul" }, null);
+    const produto = await inst.produtos.criar({ nome: `Produto Reconciliacao ${contador}`, categoria: "Vestidos", precoVenda: 100, ehNovidade: false });
+    const variante = await inst.produtos.adicionarVariante(produto.id, { cor: "Azul" });
     const varianteId = String(variante._id);
     const { tamanhoId } = await inst.produtos.ajustarQuantidadeTamanho(produto.id, varianteId, { tamanho: "M", delta: quantidade, exigirExistente: false });
     return { produtoId: produto.id, varianteId, tamanhoId };
@@ -256,8 +253,8 @@ describe("Reconciliação persistente de estoque em cancelamentos (Fase 60.4.3.4
     const produtos = [];
     for (const _ of quantidades) produtos.push(await criarProdutoComEstoque(inst, 5));
     contador += 1;
-    const vendedor = await inst.vendedores.criar({ nome: `Vendedor Reconciliacao ${contador}`, telefone: `1196${String(contador).padStart(6, "0")}`, ativo: true, senha: "senha123" }, null);
-    const caixa = await inst.caixas.abrir({ valorInicial: 1000, observacao: "" }, null);
+    const vendedor = await inst.vendedores.criar({ nome: `Vendedor Reconciliacao ${contador}`, telefone: `1196${String(contador).padStart(6, "0")}`, ativo: true, senha: "senha123" });
+    const caixa = await inst.caixas.abrir({ valorInicial: 1000, observacao: "" });
     const venda = await inst.service.criar(
       {
         vendedorId: vendedor.id,
@@ -388,7 +385,6 @@ describe("Reconciliação persistente de estoque em cancelamentos (Fase 60.4.3.4
     it("recuperação básica: depois de resolvido o problema e vencida a agenda, um ciclo devolve o estoque UMA vez, sem novo evento/caixa", async () => {
       const { venda, produtoId } = await cancelarComFalhaDeRestauracao(p());
       const movimentosCaixaAntes = await p().conexao.collection("movimentos_caixa").countDocuments({ vendaId: venda.id });
-      const eventosAntes = await p().conexao.collection("eventos_venda").countDocuments({ vendaId: venda.id });
 
       await consertarProduto(p().conexao, produtoId);
       await venceAgenda(p().conexao, venda.id);
@@ -399,7 +395,6 @@ describe("Reconciliação persistente de estoque em cancelamentos (Fase 60.4.3.4
       expect(await entradasNoLedger(p().conexao, venda.id)).toBe(1);
       expect(await primeiraLinha(p().conexao, venda.id)).toMatchObject({ restaurado: true, estadoRestauracao: "concluida", tentativas: 2, ultimaFalha: null });
       expect(await p().conexao.collection("movimentos_caixa").countDocuments({ vendaId: venda.id })).toBe(movimentosCaixaAntes);
-      expect(await p().conexao.collection("eventos_venda").countDocuments({ vendaId: venda.id })).toBe(eventosAntes);
       expect((await vendaBruta(p().conexao, venda.id)).cancelamentos).toHaveLength(1);
 
       // Ciclo seguinte: nada mais a fazer.
@@ -449,7 +444,7 @@ describe("Reconciliação persistente de estoque em cancelamentos (Fase 60.4.3.4
 
       // Operador: resolve a causa e solicita a reconciliação (sem repetir o cancelamento, sem chave nova).
       await consertarProduto(p().conexao, produtoId);
-      const reconciliada = await p().service.reconciliarRestauracaoEstoque(venda.id, null);
+      const reconciliada = await p().service.reconciliarRestauracaoEstoque(venda.id);
       expect(resumoSerializado(reconciliada).status).toBe("concluida");
       linha = await primeiraLinha(p().conexao, venda.id);
       expect(linha).toMatchObject({ restaurado: true, estadoRestauracao: "concluida" });
@@ -482,8 +477,8 @@ describe("Reconciliação persistente de estoque em cancelamentos (Fase 60.4.3.4
       await Promise.allSettled([
         p().worker.executarCiclo(),
         outra.worker.executarCiclo(),
-        p().service.reconciliarRestauracaoEstoque(venda.id, null),
-        outra.service.reconciliarRestauracaoEstoque(venda.id, null),
+        p().service.reconciliarRestauracaoEstoque(venda.id),
+        outra.service.reconciliarRestauracaoEstoque(venda.id),
         outra.worker.executarCiclo(),
       ]);
 
@@ -548,7 +543,7 @@ describe("Reconciliação persistente de estoque em cancelamentos (Fase 60.4.3.4
       expect(await entradasNoLedger(p().conexao, cenario.venda.id)).toBe(0);
       expect(await primeiraLinha(p().conexao, cenario.venda.id)).toMatchObject({ restaurado: false, estadoRestauracao: "falha_recuperavel", tentativas: 1 });
 
-      await p().service.reconciliarRestauracaoEstoque(cenario.venda.id, null);
+      await p().service.reconciliarRestauracaoEstoque(cenario.venda.id);
       expect(await saldo(p(), produtoId)).toBe(5);
       expect(await entradasNoLedger(p().conexao, cenario.venda.id)).toBe(1);
     });
@@ -602,7 +597,7 @@ describe("Reconciliação persistente de estoque em cancelamentos (Fase 60.4.3.4
           throw erroCommitAmbiguo();
         }),
       );
-      await p().service.reconciliarRestauracaoEstoque(venda.id, null);
+      await p().service.reconciliarRestauracaoEstoque(venda.id);
       espioes.pop()?.mockRestore();
 
       expect(await saldo(p(), produtoId)).toBe(2); // aplicado UMA vez
@@ -611,7 +606,7 @@ describe("Reconciliação persistente de estoque em cancelamentos (Fase 60.4.3.4
       expect(linha).toMatchObject({ restaurado: true, estadoRestauracao: "concluida", tentativas: 2 }); // CAS da falha não casou
 
       // Uma nova reconciliação lê o estado real e não devolve de novo.
-      await p().service.reconciliarRestauracaoEstoque(venda.id, null);
+      await p().service.reconciliarRestauracaoEstoque(venda.id);
       expect(await saldo(p(), produtoId)).toBe(2);
     });
   });
@@ -673,7 +668,7 @@ describe("Reconciliação persistente de estoque em cancelamentos (Fase 60.4.3.4
       // 1. Worker.
       expect(await p().worker.executarCiclo()).toMatchObject({ tentadas: 0, concluidas: 0 });
       // 2. Repetição do cancelamento com a MESMA chave (replay → reconciliarCancelamento).
-      const caixa = await p().caixas.abrir({ valorInicial: 1000, observacao: "" }, null);
+      const caixa = await p().caixas.abrir({ valorInicial: 1000, observacao: "" });
       try {
         const repetida = await p().service.cancelar(vendaId, { tipo: "integral", motivo: "Repetição", idempotencyKey: chave }, null);
         expect(resumoSerializado(repetida).status).toBe("indeterminado");
@@ -681,7 +676,7 @@ describe("Reconciliação persistente de estoque em cancelamentos (Fase 60.4.3.4
         await fecharCaixa(p(), caixa.id);
       }
       // 3. Reconciliação solicitada pelo operador.
-      const reconciliada = await p().service.reconciliarRestauracaoEstoque(vendaId, null);
+      const reconciliada = await p().service.reconciliarRestauracaoEstoque(vendaId);
       expect(resumoSerializado(reconciliada)).toMatchObject({ status: "indeterminado", indeterminados: 1, concluidos: 0 });
 
       expect(await saldo(p(), produtoId)).toBe(saldoAntes); // nenhuma devolução
@@ -764,7 +759,9 @@ describe("Reconciliação persistente de estoque em cancelamentos (Fase 60.4.3.4
 
   describe("referências de estoque ausentes: requer_intervencao com código específico, nunca concluída sem devolução", () => {
     interface ProdutoBruto {
-      excluidoEm?: Date | null;
+      codProduto?: string;
+      reconstruidoEm?: Date | null;
+      custo?: { unitario: number | null; classificacao: string };
       variantes: { _id: Types.ObjectId; tamanhos: { _id: Types.ObjectId; tamanho: string; quantidade: number }[] }[];
     }
 
@@ -783,7 +780,7 @@ describe("Reconciliação persistente de estoque em cancelamentos (Fase 60.4.3.4
       await consertarProduto(p().conexao, cenario.produtoId);
       expect((await primeiraLinha(p().conexao, cenario.venda.id)).estadoRestauracao).toBe("falha_recuperavel");
       await quebrarReferencia(cenario);
-      const reconciliada = await p().service.reconciliarRestauracaoEstoque(cenario.venda.id, null);
+      const reconciliada = await p().service.reconciliarRestauracaoEstoque(cenario.venda.id);
       const linha = await primeiraLinha(p().conexao, cenario.venda.id);
       return { ...cenario, reconciliada, linha };
     }
@@ -817,20 +814,39 @@ describe("Reconciliação persistente de estoque em cancelamentos (Fase 60.4.3.4
       expect(await entradasNoLedger(p().conexao, venda.id)).toBe(0);
     });
 
-    it("produto excluído → PRODUTO_EXCLUIDO_OU_INEXISTENTE; o saldo do produto excluído não muda", async () => {
+    it("Aquisições (A-2) — produto EXCLUÍDO fisicamente: o cadastro é reconstruído (mesmo _id e código) e a devolução é uma entrada `cancelamento`", async () => {
       const { venda, produtoId, linha } = await reconciliarComReferenciaAusente(async ({ produtoId }) => {
-        await p().produtos.excluir(produtoId, null);
+        await excluirProdutoParaTeste(p().conexao, produtoId);
       });
-      exigirIntervencao(linha, "PRODUTO_EXCLUIDO_OU_INEXISTENTE");
+      expect(linha.restaurado).toBe(true);
+      expect(linha.estadoRestauracao).toBe("concluida");
       const bruto = await produtoBruto(produtoId);
-      expect(bruto.excluidoEm).toBeInstanceOf(Date);
-      expect(bruto.variantes[0]!.tamanhos[0]!.quantidade).toBe(0);
+      const item = (await p().conexao.collection("vendas").findOne({ _id: new Types.ObjectId(venda.id) }))!["itens"][0];
+      expect(bruto.codProduto).toBe(item["codProduto"]);
+      expect(bruto.reconstruidoEm).toBeInstanceOf(Date);
+      expect(String(bruto.variantes[0]!._id)).toBe(item["varianteId"]);
+      expect(String(bruto.variantes[0]!.tamanhos[0]!._id)).toBe(item["tamanhoId"]);
+      expect(bruto.variantes[0]!.tamanhos[0]!.quantidade).toBe(item["quantidade"]);
+      expect(bruto.custo).toMatchObject({ unitario: item["custoUnitario"], classificacao: item["custoClassificacao"] });
+      expect(await entradasNoLedger(p().conexao, venda.id)).toBe(1);
+      const origens = await p().conexao.collection("movimentacoes_estoque").distinct("origem", { produtoId: new Types.ObjectId(produtoId) });
+      expect(origens).not.toContain("abertura");
+      expect(origens).not.toContain("aquisicao");
+    });
+
+    it("produto excluído e venda ANTERIOR às Aquisições (sem tamanhoId no item) → SEM_DADOS_PARA_RECONSTRUIR; nada criado", async () => {
+      const { venda, produtoId, linha } = await reconciliarComReferenciaAusente(async ({ produtoId, venda }) => {
+        await excluirProdutoParaTeste(p().conexao, produtoId);
+        await p().conexao.collection("vendas").updateOne({ _id: new Types.ObjectId(venda.id) }, { $set: { "itens.0.tamanhoId": null } });
+      });
+      exigirIntervencao(linha, "SEM_DADOS_PARA_RECONSTRUIR");
+      expect(await p().conexao.collection("produtos").countDocuments({ _id: new Types.ObjectId(produtoId) })).toBe(0);
       expect(await entradasNoLedger(p().conexao, venda.id)).toBe(0);
     });
 
     it("variante removida → VARIANTE_INEXISTENTE; nenhum ledger", async () => {
       const { venda, produtoId, linha } = await reconciliarComReferenciaAusente(async ({ produtoId, produtos }) => {
-        await p().produtos.removerVariante(produtoId, produtos[0]!.varianteId, null);
+        await p().produtos.removerVariante(produtoId, produtos[0]!.varianteId);
       });
       exigirIntervencao(linha, "VARIANTE_INEXISTENTE");
       expect((await produtoBruto(produtoId)).variantes).toHaveLength(0);
@@ -839,7 +855,7 @@ describe("Reconciliação persistente de estoque em cancelamentos (Fase 60.4.3.4
 
     it("tamanho removido → TAMANHO_INEXISTENTE; o tamanho NÃO é recriado silenciosamente", async () => {
       const { venda, produtoId, linha } = await reconciliarComReferenciaAusente(async ({ produtoId, produtos }) => {
-        await p().produtos.removerTamanho(produtoId, produtos[0]!.varianteId, produtos[0]!.tamanhoId, null);
+        await p().produtos.removerTamanho(produtoId, produtos[0]!.varianteId, produtos[0]!.tamanhoId);
       });
       exigirIntervencao(linha, "TAMANHO_INEXISTENTE");
       expect((await produtoBruto(produtoId)).variantes[0]!.tamanhos).toHaveLength(0);
@@ -848,7 +864,7 @@ describe("Reconciliação persistente de estoque em cancelamentos (Fase 60.4.3.4
 
     it("o worker não repete uma linha em intervenção por referência ausente", async () => {
       const { venda, linha } = await reconciliarComReferenciaAusente(async ({ produtoId, produtos }) => {
-        await p().produtos.removerVariante(produtoId, produtos[0]!.varianteId, null);
+        await p().produtos.removerVariante(produtoId, produtos[0]!.varianteId);
       });
       exigirIntervencao(linha, "VARIANTE_INEXISTENTE");
       await venceAgenda(p().conexao, venda.id); // mesmo com agenda "vencida"
@@ -867,10 +883,9 @@ describe("Reconciliação persistente de estoque em cancelamentos (Fase 60.4.3.4
       const { venda, produtoId, chave } = await cancelarComFalhaDeRestauracao(p());
       const vendedorAntes = await p().conexao.collection("vendedores").findOne({ _id: new Types.ObjectId(venda.vendedorId) });
       const movimentosAntes = await p().conexao.collection("movimentos_caixa").countDocuments({ vendaId: venda.id });
-      const eventosAntes = await p().conexao.collection("eventos_venda").countDocuments({ vendaId: venda.id });
       await consertarProduto(p().conexao, produtoId);
 
-      const caixa = await p().caixas.abrir({ valorInicial: 1000, observacao: "" }, null); // replay exige caixa aberto
+      const caixa = await p().caixas.abrir({ valorInicial: 1000, observacao: "" }); // replay exige caixa aberto
       const repetida = await p().service.cancelar(venda.id, { tipo: "integral", motivo: "Repetição", idempotencyKey: chave }, null);
       await fecharCaixa(p(), caixa.id);
 
@@ -879,14 +894,13 @@ describe("Reconciliação persistente de estoque em cancelamentos (Fase 60.4.3.4
       expect(await entradasNoLedger(p().conexao, venda.id)).toBe(1);
       expect((await vendaBruta(p().conexao, venda.id)).cancelamentos).toHaveLength(1);
       expect(await p().conexao.collection("movimentos_caixa").countDocuments({ vendaId: venda.id })).toBe(movimentosAntes);
-      expect(await p().conexao.collection("eventos_venda").countDocuments({ vendaId: venda.id })).toBe(eventosAntes);
       expect(await p().conexao.collection("vendedores").findOne({ _id: new Types.ObjectId(venda.vendedorId) })).toEqual(vendedorAntes);
     });
 
     it("chave DIFERENTE numa venda já cancelada: rejeitada como antes, sem nenhuma alteração", async () => {
       const { venda, produtoId } = await cancelarComFalhaDeRestauracao(p());
       const antes = await vendaBruta(p().conexao, venda.id);
-      const caixa = await p().caixas.abrir({ valorInicial: 1000, observacao: "" }, null);
+      const caixa = await p().caixas.abrir({ valorInicial: 1000, observacao: "" });
       try {
         await expect(p().service.cancelar(venda.id, { tipo: "integral", motivo: "Outra chave", idempotencyKey: `outra-${Date.now()}` }, null)).rejects.toThrow(
           "Esta venda já está cancelada.",
@@ -1002,7 +1016,7 @@ describe("Reconciliação persistente de estoque em cancelamentos (Fase 60.4.3.4
 
     it("11a. referência AUSENTE pelo worker: `requeremIntervencao` (não recuperável); o ciclo seguinte não a consulta", async () => {
       const { venda, produtoId, produtos } = await pendenciaPronta(p());
-      await p().produtos.removerVariante(produtoId, produtos[0]!.varianteId, null);
+      await p().produtos.removerVariante(produtoId, produtos[0]!.varianteId);
 
       const ciclo = exigirIdentidade(await p().worker.executarCiclo());
       expect(ciclo).toMatchObject({ tentadas: 1, requeremIntervencao: 1, falhasRecuperaveis: 0, falhasNaoRegistradas: 0 });

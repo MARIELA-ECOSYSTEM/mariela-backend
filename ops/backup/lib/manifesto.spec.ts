@@ -4,6 +4,7 @@ import type { Assinatura } from "./janela.js";
 import {
   diagnosticarPoliticaAnterior,
   ID_DIAGNOSTICO_POLITICA_ANTERIOR,
+  INCLUIDAS_POLITICA_ANTERIOR_FASE6,
   MENSAGEM_POLITICA_ANTERIOR_FASE6,
   montarManifesto,
   validarArchiveParaRestore,
@@ -11,7 +12,7 @@ import {
   verificarVersaoDestino,
   type PreBackup,
 } from "./manifesto.js";
-import { BANCO_ORIGEM, COLECOES_BACKUP } from "./politica.js";
+import { BANCO_ORIGEM, COLECOES_BACKUP, COLECOES_EXCLUIDAS } from "./politica.js";
 import { montarArchive } from "./teste-archive.util.js";
 
 /** Fase 60.4.3.4.21.2 — validade do backup é FALHA FECHADA: qualquer validação falha ⇒ INVALIDO. */
@@ -72,7 +73,7 @@ describe("validarBackup / montarManifesto", () => {
     const m = manifesto(validacoes);
     expect(m.estado).toBe("VALIDO_LOCAL");
     expect(m.consistencia).toContain("não é snapshot transacional");
-    expect(m.politica.colecoesExcluidas).toEqual(["refresh_tokens", "vendedor_refresh_tokens", "mensagens_whatsapp", "whatsapp_bloqueios", "whatsapp_janelas"]);
+    expect(m.politica.colecoesExcluidas).toEqual([...COLECOES_EXCLUIDAS]);
   });
 
   it("escrita durante o dump (assinatura depois ≠ antes) → INVALIDO", () => {
@@ -118,8 +119,8 @@ describe("restore: archive × manifesto e versão do destino", () => {
 });
 
 describe("Fase 8 (P3-1) — diagnóstico de archive da política anterior à Fase 6 (só explica; a recusa continua)", () => {
-  const EXTRAS = ["mensagens_whatsapp", "whatsapp_bloqueios"];
-  const ANTIGAS_29 = [...COLECOES_BACKUP, ...EXTRAS].sort();
+  // A lista CONGELADA da política anterior à Fase 6 (as 29), nunca derivada da política atual.
+  const ANTIGAS_29 = [...INCLUIDAS_POLITICA_ANTERIOR_FASE6].sort();
   const archiveDe = (nomes: readonly string[], db = BANCO_ORIGEM) =>
     lerArchive(montarArchive({ colecoes: nomes.map((c) => ({ db, colecao: c, docs: c === "produtos" ? [{ i: 0 }, { i: 1 }] : [] })) }));
   /** Manifesto VALIDO_LOCAL como o gerado pela política anterior: declara as 29 e as contagens de cada uma. */
@@ -133,7 +134,8 @@ describe("Fase 8 (P3-1) — diagnóstico de archive da política anterior à Fas
   it("archive + manifesto de 29: recusa intacta (colecoes_exatas) + mensagem explicativa, também reprovada", () => {
     const v = validarArchiveParaRestore(archiveDe(ANTIGAS_29), manifestoDe(ANTIGAS_29));
     expect(v.every((x) => x.ok)).toBe(false);
-    expect(falhas(v)).toEqual(["archive.colecoes_exatas", ID_DIAGNOSTICO_POLITICA_ANTERIOR].sort());
+    // Aquisições — a política atual tem coleções que o archive antigo não tem: a comparação de contagens também reprova.
+    expect(falhas(v)).toEqual(["archive.colecoes_exatas", "archive.contagens_iguais_manifesto", ID_DIAGNOSTICO_POLITICA_ANTERIOR].sort());
     expect(diag(v)).toEqual([{ id: ID_DIAGNOSTICO_POLITICA_ANTERIOR, ok: false, detalhe: MENSAGEM_POLITICA_ANTERIOR_FASE6 }]);
     expect(MENSAGEM_POLITICA_ANTERIOR_FASE6).toContain("política anterior à Fase 6 (29 coleções)");
     expect(MENSAGEM_POLITICA_ANTERIOR_FASE6).toContain("e33e1af");
@@ -147,9 +149,9 @@ describe("Fase 8 (P3-1) — diagnóstico de archive da política anterior à Fas
     const casos: [string, readonly string[], unknown, string?][] = [
       ["manifesto sem política", ANTIGAS_29, undefined],
       ["manifesto com lista inválida", ANTIGAS_29, [1, 2, 3]],
-      ["manifesto da política atual (27)", ANTIGAS_29, [...COLECOES_BACKUP]],
+      ["manifesto da política atual (17)", ANTIGAS_29, [...COLECOES_BACKUP]],
       ["manifesto de 29 com outro nome no lugar", ANTIGAS_29, [...COLECOES_BACKUP, "mensagens_whatsapp", "outra"]],
-      ["archive com só 1 das históricas", [...COLECOES_BACKUP, "mensagens_whatsapp"], ANTIGAS_29],
+      ["archive com só 1 das históricas", ANTIGAS_29.filter((c) => c !== "whatsapp_bloqueios"), ANTIGAS_29],
       ["archive de 29 + coleção desconhecida", [...ANTIGAS_29, "colecao_nova"], ANTIGAS_29],
       ["archive com coleção funcional faltando", ANTIGAS_29.filter((c) => c !== "vendas"), ANTIGAS_29],
       ["archive com a whatsapp_janelas (excluída também na política anterior)", [...ANTIGAS_29, "whatsapp_janelas"], ANTIGAS_29],

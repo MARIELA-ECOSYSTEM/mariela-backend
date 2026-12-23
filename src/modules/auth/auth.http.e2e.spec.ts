@@ -14,6 +14,16 @@ import { validationExceptionFactory } from "../../common/pipes/validation-except
 import { MONGODB_URI_TESTE } from "../../test-utils/mongo-teste.util.js";
 import { AuthService } from "./auth.service.js";
 import type { Sequencia } from "../sequencias/schemas/sequencia.schema.js";
+import { capturarEventosSeguranca } from "../../test-utils/eventos-seguranca.util.js";
+
+// Aquisições (spec v3, seção 14) — eventos de segurança vão para o log técnico; os testes observam o destino.
+let seg: ReturnType<typeof capturarEventosSeguranca>;
+beforeAll(() => {
+  seg = capturarEventosSeguranca();
+});
+afterAll(() => {
+  seg.restaurar();
+});
 
 /**
  * Diferente de `auth.service.spec.ts` (chama o service diretamente), este
@@ -64,7 +74,6 @@ describe("HTTP — autenticação e proteção de rotas (integração — servid
   afterAll(async () => {
     await connection.collection("usuarios").deleteMany({});
     await connection.collection("refresh_tokens").deleteMany({});
-    await connection.collection("eventos_auth").deleteMany({});
     await connection.collection<Sequencia>("sequencias").deleteMany({ _id: "usuario" });
     await app.close();
   });
@@ -229,7 +238,7 @@ describe("HTTP — autenticação e proteção de rotas (integração — servid
       expect((await entrar(email, "senha-forte-123")).status).toBe(401);
       expect((await entrar(email, "nova-senha-789")).status).toBe(201);
       const usuario = await connection.collection("usuarios").findOne({ email });
-      const eventos = await connection.collection("eventos_auth").find({ usuarioId: usuario!["_id"], tipo: "ADMIN_PASSWORD_CHANGED" }).toArray();
+      const eventos = seg.de(usuario!["_id"], "ADMIN_PASSWORD_CHANGED");
       expect(eventos).toHaveLength(1);
       const texto = JSON.stringify(eventos);
       for (const proibido of ["senha-forte-123", "nova-senha-789", "senhaHash", primeira.refreshToken]) expect(texto).not.toContain(proibido);

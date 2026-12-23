@@ -14,6 +14,16 @@ import { PdvAuthModule } from "./pdv-auth.module.js";
 import { PdvAuthRepository } from "./pdv-auth.repository.js";
 import { PdvAuthService } from "./pdv-auth.service.js";
 import type { Sequencia } from "../sequencias/schemas/sequencia.schema.js";
+import { capturarEventosSeguranca } from "../../test-utils/eventos-seguranca.util.js";
+
+// Aquisições (spec v3, seção 14) — eventos de segurança vão para o log técnico; os testes observam o destino.
+let seg: ReturnType<typeof capturarEventosSeguranca>;
+beforeAll(() => {
+  seg = capturarEventosSeguranca();
+});
+afterAll(() => {
+  seg.restaurar();
+});
 
 let contador = 0;
 function sufixo(): string {
@@ -56,9 +66,7 @@ describe("PdvAuthService (integração — MongoDB real)", () => {
 
   afterAll(async () => {
     await connection.collection("vendedores").deleteMany({});
-    await connection.collection("eventos_vendedor").deleteMany({});
     await connection.collection("vendedor_refresh_tokens").deleteMany({});
-    await connection.collection("eventos_pdv_auth").deleteMany({});
     await connection.collection<Sequencia>("sequencias").deleteMany({ _id: { $in: ["vendedor"] } });
     await moduleRef.close();
   });
@@ -74,7 +82,7 @@ describe("PdvAuthService (integração — MongoDB real)", () => {
       senha: "senha123",
       ...overrides,
     };
-    return vendedoresService.criar(dto, null);
+    return vendedoresService.criar(dto);
   }
 
   describe("login", () => {
@@ -117,7 +125,7 @@ describe("PdvAuthService (integração — MongoDB real)", () => {
 
     it("vendedor excluído é rejeitado", async () => {
       const vendedor = await criarVendedor();
-      await vendedoresService.excluir(vendedor.id, null);
+      await vendedoresService.excluir(vendedor.id);
       await expect(service.login({ codigo: vendedor.codigo, senha: "senha123" }, CONTEXTO)).rejects.toThrow(ApiException);
     });
 
@@ -224,7 +232,7 @@ describe("PdvAuthService (integração — MongoDB real)", () => {
       const vendedor = await criarVendedor();
       const login = await service.login({ codigo: vendedor.codigo, senha: "senha123" }, CONTEXTO);
 
-      await vendedoresService.alterarStatus(vendedor.id, { ativo: false }, null);
+      await vendedoresService.alterarStatus(vendedor.id, { ativo: false });
 
       await expect(service.refresh({ refreshToken: login.refreshToken }, CONTEXTO)).rejects.toThrow(ApiException);
     });
@@ -236,7 +244,7 @@ describe("PdvAuthService (integração — MongoDB real)", () => {
       const loginAntigo = await service.login({ codigo: vendedor.codigo, senha: "senha123" }, CONTEXTO);
 
       // Redefinição de senha, feita pelo Backoffice (mesmo mecanismo de `VendedoresController`).
-      await vendedoresService.redefinirSenha(vendedor.id, { senha: "senhaNovaPosReset" }, "admin-teste");
+      await vendedoresService.redefinirSenha(vendedor.id, { senha: "senhaNovaPosReset" });
 
       // 1) A senha antiga deixa de funcionar.
       await expect(service.login({ codigo: vendedor.codigo, senha: "senha123" }, CONTEXTO)).rejects.toThrow(
@@ -260,7 +268,7 @@ describe("PdvAuthService (integração — MongoDB real)", () => {
       expect(renovado.accessToken).toBeTruthy();
     });
 
-    it("edição (PUT) COM senha nova revoga as sessões PDV anteriores e registra vendedor.senha_redefinida sem a senha nem o hash", async () => {
+    it("edição (PUT) COM senha nova revoga as sessões PDV anteriores", async () => {
       const vendedor = await criarVendedor();
       const loginAntigo = await service.login({ codigo: vendedor.codigo, senha: "senha123" }, CONTEXTO);
       const outraSessao = await service.login({ codigo: vendedor.codigo, senha: "senha123" }, CONTEXTO);
@@ -268,7 +276,6 @@ describe("PdvAuthService (integração — MongoDB real)", () => {
       await vendedoresService.atualizar(
         vendedor.id,
         { nome: vendedor.nome, telefone: vendedor.telefone, ativo: true, senha: "senhaNovaPeloPut" },
-        "admin-teste",
       );
 
       // Nenhuma sessão anterior continua válida no banco; nenhuma delas renova.
@@ -278,29 +285,16 @@ describe("PdvAuthService (integração — MongoDB real)", () => {
       // A senha antiga deixa de funcionar; a nova funciona.
       await expect(service.login({ codigo: vendedor.codigo, senha: "senha123" }, CONTEXTO)).rejects.toThrow(ApiException);
       expect((await service.login({ codigo: vendedor.codigo, senha: "senhaNovaPeloPut" }, CONTEXTO)).vendedor.id).toBe(vendedor.id);
-
-      const eventos = await connection
-        .collection("eventos_vendedor")
-        .find({ vendedorId: new Types.ObjectId(vendedor.id), tipo: { $in: ["vendedor.atualizado", "vendedor.senha_redefinida"] } })
-        .toArray();
-      expect(eventos.map((evento) => evento["tipo"]).sort()).toEqual(["vendedor.atualizado", "vendedor.senha_redefinida"]);
-      const serializado = JSON.stringify(eventos);
-      expect(serializado).not.toContain("senhaNovaPeloPut");
-      expect(serializado).not.toContain("argon2");
-      // Mesmo formato do evento de `redefinirSenha` (PATCH): só quem fez, sem detalhes.
-      expect(eventos.find((evento) => evento["tipo"] === "vendedor.senha_redefinida")).toMatchObject({ usuarioId: "admin-teste" });
-      expect(eventos.find((evento) => evento["tipo"] === "vendedor.senha_redefinida")?.["detalhes"] ?? {}).toEqual({});
     });
 
     it("edição (PUT) SEM senha não revoga sessões nem registra redefinição de senha; a senha atual continua valendo", async () => {
       const vendedor = await criarVendedor();
       const login = await service.login({ codigo: vendedor.codigo, senha: "senha123" }, CONTEXTO);
 
-      await vendedoresService.atualizar(vendedor.id, { nome: `${vendedor.nome} Editado`, telefone: vendedor.telefone, ativo: true }, "admin-teste");
+      await vendedoresService.atualizar(vendedor.id, { nome: `${vendedor.nome} Editado`, telefone: vendedor.telefone, ativo: true });
 
       const renovado = await service.refresh({ refreshToken: login.refreshToken }, CONTEXTO);
       expect(renovado.accessToken).toBeTruthy();
-      expect(await connection.collection("eventos_vendedor").countDocuments({ vendedorId: new Types.ObjectId(vendedor.id), tipo: "vendedor.senha_redefinida" })).toBe(0);
       expect((await service.login({ codigo: vendedor.codigo, senha: "senha123" }, CONTEXTO)).vendedor.id).toBe(vendedor.id);
     });
   });
@@ -328,8 +322,8 @@ describe("PdvAuthService (integração — MongoDB real)", () => {
       const login = await service.login({ codigo: vendedor.codigo, senha: "senha123" }, CONTEXTO);
       await service.refresh({ refreshToken: login.refreshToken }, CONTEXTO);
 
-      const eventos = await connection.collection("eventos_pdv_auth").find({}).toArray();
-      const bruto = JSON.stringify(eventos);
+      const bruto = JSON.stringify(seg.capturados);
+      expect(seg.capturados.map((c) => c.tipo)).toEqual(expect.arrayContaining(["pdv.login_sucesso", "pdv.refresh"]));
       expect(bruto).not.toContain("senha123");
       expect(bruto).not.toContain(login.accessToken);
       expect(bruto).not.toContain(login.refreshToken);

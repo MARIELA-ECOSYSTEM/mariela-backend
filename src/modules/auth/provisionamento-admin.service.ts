@@ -1,14 +1,12 @@
 import { Injectable } from "@nestjs/common";
-import { InjectModel } from "@nestjs/mongoose";
-import type { Model } from "mongoose";
 import { SequenciasService } from "../sequencias/sequencias.service.js";
 import { CHAVE_SEQUENCIA_USUARIO, DIGITOS_CODIGO_USUARIO, PREFIXO_CODIGO_USUARIO } from "./auth.constants.js";
-import { EventoAuth, type EventoAuthDocument } from "./schemas/evento-auth.schema.js";
 import type { UsuarioPublico } from "./types/usuario-publico.interface.js";
 import { gerarHashDeSenha, normalizarEmailAdmin, paraUsuarioPublico } from "./usuario-admin.util.js";
 import { UsuariosRepository } from "./usuarios.repository.js";
+import { registrarEventoSeguranca } from "../../common/logger/evento-seguranca.js";
 
-/** Valor de `EventoAuth.origem` do evento `ADMIN_CREATED`. */
+/** Valor de `origem` da linha de segurança `ADMIN_CREATED` (log técnico). */
 export const ORIGEM_SEED_ADMIN = "comando:seed:admin";
 
 export type AvaliacaoProvisionamento =
@@ -36,7 +34,7 @@ export class FalhaAuditoriaCriacaoAdmin extends Error {
  * `AppModule`. Regra inalterada: e-mail normalizado, idempotente por e-mail (já existe → `criado: false`, nada
  * alterado), código `USR-####` da sequência `usuario`, hash Argon2id, `role: "ADMIN"`, `ativo: true`.
  *
- * Fase de segurança do ciclo de usuários — cada criação efetiva grava `ADMIN_CREATED` em `eventos_auth` (id do
+ * Fase de segurança do ciclo de usuários — cada criação efetiva registra `ADMIN_CREATED` no log técnico de segurança (id do
  * usuário, origem e executor opcional; nunca senha, hash ou token). A repetição idempotente não grava nada.
  */
 @Injectable()
@@ -44,7 +42,6 @@ export class ProvisionamentoAdminService {
   constructor(
     private readonly usuariosRepository: UsuariosRepository,
     private readonly sequenciasService: SequenciasService,
-    @InjectModel(EventoAuth.name) private readonly eventoModel: Model<EventoAuthDocument>,
   ) {}
 
   /** Somente leitura (dry-run): o usuário já existe? Se não, qual seria (previsão) o próximo código. */
@@ -79,9 +76,8 @@ export class ProvisionamentoAdminService {
     });
     const publico = paraUsuarioPublico(usuario);
     try {
-      await this.eventoModel.create({
+      registrarEventoSeguranca("ADMIN_CREATED", {
         usuarioId: usuario._id,
-        tipo: "ADMIN_CREATED",
         ip: null,
         userAgent: null,
         origem: ORIGEM_SEED_ADMIN,

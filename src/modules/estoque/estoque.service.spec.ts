@@ -63,7 +63,6 @@ describe("EstoqueService (integração — MongoDB real)", () => {
 
   afterAll(async () => {
     await connection.collection("produtos").deleteMany({});
-    await connection.collection("eventos_produto").deleteMany({});
     await connection.collection("movimentacoes_estoque").deleteMany({});
     await connection.collection<Sequencia>("sequencias").deleteMany({ _id: { $in: ["produto"] } });
     await moduleRef.close();
@@ -74,18 +73,18 @@ describe("EstoqueService (integração — MongoDB real)", () => {
     const dto: CriarProdutoDto = {
       nome: `Produto Estoque ${s}`,
       categoria: "Vestidos",
-      precoCusto: 50,
+      
       precoVenda: 150,
       ehNovidade: false,
       ...extra,
     };
-    return produtosService.criar(dto, null);
+    return produtosService.criar(dto);
   }
 
   /** Produto com uma variante e um tamanho já cadastrado (quantidade inicial informada). */
   async function criarProdutoComTamanho(quantidadeInicial: number) {
     const produto = await criarProduto();
-    const variante = await produtosService.adicionarVariante(produto.id, { cor: "Preto" }, null);
+    const variante = await produtosService.adicionarVariante(produto.id, { cor: "Preto" });
     const varianteAtualizada = await produtosService.adicionarTamanho(
       produto.id,
       String(variante._id),
@@ -105,7 +104,7 @@ describe("EstoqueService (integração — MongoDB real)", () => {
   async function movimentacoesDoProduto(produtoId: string) {
     return connection
       .collection("movimentacoes_estoque")
-      .find({ produtoId: new Types.ObjectId(produtoId), origem: { $ne: "cadastro" } })
+      .find({ produtoId: new Types.ObjectId(produtoId), origem: { $nin: ["cadastro", "abertura"] } })
       .toArray();
   }
 
@@ -124,7 +123,7 @@ describe("EstoqueService (integração — MongoDB real)", () => {
 
     it("cria um tamanho novo na variante quando `tamanho` (nome) é informado em vez de `tamanhoId`, desde que já esteja cadastrado nas configurações", async () => {
       const produto = await criarProduto();
-      const variante = await produtosService.adicionarVariante(produto.id, { cor: "Azul" }, null);
+      const variante = await produtosService.adicionarVariante(produto.id, { cor: "Azul" });
       const dto: EntradaEstoqueDto = { produtoId: produto.id, varianteId: String(variante._id), tamanho: "G", quantidade: 4 };
 
       const atualizado = await service.entrada(dto, null);
@@ -139,7 +138,7 @@ describe("EstoqueService (integração — MongoDB real)", () => {
     // estoque não deve criar um novo tamanho fora da lista central").
     it("rejeita criar um tamanho novo via entrada de estoque quando ele não está cadastrado nas configurações", async () => {
       const produto = await criarProduto();
-      const variante = await produtosService.adicionarVariante(produto.id, { cor: "Azul" }, null);
+      const variante = await produtosService.adicionarVariante(produto.id, { cor: "Azul" });
       const tamanhoInexistente = `GGG-${Date.now()}`;
       const dto: EntradaEstoqueDto = {
         produtoId: produto.id,
@@ -253,7 +252,7 @@ describe("EstoqueService (integração — MongoDB real)", () => {
   describe("erros", () => {
     it("produto inexistente: NOT_FOUND", async () => {
       const produto = await criarProduto();
-      const variante = await produtosService.adicionarVariante(produto.id, { cor: "Vermelho" }, null);
+      const variante = await produtosService.adicionarVariante(produto.id, { cor: "Vermelho" });
       await expect(
         service.entrada({ produtoId: "65f1a2b3c4d5e6f7a8b9c0d1", varianteId: String(variante._id), tamanho: "M", quantidade: 1 }, null),
       ).rejects.toThrow(ApiException);
@@ -268,7 +267,7 @@ describe("EstoqueService (integração — MongoDB real)", () => {
 
     it("tamanho inexistente na saída (exigirExistente): NOT_FOUND", async () => {
       const produto = await criarProduto();
-      const variante = await produtosService.adicionarVariante(produto.id, { cor: "Amarelo" }, null);
+      const variante = await produtosService.adicionarVariante(produto.id, { cor: "Amarelo" });
       await expect(
         service.saida(
           { produtoId: produto.id, varianteId: String(variante._id), tamanhoId: "65f1a2b3c4d5e6f7a8b9c0d1", quantidade: 1, motivo: "Teste" },
@@ -283,7 +282,7 @@ describe("EstoqueService (integração — MongoDB real)", () => {
     // Coleções/Campanhas) — sem teste dedicado até esta etapa.
     it("entrada sem tamanhoId E sem tamanho (nome): rejeitada com VALIDATION_ERROR, nunca cria um tamanho vazio", async () => {
       const produto = await criarProduto();
-      const variante = await produtosService.adicionarVariante(produto.id, { cor: "Rosa" }, null);
+      const variante = await produtosService.adicionarVariante(produto.id, { cor: "Rosa" });
       await expect(
         service.entrada({ produtoId: produto.id, varianteId: String(variante._id), quantidade: 1 } as EntradaEstoqueDto, null),
       ).rejects.toThrow(ApiException);
@@ -347,7 +346,7 @@ describe("EstoqueService (integração — MongoDB real)", () => {
 
     it("Fase 7 — sem imagens na galeria: foto null e fotos vazias (o vídeo do produto não conta)", async () => {
       const produto = await criarProduto();
-      await produtosService.adicionarVariante(produto.id, { cor: "Azul" }, null);
+      await produtosService.adicionarVariante(produto.id, { cor: "Azul" });
       await inserirMidiaDiretamente(connection, produto.id, { tipo: "video", ordem: 0 });
       const item = (await service.listar({ busca: produto.codProduto })).find((registro) => registro.produtoId === produto.id)!;
       expect(item.foto).toBeNull();
@@ -356,8 +355,8 @@ describe("EstoqueService (integração — MongoDB real)", () => {
 
     it("Fase 7 — foto é a capa (principal da 1ª variante com imagens) e fotos são todas, variante a variante, principal primeiro", async () => {
       const produto = await criarProduto();
-      const azul = String((await produtosService.adicionarVariante(produto.id, { cor: "Azul" }, null))._id);
-      const rosa = String((await produtosService.adicionarVariante(produto.id, { cor: "Rosa" }, null))._id);
+      const azul = String((await produtosService.adicionarVariante(produto.id, { cor: "Azul" }))._id);
+      const rosa = String((await produtosService.adicionarVariante(produto.id, { cor: "Rosa" }))._id);
       await inserirMidiaDiretamente(connection, produto.id, { ordem: 1, varianteId: rosa, url: "https://midia.exemplo.com/r2.jpg" });
       const r1 = await inserirMidiaDiretamente(connection, produto.id, { ordem: 0, varianteId: rosa, url: "https://midia.exemplo.com/r1.jpg" });
       await inserirMidiaDiretamente(connection, produto.id, { ordem: 0, varianteId: azul, url: "https://midia.exemplo.com/a1.jpg" });

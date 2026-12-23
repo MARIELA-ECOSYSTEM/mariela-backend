@@ -40,7 +40,7 @@ function payloadProduto(sufixo: string, extra: Partial<CriarProdutoDto> = {}): C
   return {
     nome: `Produto Teste ${sufixo}`,
     categoria: "Vestidos",
-    precoCusto: 50,
+    
     precoVenda: 100,
     ehNovidade: false,
     ...extra,
@@ -87,13 +87,12 @@ describe("FornecedoresService (integração — MongoDB real)", () => {
     await connection.collection("fornecedores").deleteMany({});
     await connection.collection("produtos").deleteMany({});
     await connection.collection<Sequencia>("sequencias").deleteMany({ _id: { $in: ["fornecedor", "produto"] } });
-    await connection.collection("eventos_fornecedor").deleteMany({});
     await moduleRef.close();
   });
 
   describe("criação e código", () => {
     it("cria um fornecedor com código sequencial gerado pelo backend e agregados zerados", async () => {
-      const fornecedor = await service.criar(payloadFornecedor("A"), null);
+      const fornecedor = await service.criar(payloadFornecedor("A"));
       expect(fornecedor.codigo).toMatch(/^FOR-\d{4}$/);
       expect(fornecedor.produtosVinculados).toBe(0);
       expect(fornecedor.valorEmCusto).toBe(0);
@@ -101,15 +100,15 @@ describe("FornecedoresService (integração — MongoDB real)", () => {
     });
 
     it("gera códigos distintos e sequenciais para fornecedores sucessivos", async () => {
-      const primeiro = await service.criar(payloadFornecedor("B1"), null);
-      const segundo = await service.criar(payloadFornecedor("B2"), null);
+      const primeiro = await service.criar(payloadFornecedor("B1"));
+      const segundo = await service.criar(payloadFornecedor("B2"));
       const seqPrimeiro = Number(primeiro.codigo.split("-")[1]);
       const seqSegundo = Number(segundo.codigo.split("-")[1]);
       expect(seqSegundo).toBe(seqPrimeiro + 1);
     });
 
     it("aceita fornecedor sem telefone, contato, email, cnpj e instagram", async () => {
-      const fornecedor = await service.criar(payloadFornecedor("C"), null);
+      const fornecedor = await service.criar(payloadFornecedor("C"));
       expect(fornecedor.telefone).toBe("");
       expect(fornecedor.contato).toBe("");
       expect(fornecedor.email).toBe("");
@@ -117,26 +116,19 @@ describe("FornecedoresService (integração — MongoDB real)", () => {
     });
 
     it("colapsa endereço 100% vazio para null", async () => {
-      const fornecedor = await service.criar(payloadFornecedor("D", { endereco: {} }), null);
+      const fornecedor = await service.criar(payloadFornecedor("D", { endereco: {} }));
       expect(fornecedor.endereco).toBeNull();
     });
 
     it("preserva endereço parcialmente preenchido", async () => {
-      const fornecedor = await service.criar(payloadFornecedor("E", { endereco: { cidade: "Recife", estado: "pe" } }), null);
+      const fornecedor = await service.criar(payloadFornecedor("E", { endereco: { cidade: "Recife", estado: "pe" } }));
       expect(fornecedor.endereco?.cidade).toBe("Recife");
       expect(fornecedor.endereco?.estado).toBe("PE");
     });
 
-    it("registra o evento fornecedor.criado com o usuário autenticado", async () => {
-      const fornecedor = await service.criar(payloadFornecedor("F"), "usuario-teste-1");
-      const eventos = await connection.collection("eventos_fornecedor").find({ tipo: "fornecedor.criado" }).toArray();
-      expect(
-        eventos.some((item) => String(item["fornecedorId"]) === fornecedor.id && item["usuarioId"] === "usuario-teste-1"),
-      ).toBe(true);
-    });
 
     it("nunca repete nem pula código sob criações concorrentes", async () => {
-      const chamadas = Array.from({ length: 15 }, (_, indice) => service.criar(payloadFornecedor(`CONC-${indice}`), null));
+      const chamadas = Array.from({ length: 15 }, (_, indice) => service.criar(payloadFornecedor(`CONC-${indice}`)));
       const fornecedores = await Promise.all(chamadas);
       const codigos = new Set(fornecedores.map((fornecedor) => fornecedor.codigo));
       expect(codigos.size).toBe(15);
@@ -145,29 +137,29 @@ describe("FornecedoresService (integração — MongoDB real)", () => {
 
   describe("duplicidade de telefone", () => {
     it("permite múltiplos fornecedores sem telefone", async () => {
-      const a = await service.criar(payloadFornecedor("G1"), null);
-      const b = await service.criar(payloadFornecedor("G2"), null);
+      const a = await service.criar(payloadFornecedor("G1"));
+      const b = await service.criar(payloadFornecedor("G2"));
       expect(a.telefone).toBe("");
       expect(b.telefone).toBe("");
     });
 
     it("rejeita cadastrar duas vezes o mesmo telefone", async () => {
       const telefone = telefoneUnico();
-      await service.criar(payloadFornecedor("H1", { telefone }), null);
-      await expect(service.criar(payloadFornecedor("H2", { telefone }), null)).rejects.toThrow(ApiException);
+      await service.criar(payloadFornecedor("H1", { telefone }));
+      await expect(service.criar(payloadFornecedor("H2", { telefone }))).rejects.toThrow(ApiException);
     });
 
     it("permite manter o próprio telefone ao atualizar", async () => {
       const telefone = telefoneUnico();
-      const fornecedor = await service.criar(payloadFornecedor("I", { telefone }), null);
-      const atualizado = await service.atualizar(fornecedor.id, payloadFornecedor("I", { telefone }), null);
+      const fornecedor = await service.criar(payloadFornecedor("I", { telefone }));
+      const atualizado = await service.atualizar(fornecedor.id, payloadFornecedor("I", { telefone }));
       expect(atualizado.telefone).toBe(telefone);
     });
   });
 
   describe("busca, listagem e paginação", () => {
     it("busca um fornecedor pelo id", async () => {
-      const criado = await service.criar(payloadFornecedor("J"), null);
+      const criado = await service.criar(payloadFornecedor("J"));
       const encontrado = await service.obterPorId(criado.id);
       expect(encontrado.codigo).toBe(criado.codigo);
     });
@@ -179,7 +171,7 @@ describe("FornecedoresService (integração — MongoDB real)", () => {
     it("busca por nome, contato, telefone e cnpj", async () => {
       const prefixo = `Busca${Date.now()}`;
       const telefone = telefoneUnico();
-      await service.criar(payloadFornecedor("K", { nome: prefixo, telefone, cnpj: "11.222.333/0001-44" }), null);
+      await service.criar(payloadFornecedor("K", { nome: prefixo, telefone, cnpj: "11.222.333/0001-44" }));
 
       const porNome = await service.listar(queryPadrao({ busca: prefixo }));
       const porTelefone = await service.listar(queryPadrao({ busca: telefone }));
@@ -192,7 +184,7 @@ describe("FornecedoresService (integração — MongoDB real)", () => {
     it("pagina corretamente quando há mais registros que o limite", async () => {
       const prefixo = `Pag${Date.now()}`;
       await Promise.all(
-        Array.from({ length: 5 }, (_, indice) => service.criar(payloadFornecedor(`${prefixo}-${indice}`, { nome: `${prefixo} ${indice}` }), null)),
+        Array.from({ length: 5 }, (_, indice) => service.criar(payloadFornecedor(`${prefixo}-${indice}`, { nome: `${prefixo} ${indice}` }))),
       );
       const primeiraPagina = await service.listar(queryPadrao({ busca: prefixo, limit: 2, page: 1 }));
       const segundaPagina = await service.listar(queryPadrao({ busca: prefixo, limit: 2, page: 2 }));
@@ -205,8 +197,8 @@ describe("FornecedoresService (integração — MongoDB real)", () => {
 
     it("ordena por nome (asc/desc)", async () => {
       const prefixo = `Ord${Date.now()}`;
-      await service.criar(payloadFornecedor("Z", { nome: `${prefixo} Zulu` }), null);
-      await service.criar(payloadFornecedor("A", { nome: `${prefixo} Alfa` }), null);
+      await service.criar(payloadFornecedor("Z", { nome: `${prefixo} Zulu` }));
+      await service.criar(payloadFornecedor("A", { nome: `${prefixo} Alfa` }));
       const asc = await service.listar(queryPadrao({ busca: prefixo, ordenarPor: "nome", ordem: "asc" }));
       const desc = await service.listar(queryPadrao({ busca: prefixo, ordenarPor: "nome", ordem: "desc" }));
       expect(asc.data[0]?.nome).toContain("Alfa");
@@ -216,28 +208,29 @@ describe("FornecedoresService (integração — MongoDB real)", () => {
 
   describe("agregados comerciais (calculados a partir de Produtos)", () => {
     it("produtosVinculados/valorEmCusto/ultimaEntrada refletem os produtos ATIVOS vinculados", async () => {
-      const fornecedor = await service.criar(payloadFornecedor("AGG"), null);
-      await produtosService.criar(payloadProduto("AGG-1", { fornecedorId: fornecedor.id, precoCusto: 10 }), null);
-      const produto2 = await produtosService.criar(payloadProduto("AGG-2", { fornecedorId: fornecedor.id, precoCusto: 20 }), null);
+      const fornecedor = await service.criar(payloadFornecedor("AGG"));
+      await produtosService.criar(payloadProduto("AGG-1", { fornecedorId: fornecedor.id}));
+      const produto2 = await produtosService.criar(payloadProduto("AGG-2", { fornecedorId: fornecedor.id}));
       // produto de outro fornecedor não deve contar
-      await produtosService.criar(payloadProduto("AGG-3"), null);
+      await produtosService.criar(payloadProduto("AGG-3"));
 
-      await produtosService.adicionarVariante(produto2.id, { cor: "Preto" }, null);
+      await produtosService.adicionarVariante(produto2.id, { cor: "Preto" });
       const variante = (await produtosService.obterPorId(produto2.id)).variantes[0]!;
       await produtosService.adicionarTamanho(produto2.id, String(variante._id), { tamanho: "M", quantidade: 3 }, null);
 
       const atualizado = await service.obterPorId(fornecedor.id);
       expect(atualizado.produtosVinculados).toBe(2);
-      // produto1: 10*0 + produto2: 20*3 = 60
-      expect(atualizado.valorEmCusto).toBe(60);
+      // Aquisições — produto2 é estoque de abertura: custo estimado (preço ÷ 2,4) × 3 peças; produto1 sem estoque.
+      const custoEstimado = (await produtosService.obterPorId(produto2.id)).custo.unitario!;
+      expect(atualizado.valorEmCusto).toBe(Math.round(custoEstimado * 3 * 100) / 100);
       expect(atualizado.ultimaEntrada).not.toBeNull();
     });
 
     it("filtro produtos=sem só retorna fornecedores sem produtos vinculados", async () => {
       const prefixo = `Filtro${Date.now()}`;
-      const comProduto = await service.criar(payloadFornecedor("FP1", { nome: `${prefixo} Com` }), null);
-      await service.criar(payloadFornecedor("FP2", { nome: `${prefixo} Sem` }), null);
-      await produtosService.criar(payloadProduto("FP-produto", { fornecedorId: comProduto.id }), null);
+      const comProduto = await service.criar(payloadFornecedor("FP1", { nome: `${prefixo} Com` }));
+      await service.criar(payloadFornecedor("FP2", { nome: `${prefixo} Sem` }));
+      await produtosService.criar(payloadProduto("FP-produto", { fornecedorId: comProduto.id }));
 
       const semProdutos = await service.listar(queryPadrao({ busca: prefixo, produtos: ["sem"] }));
       expect(semProdutos.data).toHaveLength(1);
@@ -246,9 +239,9 @@ describe("FornecedoresService (integração — MongoDB real)", () => {
 
     it("facets do grupo documento contam sobre o conjunto completo, não a página", async () => {
       const prefixo = `FacetFor${Date.now()}`;
-      await service.criar(payloadFornecedor("FF1", { nome: `${prefixo} 1`, cnpj: "00.000.000/0001-00" }), null);
-      await service.criar(payloadFornecedor("FF2", { nome: `${prefixo} 2` }), null);
-      await service.criar(payloadFornecedor("FF3", { nome: `${prefixo} 3` }), null);
+      await service.criar(payloadFornecedor("FF1", { nome: `${prefixo} 1`, cnpj: "00.000.000/0001-00" }));
+      await service.criar(payloadFornecedor("FF2", { nome: `${prefixo} 2` }));
+      await service.criar(payloadFornecedor("FF3", { nome: `${prefixo} 3` }));
 
       const resultado = await service.listar(queryPadrao({ busca: prefixo, limit: 1 }));
       expect(resultado.data).toHaveLength(1);
@@ -262,8 +255,8 @@ describe("FornecedoresService (integração — MongoDB real)", () => {
 
   describe("exclusão (soft delete e bloqueio por vínculo)", () => {
     it("some da listagem/detalhe após excluído, mas o documento continua no banco", async () => {
-      const criado = await service.criar(payloadFornecedor("L"), null);
-      await service.excluir(criado.id, null);
+      const criado = await service.criar(payloadFornecedor("L"));
+      await service.excluir(criado.id);
       await expect(service.obterPorId(criado.id)).rejects.toThrow(ApiException);
 
       const bruto = await connection.collection("fornecedores").findOne({ codigo: criado.codigo });
@@ -271,24 +264,24 @@ describe("FornecedoresService (integração — MongoDB real)", () => {
     });
 
     it("não reaproveita o código de um fornecedor excluído", async () => {
-      const excluido = await service.criar(payloadFornecedor("M1"), null);
-      await service.excluir(excluido.id, null);
-      const novo = await service.criar(payloadFornecedor("M2"), null);
+      const excluido = await service.criar(payloadFornecedor("M1"));
+      await service.excluir(excluido.id);
+      const novo = await service.criar(payloadFornecedor("M2"));
       expect(novo.codigo).not.toBe(excluido.codigo);
     });
 
     it("permite recadastrar o telefone de um fornecedor já excluído", async () => {
       const telefone = telefoneUnico();
-      const excluido = await service.criar(payloadFornecedor("N1", { telefone }), null);
-      await service.excluir(excluido.id, null);
-      const novo = await service.criar(payloadFornecedor("N2", { telefone }), null);
+      const excluido = await service.criar(payloadFornecedor("N1", { telefone }));
+      await service.excluir(excluido.id);
+      const novo = await service.criar(payloadFornecedor("N2", { telefone }));
       expect(novo.telefone).toBe(telefone);
     });
 
     it("bloqueia a exclusão quando há produtos ativos vinculados", async () => {
-      const fornecedor = await service.criar(payloadFornecedor("O"), null);
-      await produtosService.criar(payloadProduto("O-produto", { fornecedorId: fornecedor.id }), null);
-      await expect(service.excluir(fornecedor.id, null)).rejects.toThrow(ApiException);
+      const fornecedor = await service.criar(payloadFornecedor("O"));
+      await produtosService.criar(payloadProduto("O-produto", { fornecedorId: fornecedor.id }));
+      await expect(service.excluir(fornecedor.id)).rejects.toThrow(ApiException);
 
       const bruto = await connection.collection("fornecedores").findOne({ codigo: fornecedor.codigo });
       expect(bruto?.["excluidoEm"]).toBeNull();
@@ -297,10 +290,10 @@ describe("FornecedoresService (integração — MongoDB real)", () => {
 
   describe("histórico de produtos vinculados", () => {
     it("lista os produtos atualmente vinculados, mais recentes primeiro", async () => {
-      const fornecedor = await service.criar(payloadFornecedor("P"), null);
-      const produto1 = await produtosService.criar(payloadProduto("P-1", { fornecedorId: fornecedor.id }), null);
+      const fornecedor = await service.criar(payloadFornecedor("P"));
+      const produto1 = await produtosService.criar(payloadProduto("P-1", { fornecedorId: fornecedor.id }));
       await new Promise((resolve) => setTimeout(resolve, 5));
-      const produto2 = await produtosService.criar(payloadProduto("P-2", { fornecedorId: fornecedor.id }), null);
+      const produto2 = await produtosService.criar(payloadProduto("P-2", { fornecedorId: fornecedor.id }));
 
       const historico = await service.listarHistorico(fornecedor.id);
       expect(historico).toHaveLength(2);
@@ -319,7 +312,7 @@ describe("FornecedoresService (integração — MongoDB real)", () => {
     it("listarTodosAtivos() devolve todos os fornecedores ativos, sem truncar por um limite padrão", async () => {
       const prefixo = `Full${Date.now()}`;
       await Promise.all(
-        Array.from({ length: 25 }, (_, indice) => service.criar(payloadFornecedor(`${prefixo}-${indice}`, { nome: `${prefixo} ${indice}` }), null)),
+        Array.from({ length: 25 }, (_, indice) => service.criar(payloadFornecedor(`${prefixo}-${indice}`, { nome: `${prefixo} ${indice}` }))),
       );
       const todos = await service.listarTodosAtivos();
       const doPrefixo = todos.filter((fornecedor) => fornecedor.nome.startsWith(prefixo));
@@ -327,9 +320,9 @@ describe("FornecedoresService (integração — MongoDB real)", () => {
     });
 
     it("listarTodosAtivos() nunca inclui fornecedores excluídos (soft delete)", async () => {
-      const ativo = await service.criar(payloadFornecedor("Vis"), null);
-      const excluido = await service.criar(payloadFornecedor("Inv"), null);
-      await service.excluir(excluido.id, null);
+      const ativo = await service.criar(payloadFornecedor("Vis"));
+      const excluido = await service.criar(payloadFornecedor("Inv"));
+      await service.excluir(excluido.id);
 
       const todos = await service.listarTodosAtivos();
       const ids = todos.map((fornecedor) => fornecedor.id);
@@ -338,8 +331,8 @@ describe("FornecedoresService (integração — MongoDB real)", () => {
     });
 
     it("listarTodosAtivos() calcula os agregados públicos exatamente como listar()", async () => {
-      const fornecedor = await service.criar(payloadFornecedor("Agr"), null);
-      await produtosService.criar(payloadProduto("AgrProd", { fornecedorId: fornecedor.id }), null);
+      const fornecedor = await service.criar(payloadFornecedor("Agr"));
+      await produtosService.criar(payloadProduto("AgrProd", { fornecedorId: fornecedor.id }));
 
       const todos = await service.listarTodosAtivos();
       const encontrado = todos.find((item) => item.id === fornecedor.id)!;
@@ -353,8 +346,8 @@ describe("FornecedoresService (integração — MongoDB real)", () => {
     it("duas criações concorrentes com o MESMO telefone: exatamente uma sucede, a outra é rejeitada por conflito, nunca dois fornecedores ativos", async () => {
       const telefone = telefoneUnico();
       const resultados = await Promise.allSettled([
-        service.criar(payloadFornecedor("Corr1", { telefone }), null),
-        service.criar(payloadFornecedor("Corr2", { telefone }), null),
+        service.criar(payloadFornecedor("Corr1", { telefone })),
+        service.criar(payloadFornecedor("Corr2", { telefone })),
       ]);
 
       expect(resultados.filter((r) => r.status === "fulfilled")).toHaveLength(1);
@@ -370,8 +363,8 @@ describe("FornecedoresService (integração — MongoDB real)", () => {
       for (let execucao = 0; execucao < 5; execucao += 1) {
         const telefone = telefoneUnico();
         const resultados = await Promise.allSettled([
-          service.criar(payloadFornecedor(`Est${execucao}A`, { telefone }), null),
-          service.criar(payloadFornecedor(`Est${execucao}B`, { telefone }), null),
+          service.criar(payloadFornecedor(`Est${execucao}A`, { telefone })),
+          service.criar(payloadFornecedor(`Est${execucao}B`, { telefone })),
         ]);
         expect(resultados.filter((r) => r.status === "fulfilled")).toHaveLength(1);
         expect(resultados.filter((r) => r.status === "rejected")).toHaveLength(1);
@@ -386,12 +379,12 @@ describe("FornecedoresService (integração — MongoDB real)", () => {
     // (ApiException), nunca num erro cru de driver vazando da chamada.
     it("duas atualizações concorrentes de fornecedores DIFERENTES para o MESMO telefone novo: uma sucede, a outra falha com ApiException (nunca erro cru do driver)", async () => {
       const telefoneAlvo = telefoneUnico();
-      const fornecedorA = await service.criar(payloadFornecedor("UpdA"), null);
-      const fornecedorB = await service.criar(payloadFornecedor("UpdB"), null);
+      const fornecedorA = await service.criar(payloadFornecedor("UpdA"));
+      const fornecedorB = await service.criar(payloadFornecedor("UpdB"));
 
       const resultados = await Promise.allSettled([
-        service.atualizar(fornecedorA.id, { nome: fornecedorA.nome, telefone: telefoneAlvo }, null),
-        service.atualizar(fornecedorB.id, { nome: fornecedorB.nome, telefone: telefoneAlvo }, null),
+        service.atualizar(fornecedorA.id, { nome: fornecedorA.nome, telefone: telefoneAlvo }),
+        service.atualizar(fornecedorB.id, { nome: fornecedorB.nome, telefone: telefoneAlvo }),
       ]);
 
       expect(resultados.filter((r) => r.status === "fulfilled")).toHaveLength(1);
@@ -426,18 +419,17 @@ describe("FornecedoresService (integração — MongoDB real)", () => {
       return executarComConflitosDeVersao(
         repositorio,
         conflitos,
-        () => service.atualizar(fornecedor.id, { nome: "Fornecedor Operação A" }, null),
-        (indice) => service.atualizar(fornecedor.id, { nome: fornecedor.nome, observacao: `Concorrente ${indice + 1}` }, null),
+        () => service.atualizar(fornecedor.id, { nome: "Fornecedor Operação A" }),
+        (indice) => service.atualizar(fornecedor.id, { nome: fornecedor.nome, observacao: `Concorrente ${indice + 1}` }),
       );
     }
 
     async function removerFixture(id: string) {
       await connection.collection("fornecedores").deleteOne({ _id: new Types.ObjectId(id) });
-      await connection.collection("eventos_fornecedor").deleteMany({ fornecedorId: { $in: [id, new Types.ObjectId(id)] } });
     }
 
     it("A. 1 conflito e depois sucesso: exatamente 2 tentativas, alteração persistida", async () => {
-      const fornecedor = await service.criar(payloadFornecedor("Conflito A"), null);
+      const fornecedor = await service.criar(payloadFornecedor("Conflito A"));
       try {
         const { resultado, tentativas } = await renomearComConflitos(fornecedor, 1);
         expect(resultado.ok).toBe(true);
@@ -451,7 +443,7 @@ describe("FornecedoresService (integração — MongoDB real)", () => {
     });
 
     it("B. 3 conflitos: 409 CONFLICT com a mensagem do domínio, 3 tentativas, nada da operação gravado", async () => {
-      const fornecedor = await service.criar(payloadFornecedor("Conflito B"), null);
+      const fornecedor = await service.criar(payloadFornecedor("Conflito B"));
       try {
         const { resultado, tentativas } = await renomearComConflitos(fornecedor, 3);
         expect(resultado.ok).toBe(false);
@@ -470,7 +462,7 @@ describe("FornecedoresService (integração — MongoDB real)", () => {
     });
 
     it("C. erro de validação do schema no save() não vira 409 nem é retentado", async () => {
-      const fornecedor = await service.criar(payloadFornecedor("Conflito C"), null);
+      const fornecedor = await service.criar(payloadFornecedor("Conflito C"));
       try {
         const { resultado, tentativas } = await executarComConflitosDeVersao(
           repositorio,

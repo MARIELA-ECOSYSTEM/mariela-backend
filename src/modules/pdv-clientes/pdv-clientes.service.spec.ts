@@ -55,7 +55,6 @@ describe("PdvClientesService (integração — MongoDB real)", () => {
 
   afterAll(async () => {
     await connection.collection("clientes").deleteMany({});
-    await connection.collection("eventos_cliente").deleteMany({});
     await connection.collection<Sequencia>("sequencias").deleteMany({ _id: { $in: ["cliente"] } });
     await moduleRef.close();
   });
@@ -67,13 +66,13 @@ describe("PdvClientesService (integração — MongoDB real)", () => {
       telefone: telefoneUnico(),
       ...extra,
     };
-    return clientesService.criar(dto, null);
+    return clientesService.criar(dto);
   }
 
   describe("listar", () => {
     it("cliente excluído não aparece na busca", async () => {
       const cliente = await criarCliente();
-      await clientesService.excluir(cliente.id, null);
+      await clientesService.excluir(cliente.id);
 
       const resultado = await service.listar({ busca: cliente.nome, page: 1, limit: 20 });
       expect(resultado.data.some((item) => item.id === cliente.id)).toBe(false);

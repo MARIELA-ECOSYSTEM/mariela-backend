@@ -5,13 +5,11 @@ import { ConfiguracoesController } from "./configuracoes.controller.js";
 import { ConfiguracoesRepository } from "./configuracoes.repository.js";
 import { ConfiguracoesService } from "./configuracoes.service.js";
 import { Configuracao, ConfiguracaoSchema } from "./schemas/configuracao.schema.js";
-import { EventoConfiguracao, EventoConfiguracaoSchema } from "./schemas/evento-configuracao.schema.js";
 
 @Module({
   imports: [
     MongooseModule.forFeature([
       { name: Configuracao.name, schema: ConfiguracaoSchema },
-      { name: EventoConfiguracao.name, schema: EventoConfiguracaoSchema },
     ]),
     // Fase 54.0 — checagem de vínculo antes de excluir cores/tamanhos
     // reutiliza `ProdutosRepository.listarTodosAtivos`, mesmo padrão de

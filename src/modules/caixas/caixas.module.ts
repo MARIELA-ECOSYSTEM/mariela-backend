@@ -8,7 +8,6 @@ import { CaixasRepository } from "./caixas.repository.js";
 import { CaixasService } from "./caixas.service.js";
 import { MovimentosCaixaRepository } from "./movimentos-caixa.repository.js";
 import { Caixa, CaixaSchema } from "./schemas/caixa.schema.js";
-import { EventoCaixa, EventoCaixaSchema } from "./schemas/evento-caixa.schema.js";
 import { MovimentoCaixa, MovimentoCaixaSchema } from "./schemas/movimento-caixa.schema.js";
 
 @Module({
@@ -16,7 +15,6 @@ import { MovimentoCaixa, MovimentoCaixaSchema } from "./schemas/movimento-caixa.
     MongooseModule.forFeature([
       { name: Caixa.name, schema: CaixaSchema },
       { name: MovimentoCaixa.name, schema: MovimentoCaixaSchema },
-      { name: EventoCaixa.name, schema: EventoCaixaSchema },
       // `Venda` é registrada aqui (não via `VendasModule`) de propósito: `VendasModule`
       // já importa `CaixasModule` para resolver `CaixasService` — importar `VendasModule`
       // de volta aqui criaria uma dependência circular entre módulos. `VendasRepository`

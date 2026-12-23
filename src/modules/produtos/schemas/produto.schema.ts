@@ -1,6 +1,7 @@
 import { Prop, Schema, SchemaFactory } from "@nestjs/mongoose";
-import type { HydratedDocument, Types } from "mongoose";
+import { SchemaTypes, type HydratedDocument, type Types } from "mongoose";
 import { aplicarSerializacaoPadrao } from "../../../database/mongoose-json.util.js";
+import { CustoProduto, CustoProdutoSchema, custoDesconhecido } from "./custo-produto.schema.js";
 import { MidiaProduto, MidiaProdutoSchema } from "./midia-produto.schema.js";
 import { Variante, VarianteSchema } from "./variante.schema.js";
 
@@ -11,8 +12,8 @@ import { Variante, VarianteSchema } from "./variante.schema.js";
  * Não existem campos `marca`/`imagemCapa`/`status`: não fazem parte do
  * contrato hoje usado pelo frontend e seriam campos inventados sem consumidor.
  * A disponibilidade continua derivada de `quantidadeTotal` (nunca um campo
- * manual). `excluidoEm` é o único campo "de estado" novo: soft delete interno,
- * nunca serializado na resposta pública (ver `aplicarSerializacaoPadrao`).
+ * manual). Aquisições — não há soft delete: a exclusão é FÍSICA (depois de 7 dias zerado), e o histórico (aquisições,
+ * vendas, movimentações) guarda os próprios snapshots.
  */
 @Schema({
   collection: "produtos",
@@ -52,14 +53,22 @@ export class Produto {
   fornecedorId!: string | null;
 
   @Prop({ type: Number, required: true, min: 0.01 })
-  precoCusto!: number;
-
-  @Prop({ type: Number, required: true, min: 0.01 })
   precoVenda!: number;
 
-  /** Sempre recalculada pelo service — nunca aceita do cliente. */
-  @Prop({ type: Number, default: 0 })
-  margemLucro!: number;
+  /**
+   * Aquisições — cada produto representa UM lote: `aquisicaoId` é a aquisição de origem (preenchida na confirmação).
+   * `null` = produto de estoque de abertura, ou ainda não estocado.
+   */
+  @Prop({ type: SchemaTypes.ObjectId, default: null })
+  aquisicaoId!: Types.ObjectId | null;
+
+  /** Custo do lote (real, estimado ou desconhecido). Nunca aceito do cliente pelo cadastro do produto. */
+  @Prop({ type: CustoProdutoSchema, default: custoDesconhecido })
+  custo!: CustoProduto;
+
+  /** Aquisições — preenchido quando o cadastro foi recriado por uma devolução depois da exclusão física. */
+  @Prop({ type: Date, default: null })
+  reconstruidoEm!: Date | null;
 
   @Prop({ type: Boolean, default: false })
   ehNovidade!: boolean;
@@ -77,16 +86,11 @@ export class Produto {
   /**
    * Só é preenchida quando um produto que JÁ TEVE estoque volta a zero —
    * nunca no cadastro inicial (que já nasce com `quantidadeTotal = 0`).
-   * Volta a `null` assim que o produto tem estoque novamente. Prepara o
-   * terreno para um futuro job de expurgo (30 dias sem estoque) — o job em
-   * si (BullMQ) não é implementado agora.
+   * Volta a `null` assim que o produto tem estoque novamente. Aquisições — base da elegibilidade à exclusão física
+   * (7 dias consecutivos zerado), calculada na consulta, sem job nem timer.
    */
   @Prop({ type: Date, default: null })
   estoqueZeradoEm!: Date | null;
-
-  /** Soft delete — nunca serializado na resposta pública. `null` = ativo. */
-  @Prop({ type: Date, default: null })
-  excluidoEm!: Date | null;
 
   @Prop({ type: [VarianteSchema], default: [] })
   variantes!: Types.DocumentArray<Variante>;
@@ -121,14 +125,13 @@ export class Produto {
 export type ProdutoDocument = HydratedDocument<Produto>;
 export const ProdutoSchema = SchemaFactory.createForClass(Produto);
 
-aplicarSerializacaoPadrao(ProdutoSchema, ["excluidoEm", "idempotencyKey", "idempotencyAssinatura"]);
+aplicarSerializacaoPadrao(ProdutoSchema, ["idempotencyKey", "idempotencyAssinatura"]);
 
 // Unicidade do código do produto já é criada pelo `unique: true` do `@Prop` acima.
 // Unicidade do código de variante — inclusive entre produtos diferentes.
 // `sparse` porque produtos sem variantes não têm essa chave no array.
 ProdutoSchema.index({ "variantes.codVariante": 1 }, { unique: true, sparse: true });
 // Soft delete: toda leitura filtra por ele; index acelera esse filtro sempre presente.
-ProdutoSchema.index({ excluidoEm: 1 });
 // Filtros de listagem mais comuns.
 ProdutoSchema.index({ categoria: 1 });
 ProdutoSchema.index({ colecaoId: 1 });
@@ -136,6 +139,7 @@ ProdutoSchema.index({ campanhaId: 1 });
 ProdutoSchema.index({ fornecedorId: 1 });
 ProdutoSchema.index({ quantidadeTotal: 1 });
 ProdutoSchema.index({ criadoEm: 1 });
+ProdutoSchema.index({ aquisicaoId: 1 });
 // Fase 8.1 (DT-02) — mesmo padrão de `movimentacoes_estoque`/`movimentos_caixa`: único só entre os produtos que TÊM
 // chave (string). Nenhum produto existente tem o campo, então a criação do índice é segura e não exige migração.
 ProdutoSchema.index(

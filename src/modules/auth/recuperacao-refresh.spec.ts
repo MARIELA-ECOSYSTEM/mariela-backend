@@ -12,6 +12,16 @@ import { JANELA_RECUPERACAO_REFRESH_MS, LIMITE_RECUPERACOES_REFRESH } from "./au
 import { AuthService } from "./auth.service.js";
 import { hashDaChave } from "./recuperacao-refresh.crypto.js";
 import { RefreshTokensRepository } from "./refresh-tokens.repository.js";
+import { capturarEventosSeguranca } from "../../test-utils/eventos-seguranca.util.js";
+
+// Aquisições (spec v3, seção 14) — eventos de segurança vão para o log técnico; os testes observam o destino.
+let seg: ReturnType<typeof capturarEventosSeguranca>;
+beforeAll(() => {
+  seg = capturarEventosSeguranca();
+});
+afterAll(() => {
+  seg.restaurar();
+});
 
 /**
  * Fase 22.8.7.2 — RECUPERAÇÃO IDEMPOTENTE da rotação do refresh token (integração — MongoDB real, replica set da
@@ -62,7 +72,7 @@ describe("Recuperação idempotente da rotação (Fase 22.8.7.2 — integração
   const ativosDaFamilia = (familiaId: string) => tokens().countDocuments({ familiaId, revogadoEm: null });
   const ativosDoUsuario = (id: Types.ObjectId) => tokens().countDocuments({ usuarioId: id, revogadoEm: null });
   const totalDoUsuario = (id: Types.ObjectId) => tokens().countDocuments({ usuarioId: id });
-  const eventos = (id: Types.ObjectId, tipo: string) => connection.collection("eventos_auth").countDocuments({ usuarioId: id, tipo });
+  const eventos = async (id: Types.ObjectId, tipo: string) => seg.de(id, tipo).length;
 
   async function novoAdmin(sufixo: string) {
     const email = emailUnico(sufixo);
@@ -101,7 +111,6 @@ describe("Recuperação idempotente da rotação (Fase 22.8.7.2 — integração
 
   afterAll(async () => {
     await tokens().deleteMany({ usuarioId: { $in: usuariosCriados } });
-    await connection.collection("eventos_auth").deleteMany({ usuarioId: { $in: usuariosCriados } });
     await connection.collection("usuarios").deleteMany({ _id: { $in: usuariosCriados } });
     await restaurar();
   });
@@ -377,9 +386,9 @@ describe("Recuperação idempotente da rotação (Fase 22.8.7.2 — integração
       const recuperado = await refresh(R1, K);
       await service.logout({ refreshToken: R2 });
       await codigo(refresh(R1, randomUUID()));
-      const lista = await connection.collection("eventos_auth").find({ usuarioId: u.id }).toArray();
+      const lista = seg.de(u.id);
       // `ADMIN_CREATED` = auditoria da criação do usuário de teste (`criarAdminSeed`).
-      expect(lista.map((e) => e["tipo"])).toEqual(["ADMIN_CREATED", "LOGIN_SUCCESS", "REFRESH", "REFRESH_RECOVERED", "LOGOUT", "REFRESH_REUSED"]);
+      expect(lista.map((e) => e["evento"])).toEqual(["ADMIN_CREATED", "LOGIN_SUCCESS", "REFRESH", "REFRESH_RECOVERED", "LOGOUT", "REFRESH_REUSED"]);
       const d1 = (await doc(R1))!;
       const serializado = JSON.stringify(lista);
       const proibidos = [R1, R2, K, recuperado.accessToken, hash(R1), hash(R2), d1["chaveHash"] as string, familia, JSON.stringify(d1["sucessorSelado"] ?? "∅")];
@@ -405,7 +414,6 @@ describe("Recuperação DESLIGADA (segredo ausente) — comportamento da Fase 22
 
   afterAll(async () => {
     await connection.collection("refresh_tokens").deleteMany({ usuarioId: { $in: criados } });
-    await connection.collection("eventos_auth").deleteMany({ usuarioId: { $in: criados } });
     await connection.collection("usuarios").deleteMany({ _id: { $in: criados } });
     await restaurar();
   });

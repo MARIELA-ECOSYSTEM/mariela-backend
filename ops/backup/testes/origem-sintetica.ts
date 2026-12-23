@@ -1,5 +1,5 @@
 import { MongoClient, ObjectId } from "mongodb";
-import { COLECOES_BACKUP, COLECOES_EXCLUIDAS, COLECOES_HISTORICAS_WHATSAPP } from "../lib/politica.js";
+import { COLECOES_BACKUP, COLECOES_EXCLUIDAS, COLECOES_HISTORICAS_AUDITORIA, COLECOES_HISTORICAS_WHATSAPP } from "../lib/politica.js";
 
 /**
  * Fase 60.4.3.4.21.2 — SOMENTE TESTES. Prepara uma ORIGEM SINTÉTICA "marielaDB" numa instância MongoDB LOCAL e
@@ -7,8 +7,8 @@ import { COLECOES_BACKUP, COLECOES_EXCLUIDAS, COLECOES_HISTORICAS_WHATSAPP } fro
  *
  * Uso: bun --no-env-file ops/backup/testes/origem-sintetica.ts <cenario>
  *   base | escrita-recente | caixa-aberto | colecao-desconhecida | reconciliacao-pendente | outro-banco | contagens
- *   | volume [n]  (Fase 21.2.4: acrescenta n documentos sintéticos a um eventos_*, para alongar o mongorestore)
- *   | tipos       (Fase 21.2.6: documentos com todos os tipos BSON e `_id` de vários tipos em eventos_auth)
+ *   | volume [n]  (Fase 21.2.4: acrescenta n documentos sintéticos a movimentacoes_estoque, para alongar o mongorestore)
+ *   | tipos       (Fase 21.2.6: documentos com todos os tipos BSON e `_id` de vários tipos em movimentacoes_estoque)
  */
 
 const URI = "mongodb://127.0.0.1:27119/?directConnection=true";
@@ -53,6 +53,7 @@ async function base(c: MongoClient): Promise<void> {
     { _id: "venda" as unknown as ObjectId, valor: 2 },
     { _id: "produto" as unknown as ObjectId, valor: 3 },
     { _id: "caixa" as unknown as ObjectId, valor: 2 },
+    { _id: "aquisicao" as unknown as ObjectId, valor: 1 },
   ]);
   await db.collection("adquirentes").insertOne({ nome: "Adquirente fictício", nomeNormalizado: "ADQUIRENTE FICTICIO", excluidoEm: null, ...ts });
   await db.collection("configuracoes").insertOne({ _id: "loja" as unknown as ObjectId, tamanhos: ["P", "M"], cores: ["Azul"] }); // sem timestamps → hash
@@ -116,8 +117,22 @@ async function base(c: MongoClient): Promise<void> {
     { chave: "+5500900000002", tipoChave: "E164", ativo: true, clienteId: null, origem: "PALAVRA_CHAVE", motivo: null, usuarioId: null, criadoEm: antigo, desbloqueadoEm: null },
     { chave: "+5500900000003", tipoChave: "E164", ativo: false, clienteId: clienteSintetico, origem: "ADMIN", motivo: "sintético", usuarioId: "usuario-sintetico", criadoEm: antigo, desbloqueadoEm: antigo, desbloqueadoPor: "usuario-sintetico", motivoDesbloqueio: "sintético" },
   ]);
-  for (const ev of COLECOES_BACKUP.filter((n) => n.startsWith("eventos_"))) await db.collection(ev).insertOne({ tipo: "sintetico", criadoEm: antigo });
-  for (const tok of COLECOES_EXCLUIDAS.filter((c) => !(COLECOES_HISTORICAS_WHATSAPP as readonly string[]).includes(c))) {
+  for (const ev of (["movimentacoes_estoque"] as const)) await db.collection(ev).insertOne({ tipo: "sintetico", criadoEm: antigo });
+  // Aquisições (22/12/2026): as 12 eventos_* continuam existindo em bancos antigos (produção tem eventos_auth e
+  // eventos_configuracao) — com documentos aqui, para provar que ficam FORA do archive.
+  for (const ev of COLECOES_HISTORICAS_AUDITORIA) await db.collection(ev).insertOne({ tipo: "sintetico-historico", criadoEm: antigo });
+  // Coleções novas da política: um documento e os índices únicos de cada uma (o restore confere índices e contagens).
+  const produtoAq = new ObjectId();
+  await db.collection("aquisicoes").insertOne({
+    codAquisicao: "AQ-000001", situacao: "confirmada", data: antigo, local: "Local sintético", cidade: "Cidade", uf: "SP",
+    valorOperacional: 10, itens: [{ produtoId: produtoAq, codProduto: "PROD-9001", nomeProduto: "Sintético", nomeNormalizado: "sintetico", categoria: "Vestidos", custoUnitario: 40, modoPreco: "percentual", percentualAcrescimo: 100, precoSugerido: 80, quantidadeTotal: 1, custoTotal: 40, receitaPotencial: 80, combinacoes: [] }],
+    totalMercadorias: 40, desembolsoTotal: 50, quantidadeProdutos: 1, quantidadeUnidades: 1, receitaPotencial: 80, confirmadaEm: antigo, criadoEm: antigo, atualizadoEm: antigo, __v: 1,
+  });
+  await db.collection("aquisicoes").createIndex({ codAquisicao: 1 }, { unique: true, name: "codAquisicao_1" });
+  await db.collection("aquisicoes").createIndex({ "itens.produtoId": 1 }, { unique: true, name: "itens_produtoId_unico", partialFilterExpression: { "itens.produtoId": { $exists: true } } });
+  await db.collection("fotos_historicas").insertOne({ produtoId: new ObjectId(), chave: "historico/sintetico-v3.webp", url: "https://midia.exemplo.invalid/historico/sintetico-v3.webp", orfas: [], atualizadoEm: antigo });
+  await db.collection("fotos_historicas").createIndex({ produtoId: 1 }, { unique: true, name: "produtoId_1" });
+  for (const tok of COLECOES_EXCLUIDAS.filter((c) => c === "refresh_tokens" || c === "vendedor_refresh_tokens")) {
     await db.collection(tok).insertOne({ tokenHash: `hash-${tok}`, expiresAt: new Date(Date.now() + 86400_000), criadoEm: antigo });
     await db.collection(tok).createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
     await db.collection(tok).createIndex({ tokenHash: 1 }, { unique: true });
@@ -176,7 +191,7 @@ async function principal(): Promise<void> {
         break;
       case "volume": {
         // Fase 21.2.4: mais documentos (sintéticos) para que o mongorestore dure o bastante para os testes de concorrência.
-        const ev = COLECOES_BACKUP.find((n) => n.startsWith("eventos_"))!;
+        const ev = "movimentacoes_estoque";
         const n = Number(process.argv[3] ?? 200_000);
         for (let i = 0; i < n; i += 10_000) {
           await db.collection(ev).insertMany(Array.from({ length: Math.min(10_000, n - i) }, (_, k) => ({ tipo: "volume-sintetico", seq: i + k, carga: "x".repeat(64), criadoEm: antigo })), { ordered: false });
@@ -186,7 +201,7 @@ async function principal(): Promise<void> {
       case "tipos": {
         // Fase 21.2.6: documentos com TODOS os tipos BSON exigidos pela comparação canônica (e `_id` de vários tipos).
         const { Binary, Decimal128, Double, Int32, Long, Timestamp, UUID } = await import("mongodb");
-        const ev = "eventos_auth";
+        const ev = "movimentacoes_estoque";
         await db.collection(ev).insertMany([
           {
             _id: new ObjectId(),

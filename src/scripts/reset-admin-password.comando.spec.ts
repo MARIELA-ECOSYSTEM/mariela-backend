@@ -19,6 +19,16 @@ import {
   type AbrirContexto,
   type ContextoRedefinicao,
 } from "./reset-admin-password.comando.js";
+import { capturarEventosSeguranca } from "../test-utils/eventos-seguranca.util.js";
+
+// Aquisições (spec v3, seção 14) — eventos de segurança vão para o log técnico; os testes observam o destino.
+let seg: ReturnType<typeof capturarEventosSeguranca>;
+beforeAll(() => {
+  seg = capturarEventosSeguranca();
+});
+afterAll(() => {
+  seg.restaurar();
+});
 
 /**
  * Comando `admin:reset-password` em contexto mínimo, com as guardas de `seed:admin`/`admin:desativar`.
@@ -269,7 +279,6 @@ describe("comando admin:reset-password em contexto mínimo", () => {
     afterAll(async () => {
       const criados = await connection.collection("usuarios").find({ email: { $regex: `^${PREFIXO_EMAIL.replaceAll(".", "\\.")}` } }).toArray();
       const ids = criados.map((usuario) => usuario["_id"]);
-      await connection.collection("eventos_auth").deleteMany({ usuarioId: { $in: ids } });
       await connection.collection("refresh_tokens").deleteMany({ usuarioId: { $in: ids } });
       await connection.collection("usuarios").deleteMany({ _id: { $in: ids } });
       await moduleRef.close();
@@ -284,7 +293,7 @@ describe("comando admin:reset-password em contexto mínimo", () => {
     }
 
     const sessoesValidas = async (usuarioId: unknown) => connection.collection("refresh_tokens").countDocuments({ usuarioId, revogadoEm: null, expiresAt: { $gt: new Date() } });
-    const eventosReset = async (usuarioId: unknown) => connection.collection("eventos_auth").find({ usuarioId, tipo: "ADMIN_PASSWORD_RESET" }).toArray();
+    const eventosReset = async (usuarioId: unknown) => seg.de(usuarioId, "ADMIN_PASSWORD_RESET");
 
     it("dry-run: só leituras (nem na inicialização); mostra alvo e sessões; senha, sessões e eventos ficam intactos", async () => {
       const { email, sessao, documento } = await criarAdminComSessao("dry-run");
@@ -327,7 +336,6 @@ describe("comando admin:reset-password em contexto mínimo", () => {
       expect(instr.comandos.filter((comando) => COMANDOS_DE_ESCRITA.includes(comando.nome))).toEqual([
         { nome: "update", colecao: "usuarios" },
         { nome: "update", colecao: "refresh_tokens" },
-        { nome: "insert", colecao: "eventos_auth" },
       ]);
       expect(instr.metodos.filter((metodo) => METODOS_MONGOOSE_DE_ESTRUTURA.includes(metodo))).toEqual([]);
 

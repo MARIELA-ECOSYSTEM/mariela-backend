@@ -75,16 +75,11 @@ describe("HTTP — PDV Pagamentos (integração — servidor real)", () => {
   afterAll(async () => {
     const ids = (lista: string[]) => lista.map((id) => new Types.ObjectId(id));
     await connection.collection("vendas").deleteMany({ _id: { $in: ids(vendasCriadas) } });
-    await connection.collection("eventos_venda").deleteMany({ vendaId: { $in: [...ids(vendasCriadas), ...vendasCriadas] } });
     await connection.collection("movimentos_caixa").deleteMany({ caixaId: { $in: ids(caixasCriados) } });
-    await connection.collection("eventos_caixa").deleteMany({ caixaId: { $in: [...ids(caixasCriados), ...caixasCriados] } });
     await connection.collection("caixas").deleteMany({ _id: { $in: ids(caixasCriados) } });
     await connection.collection("produtos").deleteMany({ _id: { $in: ids(produtosCriados) } });
-    await connection.collection("eventos_produto").deleteMany({ produtoId: { $in: [...ids(produtosCriados), ...produtosCriados] } });
     await connection.collection("adquirentes").deleteMany({ _id: { $in: ids(adquirentesCriadas) } });
-    await connection.collection("eventos_adquirente").deleteMany({ adquirenteId: { $in: [...ids(adquirentesCriadas), ...adquirentesCriadas] } });
     await connection.collection("vendedores").deleteMany({ _id: { $in: ids(vendedoresCriados) } });
-    await connection.collection("eventos_vendedor").deleteMany({ vendedorId: { $in: [...ids(vendedoresCriados), ...vendedoresCriados] } });
     await connection.collection("vendedor_refresh_tokens").deleteMany({ vendedorId: { $in: ids(vendedoresCriados) } });
     await connection.collection("usuarios").deleteMany({ email: /^teste\.http\.pdv-pagamentos\./ });
     await app.close();
@@ -95,11 +90,10 @@ describe("HTTP — PDV Pagamentos (integração — servidor real)", () => {
     const vendedoresService = app.get(VendedoresService);
     const vendedor = await vendedoresService.criar(
       { nome: `Vendedora HTTP PDV Pagamentos ${sufixo()}`, telefone: `1189${String(contador).padStart(6, "0")}`, ativo: true, senha: "senha123" },
-      null,
     );
     vendedoresCriados.push(vendedor.id);
     const login = await app.get(PdvAuthService).login({ codigo: vendedor.codigo, senha: "senha123" }, { ip: null, userAgent: null });
-    if (!ativo) await vendedoresService.alterarStatus(vendedor.id, { ativo: false }, null);
+    if (!ativo) await vendedoresService.alterarStatus(vendedor.id, { ativo: false });
     return login.accessToken;
   }
 
@@ -268,7 +262,7 @@ describe("HTTP — PDV Pagamentos (integração — servidor real)", () => {
     const caixasService = app.get(CaixasService);
     const atual = await caixasService.obterAtual();
     // Fase 22.8.9.12 — o fechamento confere o dinheiro físico (`dinheiroEsperado`), não o saldo de todas as formas.
-    if (atual) await caixasService.fechar(atual.id, { valorInformado: atual.resumo.dinheiroEsperado }, null);
+    if (atual) await caixasService.fechar(atual.id, { valorInformado: atual.resumo.dinheiroEsperado });
 
     const nome = `Adq Venda ${sufixo()}`;
     await criarAdquirente(nome, [{ modalidade: "credito", parcelas: 3, percentual: 3.7 }]);
@@ -284,9 +278,9 @@ describe("HTTP — PDV Pagamentos (integração — servidor real)", () => {
     const caixaId = ((await abertura.json()) as { data: { id: string } }).data.id;
     caixasCriados.push(caixaId);
     const produtosService = app.get(ProdutosService);
-    const produto = await produtosService.criar({ nome: `Produto HTTP PDV Pagamentos ${sufixo()}`, categoria: "Vestidos", precoCusto: 50, precoVenda: 300, ehNovidade: false }, null);
+    const produto = await produtosService.criar({ nome: `Produto HTTP PDV Pagamentos ${sufixo()}`, categoria: "Vestidos", precoVenda: 300, ehNovidade: false });
     produtosCriados.push(produto.id);
-    const variante = await produtosService.adicionarVariante(produto.id, { cor: "Azul" }, null);
+    const variante = await produtosService.adicionarVariante(produto.id, { cor: "Azul" });
     const { tamanhoId } = await produtosService.ajustarQuantidadeTamanho(produto.id, String(variante._id), { tamanho: "M", delta: 2, exigirExistente: false });
 
     const venda = await fetch(`${baseUrl}/api/v1/pdv/vendas`, {
@@ -305,6 +299,6 @@ describe("HTTP — PDV Pagamentos (integração — servidor real)", () => {
     expect(corpo.data.pagamentos[0]?.tarifaAplicada?.percentual).toBe(opcao?.tarifaPercentual ?? -1);
 
     // Fase 22.8.9.12 — venda no crédito não põe dinheiro na gaveta: abertura 0 → dinheiro esperado 0.
-    await caixasService.fechar(caixaId, { valorInformado: 0 }, null);
+    await caixasService.fechar(caixaId, { valorInformado: 0 });
   });
 });

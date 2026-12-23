@@ -1,6 +1,4 @@
 import { Injectable } from "@nestjs/common";
-import { InjectModel } from "@nestjs/mongoose";
-import type { Model, Types } from "mongoose";
 import { ApiException } from "../../common/exceptions/api.exception.js";
 import type { ApiMeta } from "../../common/types/api-response.interface.js";
 import { AdquirentesRepository } from "./adquirentes.repository.js";
@@ -9,7 +7,6 @@ import type { AtualizarAdquirenteDto } from "./dto/atualizar-adquirente.dto.js";
 import type { CriarAdquirenteDto } from "./dto/criar-adquirente.dto.js";
 import type { ListarAdquirentesQueryDto } from "./dto/listar-adquirentes-query.dto.js";
 import type { TarifaConfigDto } from "./dto/tarifa-config.dto.js";
-import { EventoAdquirente, type EventoAdquirenteDocument } from "./schemas/evento-adquirente.schema.js";
 import type { AdquirenteDocument } from "./schemas/adquirente.schema.js";
 import type { TarifaConfigDados } from "./adquirentes.types.js";
 import { normalizarNomeAdquirente } from "./utils/normalizar-nome.util.js";
@@ -46,10 +43,9 @@ export interface ResultadoListaAdquirentes {
 export class AdquirentesService {
   constructor(
     private readonly adquirentesRepository: AdquirentesRepository,
-    @InjectModel(EventoAdquirente.name) private readonly eventoModel: Model<EventoAdquirenteDocument>,
   ) {}
 
-  async criar(dto: CriarAdquirenteDto, usuarioId: string | null): Promise<AdquirenteRespostaPublica> {
+  async criar(dto: CriarAdquirenteDto): Promise<AdquirenteRespostaPublica> {
     const nomeNormalizado = normalizarNomeAdquirente(dto.nome);
     await this.garantirNomeDisponivel(nomeNormalizado);
     const tabelaTarifas = this.validarTabelaTarifas(dto.tabelaTarifas ?? []);
@@ -63,7 +59,6 @@ export class AdquirentesService {
       excluidoEm: null,
     });
 
-    await this.registrarEvento(adquirente.id, "adquirente.criada", usuarioId, {});
     return this.paraRespostaPublica(adquirente);
   }
 
@@ -91,7 +86,7 @@ export class AdquirentesService {
    * maioria dos módulos administrativos (`PUT` de substituição completa) —
    * decisão explícita do contrato desta etapa, não uma inconsistência.
    */
-  async atualizar(id: string, dto: AtualizarAdquirenteDto, usuarioId: string | null): Promise<AdquirenteRespostaPublica> {
+  async atualizar(id: string, dto: AtualizarAdquirenteDto): Promise<AdquirenteRespostaPublica> {
     let nomeNormalizado: string | undefined;
     if (dto.nome !== undefined) {
       nomeNormalizado = normalizarNomeAdquirente(dto.nome);
@@ -111,7 +106,6 @@ export class AdquirentesService {
       }
     });
 
-    await this.registrarEvento(adquirente.id, "adquirente.atualizada", usuarioId, {});
     return this.paraRespostaPublica(adquirente);
   }
 
@@ -123,11 +117,10 @@ export class AdquirentesService {
    * 404 — mesmo comportamento de todos os outros módulos administrativos
    * para "registro não existe (mais)", sem necessidade de um erro dedicado.
    */
-  async excluir(id: string, usuarioId: string | null): Promise<void> {
+  async excluir(id: string): Promise<void> {
     const adquirente = await this.adquirentesRepository.encontrarPorIdOuFalhar(id);
     adquirente.excluidoEm = new Date();
     await adquirente.save();
-    await this.registrarEvento(adquirente.id, "adquirente.excluida", usuarioId, {});
   }
 
   /**
@@ -178,12 +171,4 @@ export class AdquirentesService {
     return adquirente.toJSON() as unknown as AdquirenteRespostaPublica;
   }
 
-  private async registrarEvento(
-    adquirenteId: string | Types.ObjectId,
-    tipo: string,
-    usuarioId: string | null,
-    detalhes: Record<string, unknown>,
-  ): Promise<void> {
-    await this.eventoModel.create({ adquirenteId, tipo, usuarioId, detalhes });
-  }
 }

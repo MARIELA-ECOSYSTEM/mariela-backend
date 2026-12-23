@@ -1,13 +1,11 @@
 import { Injectable } from "@nestjs/common";
-import { InjectModel } from "@nestjs/mongoose";
-import type { Model } from "mongoose";
 import { RefreshTokensRepository } from "./refresh-tokens.repository.js";
-import { EventoAuth, type EventoAuthDocument } from "./schemas/evento-auth.schema.js";
 import type { UsuarioDocument } from "./schemas/usuario.schema.js";
 import { gerarHashDeSenha, normalizarEmailAdmin } from "./usuario-admin.util.js";
 import { UsuariosRepository } from "./usuarios.repository.js";
+import { registrarEventoSeguranca } from "../../common/logger/evento-seguranca.js";
 
-/** Valor de `EventoAuth.origem` do evento `ADMIN_PASSWORD_RESET`. */
+/** Valor de `origem` da linha de segurança `ADMIN_PASSWORD_RESET` (log técnico). */
 export const ORIGEM_RESET_SENHA_ADMIN = "comando:admin:reset-password";
 
 /** Identificação NÃO sensível do usuário alvo (nunca senha, hash ou token). */
@@ -72,7 +70,6 @@ export class RedefinicaoSenhaAdminService {
   constructor(
     private readonly usuariosRepository: UsuariosRepository,
     private readonly refreshTokensRepository: RefreshTokensRepository,
-    @InjectModel(EventoAuth.name) private readonly eventoModel: Model<EventoAuthDocument>,
   ) {}
 
   /** Somente leitura (dry-run). */
@@ -111,9 +108,8 @@ export class RedefinicaoSenhaAdminService {
     }
 
     try {
-      await this.eventoModel.create({
+      registrarEventoSeguranca("ADMIN_PASSWORD_RESET", {
         usuarioId: usuario._id,
-        tipo: "ADMIN_PASSWORD_RESET",
         ip: null,
         userAgent: null,
         origem: ORIGEM_RESET_SENHA_ADMIN,

@@ -25,6 +25,7 @@ import type { UploadMidiaDocument } from "./uploads/schemas/upload-midia.schema.
 import { UploadsMidiaRepository } from "./uploads/uploads-midia.repository.js";
 import { MENSAGEM_DE_RECUSA } from "./validacao/validacao-midia.types.js";
 import { ValidadorMidiaService } from "./validacao/validador-midia.service.js";
+import { FotosHistoricasRepository } from "./fotos-historicas/fotos-historicas.repository.js";
 
 /** Elemento de `Produto.midias` (subdocumento serializado com `id` no lugar de `_id`). */
 export type MidiaSubdocumento = ProdutoDocument["midias"][number];
@@ -117,8 +118,10 @@ export const MANUTENCAO_GALERIA = {
 } as const;
 
 export interface ResultadoManutencaoGaleria {
-  /** Produtos excluídos cujas mídias saíram da galeria neste ciclo. */
-  produtosLimpos: number;
+  /** Registros de upload apagados (produto excluído fisicamente e objeto já excluído do R2). */
+  registrosRemovidos: number;
+  /** Fotos históricas órfãs excluídas do R2. */
+  fotosOrfasExcluidas: number;
   /** Arquivos excluídos do R2 neste ciclo. */
   arquivosExcluidos: number;
   /** Arquivos cuja exclusão continua pendente (tentados de novo no próximo ciclo). */
@@ -135,6 +138,7 @@ export class GaleriaService implements OnApplicationBootstrap, OnModuleDestroy {
     private readonly uploadsRepository: UploadsMidiaRepository,
     @Inject(MEDIA_STORAGE) private readonly storage: MediaStorage,
     private readonly validador: ValidadorMidiaService,
+    private readonly fotosHistoricas: FotosHistoricasRepository,
   ) {}
 
   /** Fila por escopo (`produto:tipo:variante`) da reserva de vaga na solicitação (ver `emFilaDaGaleria`). */
@@ -159,38 +163,62 @@ export class GaleriaService implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   /**
-   * Fase 8.6 — um ciclo de manutenção, nunca concorrente dentro do processo:
-   *  1. (B-14) produtos EXCLUÍDOS que ainda guardam mídias: as mídias saem do produto e os registros ficam `removido`
-   *     (a cópia preservada das vendas, em `sales-snapshots/`, nunca é tocada);
-   *  2. (B-05) registros `removido` cujo arquivo ainda está no R2 (exclusão que falhou depois que a mídia saiu da
-   *     galeria — antes só um novo `DELETE` da mesma mídia a retomava, e a tela não oferece esse `DELETE`): o objeto é
-   *     excluído, com a mesma proteção de prefixo do `DELETE`.
+   * Um ciclo de manutenção, nunca concorrente dentro do processo:
+   *  1. (B-05) registros `removido` cujo arquivo ainda está no R2 (exclusão que falhou depois que a mídia saiu da
+   *     galeria, ou mídias de produto excluído fisicamente): o objeto é excluído, com a proteção de prefixo do `DELETE`.
+   *     Aquisições (ajuste A-5) — quando o produto já não existe, o REGISTRO só é apagado depois da exclusão confirmada
+   *     do objeto; com o R2 indisponível, continua pendente para o próximo ciclo.
+   *  2. (A-1) fotos históricas órfãs (gravadas por exclusões que não se concretizaram): apagadas do R2.
    * Falhas ficam para o próximo ciclo; nada é lançado para o chamador.
    */
-  executarManutencao(agora = new Date()): Promise<ResultadoManutencaoGaleria> {
-    this.manutencaoEmAndamento ??= this.manutencao(agora).finally(() => {
+  executarManutencao(): Promise<ResultadoManutencaoGaleria> {
+    this.manutencaoEmAndamento ??= this.manutencao().finally(() => {
       this.manutencaoEmAndamento = null;
     });
     return this.manutencaoEmAndamento;
   }
 
-  private async manutencao(agora: Date): Promise<ResultadoManutencaoGaleria> {
-    const resultado: ResultadoManutencaoGaleria = { produtosLimpos: 0, arquivosExcluidos: 0, arquivosPendentes: 0 };
-    for (const produto of await this.produtosRepository.listarExcluidosComMidias(MANUTENCAO_GALERIA.loteProdutos)) {
-      const ids = produto.midias.map((midia) => midia._id);
-      if (await this.produtosRepository.retirarMidiasDeExcluido(produto._id, ids)) resultado.produtosLimpos += 1;
-      for (const id of ids) {
-        await this.tolerarFalha("marcar upload de produto excluído como removido", id, () => this.uploadsRepository.marcarRemovido(id, agora));
+  private async manutencao(): Promise<ResultadoManutencaoGaleria> {
+    const resultado: ResultadoManutencaoGaleria = { registrosRemovidos: 0, arquivosExcluidos: 0, arquivosPendentes: 0, fotosOrfasExcluidas: 0 };
+    for (const registro of await this.uploadsRepository.listarExclusoesPendentes(MANUTENCAO_GALERIA.loteArquivos)) {
+      const produtoId = String(registro.produtoId);
+      const pendente = await this.excluirArquivo(produtoId, registro._id, registro.chave);
+      if (pendente) {
+        resultado.arquivosPendentes += 1;
+        continue;
+      }
+      resultado.arquivosExcluidos += 1;
+      if (!(await this.produtosRepository.encontrarPorId(produtoId))) {
+        await this.tolerarFalha("remover o registro do upload de produto excluído", registro._id, async () => {
+          if (await this.uploadsRepository.removerRegistroComObjetoExcluido(registro._id)) resultado.registrosRemovidos += 1;
+        });
       }
     }
-    for (const registro of await this.uploadsRepository.listarExclusoesPendentes(MANUTENCAO_GALERIA.loteArquivos)) {
-      const pendente = await this.excluirArquivo(String(registro.produtoId), registro._id, registro.chave);
-      if (pendente) resultado.arquivosPendentes += 1;
-      else resultado.arquivosExcluidos += 1;
+    for (const foto of await this.fotosHistoricas.listarComOrfas(MANUTENCAO_GALERIA.loteProdutos)) {
+      const chaves = chavesDaConfiguracao(this.configService);
+      for (const orfa of foto.orfas) {
+        // Releitura da chave efetiva IMEDIATAMENTE antes de cada exclusão (a listagem pode estar desatualizada): a foto
+        // efetiva nunca é apagada. Com chaves únicas por tentativa (riscos 9.2/9.3), uma órfã nunca vira efetiva depois.
+        if (orfa === foto.chave || orfa === (await this.fotosHistoricas.chaveEfetiva(foto._id))) {
+          await this.fotosHistoricas.retirarOrfa(foto._id, orfa);
+          continue;
+        }
+        if (!chaves.pertenceAoHistoricoDoProduto(orfa, String(foto._id))) {
+          this.logger.error(`Foto órfã recusada: a chave não pertence ao histórico do produto ${String(foto._id)}.`);
+          continue;
+        }
+        try {
+          await this.storage.excluirObjeto(orfa);
+          await this.fotosHistoricas.retirarOrfa(foto._id, orfa);
+          resultado.fotosOrfasExcluidas += 1;
+        } catch {
+          resultado.arquivosPendentes += 1;
+        }
+      }
     }
-    if (resultado.produtosLimpos + resultado.arquivosExcluidos + resultado.arquivosPendentes > 0) {
+    if (resultado.registrosRemovidos + resultado.arquivosExcluidos + resultado.arquivosPendentes + resultado.fotosOrfasExcluidas > 0) {
       this.logger.log(
-        `Manutenção da galeria: ${resultado.produtosLimpos} produto(s) excluído(s) limpo(s), ${resultado.arquivosExcluidos} arquivo(s) excluído(s), ${resultado.arquivosPendentes} pendente(s).`,
+        `Manutenção da galeria: ${resultado.arquivosExcluidos} arquivo(s) excluído(s), ${resultado.registrosRemovidos} registro(s) removido(s), ${resultado.fotosOrfasExcluidas} foto(s) histórica(s) órfã(s) excluída(s), ${resultado.arquivosPendentes} pendente(s).`,
       );
     }
     return resultado;

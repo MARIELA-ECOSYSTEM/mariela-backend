@@ -47,6 +47,10 @@ $raiz = Join-Path $env:TEMP ("mariela-testes-posse-" + [guid]::NewGuid().ToStrin
 New-Item -ItemType Directory -Path $raiz | Out-Null
 $relDir = Join-Path $raiz "relatorios"
 $script:bancosCriados = New-Object System.Collections.ArrayList
+# Aquisições (22/12/2026): o total de coleções vem da POLÍTICA (`lib/politica.ts`, hoje 17), nunca de um número fixo.
+$politicaAtual = Invoke-CliBackup -Argumentos @("politica")
+$NColecoes = @($politicaAtual.resultado.colecoesIncluidas).Count
+if (-not $politicaAtual.ok -or $NColecoes -lt 1) { throw "não foi possível ler a política de backup" }
 function Banco([int]$N) { $b = "mariela_restore_20260103_" + $N.ToString("000000"); [void]$script:bancosCriados.Add($b); return $b }
 
 # --- credenciais sintéticas (só stdin) -------------------------------------------------------------------------
@@ -175,8 +179,8 @@ try {
     $r1 = Esperar $p1; $r2 = Esperar $p2
     Exigir ((@($r1.Codigo, $r2.Codigo) | Sort-Object) -join "," -eq "0,1") "códigos $($r1.Codigo),$($r2.Codigo)"
     $s = Estado $b
-    Exigir ($s.dados -eq 27 -and $s.posse.Count -eq 1 -and $s.posse[0].estado -eq "VERIFICADO" -and $s.congeladas -eq 27) "destino: dados=$($s.dados) posse=$($s.posse | ConvertTo-Json -Compress) congeladas=$($s.congeladas)"
-    "um PASSOU (destino VERIFICADO, 27 coleções congeladas), outro recusado"
+    Exigir ($s.dados -eq $NColecoes -and $s.posse.Count -eq 1 -and $s.posse[0].estado -eq "VERIFICADO" -and $s.congeladas -eq $NColecoes) "destino: dados=$($s.dados) posse=$($s.posse | ConvertTo-Json -Compress) congeladas=$($s.congeladas)"
+    "um PASSOU (destino VERIFICADO, $NColecoes coleções congeladas), outro recusado"
   }
   Caso "T01b" "dois restore-test SIMULTÂNEOS em destinos DIFERENTES → a trava local serializa: um prossegue, o outro é recusado" {
     $b2 = Banco 2; $b3 = Banco 3
@@ -232,11 +236,11 @@ try {
     $v = JsonDe (Esperar $vig 130)
     $null = Esperar $p
     $rel = Relatorio $b
-    # 28 = 27 coleções de dados + 1 de controle (posse): menos que isso = o mongorestore ainda não tinha terminado.
-    Exigir ($v.inserido -and $v.viu -lt 28) "a escrita não ocorreu durante o restore: $($v | ConvertTo-Json -Compress)"
+    # $NColecoes + 1 = coleções de dados + 1 de controle (posse): menos que isso = o mongorestore ainda não tinha terminado.
+    Exigir ($v.inserido -and $v.viu -lt ($NColecoes + 1)) "a escrita não ocorreu durante o restore: $($v | ConvertTo-Json -Compress)"
     Exigir ($rel.resultado -ne "PASSOU" -and $rel.exigeIntervencao) "resultado $($rel.resultado)"
     Exigir ((Estado $b).alheios.produtos -eq 1) "documento alheio perdido"
-    "alheio inserido com $($v.viu)/28 coleções criadas; $($rel.resultado); alheio preservado"
+    "alheio inserido com $($v.viu)/$($NColecoes + 1) coleções criadas; $($rel.resultado); alheio preservado"
   }
 
   # ================================== T04: durante/depois da validação ==================================
@@ -283,8 +287,8 @@ try {
     $lb = Gerir "Liberar" $b $r.Rel.execucaoId
     $rm = Gerir "Remover" $b $r.Rel.execucaoId
     $s = Estado $b
-    Exigir ($vf.Rel.resultado -eq "DIVERGENTE" -and $lb.Rel.estadoDepois -eq "INTERVENCAO_NECESSARIA" -and $rm.Codigo -eq 1 -and $s.alheios.vendas -eq 1 -and $s.dados -eq 27) "verificar=$($vf.Rel.resultado) liberar=$($lb.Rel.estadoDepois) remover=$($rm.Rel.resultado) alheio=$($s.alheios.vendas)"
-    "Verificar=DIVERGENTE; Liberar→INTERVENCAO_NECESSARIA; Remover recusado (estado incompatível); alheio e 27 coleções preservados"
+    Exigir ($vf.Rel.resultado -eq "DIVERGENTE" -and $lb.Rel.estadoDepois -eq "INTERVENCAO_NECESSARIA" -and $rm.Codigo -eq 1 -and $s.alheios.vendas -eq 1 -and $s.dados -eq $NColecoes) "verificar=$($vf.Rel.resultado) liberar=$($lb.Rel.estadoDepois) remover=$($rm.Rel.resultado) alheio=$($s.alheios.vendas)"
+    "Verificar=DIVERGENTE; Liberar→INTERVENCAO_NECESSARIA; Remover recusado (estado incompatível); alheio e $NColecoes coleções preservados"
   }
 
   # ========================================== T05: durante a limpeza ==========================================
@@ -308,7 +312,7 @@ try {
     Exigir (-not $l.limpo -and $l.motivo -eq "ALHEIO_CRIADO_DURANTE_LIMPEZA") "resultado: $($l.motivo)"
     $s = Estado $b
     Exigir ((@($s.colecoes) -join ",") -eq "alheia_t05" -and $s.alheios.alheia_t05 -eq 1) "estado final: $($s.colecoes -join ',')"
-    "após congelar: 121; após verificar: produtos rejeitada, coleção nova criada; limpeza removeu só as 27 + controle; alheia_t05 preservada"
+    "após congelar: 121; após verificar: produtos rejeitada, coleção nova criada; limpeza removeu só as $NColecoes + controle; alheia_t05 preservada"
   }
   Caso "T05b" "documento alheio ANTES da limpeza → nada removido, descongelamento controlado (A-07), INTERVENCAO" {
     $b = Banco 12; $x = [guid]::NewGuid().ToString(); DestinoComPosse $b $x
@@ -316,8 +320,8 @@ try {
     $l = Aux @("limpar-com-ganchos", $b, $x, $archBase, $manBase, "nenhum")
     Exigir (-not $l.limpo -and $l.motivo -eq "DADOS_ALHEIOS" -and @($l.removidas).Count -eq 0 -and $l.estadoFinal -eq "INTERVENCAO_NECESSARIA") "resultado: $($l.motivo) $($l.estadoFinal)"
     $s = Estado $b
-    Exigir ($s.dados -eq 27 -and $s.alheios.vendas -eq 1 -and $s.congeladas -eq 0) "estado: dados=$($s.dados) congeladas=$($s.congeladas)"
-    "DADOS_ALHEIOS; 0 removidas; 27 coleções intactas; o congelamento aplicado pela limpeza foi desfeito; INTERVENCAO_NECESSARIA"
+    Exigir ($s.dados -eq $NColecoes -and $s.alheios.vendas -eq 1 -and $s.congeladas -eq 0) "estado: dados=$($s.dados) congeladas=$($s.congeladas)"
+    "DADOS_ALHEIOS; 0 removidas; $NColecoes coleções intactas; o congelamento aplicado pela limpeza foi desfeito; INTERVENCAO_NECESSARIA"
   }
   Caso "T05c" "A-05: coleção apagada e RECRIADA com dado alheio entre a verificação e o drop → preservada (collectionUUID)" {
     $b = Banco 13; $x = [guid]::NewGuid().ToString(); DestinoComPosse $b $x
@@ -332,7 +336,7 @@ try {
     $null = Aux @("modificar", $b, "mesmo-id-outro-conteudo", (Join-Path $raiz "t05d.json"))
     $l = Aux @("limpar-com-ganchos", $b, $x, $archTipos, ($archTipos -replace '\.archive\.gz$', '.manifest.json'), "nenhum")
     Exigir (-not $l.limpo -and $l.motivo -eq "DADOS_ALHEIOS" -and @($l.removidas).Count -eq 0) "resultado: $($l.motivo)"
-    Exigir ((Estado $b).alheios.eventos_auth -eq 1) "substituição alheia perdida"
+    Exigir ((Estado $b).alheios.movimentacoes_estoque -eq 1) "substituição alheia perdida"
     "mesmo _id, outro conteúdo → DADOS_ALHEIOS (divergentes=1); nada removido"
   }
 
@@ -364,7 +368,7 @@ try {
   Caso "T06b" "a PRÓXIMA execução registra a interrompida e NÃO toca o destino dela; restore no MESMO destino é recusado" {
     $b = Banco 20; $antes = Estado $b
     $r = Restore $archBase (Banco 21)
-    Exigir ($r.Codigo -eq 0 -and $r.Rel.execucaoAnteriorInterrompida.execucaoId -eq $script:interrompidas[$b]) "não registrou a interrompida"
+    Exigir ($r.Codigo -eq 0 -and $r.Rel.execucaoAnteriorInterrompida.execucaoId -eq $script:interrompidas[$b]) "não registrou a interrompida: código=$($r.Codigo) resultado=$($r.Rel.resultado) registrada=$($r.Rel.execucaoAnteriorInterrompida | ConvertTo-Json -Compress -Depth 3) esperada=$($script:interrompidas[$b])"
     $r2 = Restore $archBase $b
     Exigir ($r2.Codigo -eq 1) "restore no destino interrompido não foi recusado"
     Exigir ((($antes.contagens | ConvertTo-Json -Compress) -eq ((Estado $b).contagens | ConvertTo-Json -Compress))) "o destino interrompido mudou"
@@ -425,8 +429,8 @@ try {
       $v = JsonDe (Esperar $vig 130)
       Exigir ($v.adulterado) "adulteração não ocorreu"
       Exigir ($r.Codigo -eq 1 -and $r.Rel.resultado -eq "FALHOU_DESTINO_PARCIAL" -and $r.Rel.exigeIntervencao) "$($par[1]): $($r.Rel.resultado)"
-      Exigir ((Estado $b).dados -ge 27) "$($par[1]): coleções removidas"
-      $out += "$($par[1]) → FALHOU_DESTINO_PARCIAL, 27 coleções intactas"
+      Exigir ((Estado $b).dados -ge $NColecoes) "$($par[1]): coleções removidas"
+      $out += "$($par[1]) → FALHOU_DESTINO_PARCIAL, $NColecoes coleções intactas"
     }
     $out -join "; "
   }
@@ -451,18 +455,18 @@ try {
   }
 
   # ======================================= T12: fluxo normal do operador =======================================
-  Caso "T12" "fluxo normal: PASSOU = VERIFICADO (posse persistente, 27 congeladas, trava livre) → Liberar → Remover (sem dropDatabase)" {
+  Caso "T12" "fluxo normal: PASSOU = VERIFICADO (posse persistente, todas congeladas, trava livre) → Liberar → Remover (sem dropDatabase)" {
     $b = Banco 27
     $r = Restore $archBase $b
     Exigir ($r.Codigo -eq 0 -and $r.Rel.resultado -eq "PASSOU" -and $r.Rel.estadoDestino -eq "VERIFICADO") "resultado $($r.Rel.resultado)"
     $s = Estado $b
-    Exigir ($s.dados -eq 27 -and $s.congeladas -eq 27 -and $s.posse[0].estado -eq "VERIFICADO") "destino: $($s | ConvertTo-Json -Compress -Depth 3)"
+    Exigir ($s.dados -eq $NColecoes -and $s.congeladas -eq $NColecoes -and $s.posse[0].estado -eq "VERIFICADO") "destino: $($s | ConvertTo-Json -Compress -Depth 3)"
     $c = LerTrava
     Exigir ($c.livre -eq $true -and $c.ultimaExecucao -eq $r.Rel.execucaoId) "trava não liberada"
     Exigir (@($r.Rel.condicoesPassou.PSObject.Properties | Where-Object { -not $_.Value }).Count -eq 0) "condições do PASSOU"
     $lb = Gerir "Liberar" $b $r.Rel.execucaoId
     $s2 = Estado $b
-    Exigir ($lb.Codigo -eq 0 -and $s2.posse[0].estado -eq "LIBERACAO_AUTORIZADA" -and $s2.dados -eq 27 -and $s2.congeladas -eq 27) "liberação: $($lb.Rel.resultado)"
+    Exigir ($lb.Codigo -eq 0 -and $s2.posse[0].estado -eq "LIBERACAO_AUTORIZADA" -and $s2.dados -eq $NColecoes -and $s2.congeladas -eq $NColecoes) "liberação: $($lb.Rel.resultado)"
     $rm = Gerir "Remover" $b $r.Rel.execucaoId
     Exigir ($rm.Codigo -eq 0 -and $rm.Rel.resultado -eq "CANCELADO_COM_LIMPEZA_COMPROVADA" -and -not (Estado $b).existe) "remoção: $($rm.Rel.resultado)"
     "PASSOU → VERIFICADO (8/8 condições); Liberar → LIBERACAO_AUTORIZADA (nada removido, ainda congelado); Remover → banco inexistente"
@@ -543,7 +547,7 @@ try {
     "guardião sem escrita/rename; validationAction=warn → Verificar DIVERGENTE (destino.protegido); Liberar → INTERVENCAO_NECESSARIA"
   }
   Caso "AU05" "bootstrap (root): pode tudo (bypass, collMod, drop) — uso restrito à configuração; alterações detectadas" {
-    $t = Aux @("tentar", $bA, "insertBypass", "eventos_auth") "admin"
+    $t = Aux @("tentar", $bA, "insertBypass", "movimentacoes_estoque") "admin"
     Exigir $t.aceita "root sem bypass (inesperado)"
     "root aceita bypassDocumentValidation (documentado: credencial bootstrap fora do fluxo, DPAPI)"
   }
@@ -649,7 +653,7 @@ try {
 
   # ================================================ T09 ===========================================================
   Caso "T09" "consolidado: TODO documento alheio gravado nos testes continua no banco" {
-    $esperado = @{ 5 = "produtos"; 6 = "produtos"; 10 = "vendas"; 11 = "alheia_t05"; 12 = "vendas"; 13 = $null; 14 = "eventos_auth"; 22 = "produtos" }
+    $esperado = @{ 5 = "produtos"; 6 = "produtos"; 10 = "vendas"; 11 = "alheia_t05"; 12 = "vendas"; 13 = $null; 14 = "movimentacoes_estoque"; 22 = "produtos" }
     $linhas = @()
     foreach ($n in $esperado.Keys | Sort-Object) {
       $b = "mariela_restore_20260103_" + ([int]$n).ToString("000000")

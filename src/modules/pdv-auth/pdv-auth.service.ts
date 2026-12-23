@@ -1,9 +1,8 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import { InjectModel } from "@nestjs/mongoose";
 import { JwtService } from "@nestjs/jwt";
-import type { Model, Types } from "mongoose";
+import type { Types } from "mongoose";
 import { ApiException } from "../../common/exceptions/api.exception.js";
 import type { Configuration } from "../../config/configuration.js";
 import { VendedoresRepository } from "../vendedores/vendedores.repository.js";
@@ -15,8 +14,8 @@ import { PdvAuthLoginThrottleService } from "./pdv-auth-login-throttle.service.j
 import { PdvAuthRepository } from "./pdv-auth.repository.js";
 import type { LoginPdvDto } from "./dto/login-pdv.dto.js";
 import type { RefreshPdvDto } from "./dto/refresh-pdv.dto.js";
-import { EventoPdvAuth, type EventoPdvAuthDocument, type TipoEventoPdvAuth } from "./schemas/evento-pdv-auth.schema.js";
 import type { ContextoRequisicaoPdv, PdvJwtPayload, ResultadoAutenticacaoPdv, VendedorPublicoPdv } from "./pdv-auth.types.js";
+import { registrarEventoSeguranca, type TipoEventoPdvAuth } from "../../common/logger/evento-seguranca.js";
 
 /**
  * Autenticação do MARIELA PDV — espelha `AuthService` (ADMIN) passo a passo
@@ -35,7 +34,6 @@ export class PdvAuthService {
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService<Configuration>,
     private readonly pdvAuthLoginThrottleService: PdvAuthLoginThrottleService,
-    @InjectModel(EventoPdvAuth.name) private readonly eventoModel: Model<EventoPdvAuthDocument>,
   ) {}
 
   async login(dto: LoginPdvDto, contexto: ContextoRequisicaoPdv): Promise<ResultadoAutenticacaoPdv> {
@@ -210,6 +208,10 @@ export class PdvAuthService {
     tipo: TipoEventoPdvAuth,
     contexto: ContextoRequisicaoPdv,
   ): Promise<void> {
-    await this.eventoModel.create({ vendedorId, tipo, ip: contexto.ip, userAgent: contexto.userAgent });
+    registrarEventoSeguranca(tipo, {
+      vendedorId,
+      ip: contexto.ip,
+      userAgent: contexto.userAgent,
+    });
   }
 }

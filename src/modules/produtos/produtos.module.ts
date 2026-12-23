@@ -9,14 +9,12 @@ import { SequenciasModule } from "../sequencias/sequencias.module.js";
 import { ProdutosController } from "./produtos.controller.js";
 import { ProdutosRepository } from "./produtos.repository.js";
 import { ProdutosService } from "./produtos.service.js";
-import { EventoProduto, EventoProdutoSchema } from "./schemas/evento-produto.schema.js";
 import { Produto, ProdutoSchema } from "./schemas/produto.schema.js";
 
 @Module({
   imports: [
     MongooseModule.forFeature([
       { name: Produto.name, schema: ProdutoSchema },
-      { name: EventoProduto.name, schema: EventoProdutoSchema },
       // Fase 22.3 — o cadastro de tamanho com saldo inicial grava a linha do ledger na MESMA transação do saldo. Só o
       // schema (mesmo padrão de `VendasModule`), nunca `EstoqueModule`: este já importa `ProdutosModule`, e importá-lo
       // aqui criaria um ciclo de módulos.

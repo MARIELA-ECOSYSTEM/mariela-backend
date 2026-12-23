@@ -1,10 +1,10 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, spyOn } from "bun:test";
 import { ConfigService } from "@nestjs/config";
 import { JwtService } from "@nestjs/jwt";
-import { getConnectionToken, getModelToken } from "@nestjs/mongoose";
+import { getConnectionToken } from "@nestjs/mongoose";
 import { Test, type TestingModule } from "@nestjs/testing";
 import { randomBytes, randomUUID } from "node:crypto";
-import { Types, type Connection, type Model } from "mongoose";
+import { Types, type Connection } from "mongoose";
 import { AppModule } from "../../app.module.js";
 import { ERROR_CODES, type ErrorCode } from "../../common/constants/error-codes.constant.js";
 import { ApiException } from "../../common/exceptions/api.exception.js";
@@ -14,7 +14,7 @@ import { MONGODB_URI_TESTE } from "../../test-utils/mongo-teste.util.js";
 import { AuthService } from "./auth.service.js";
 import { DesativacaoAdminService, FalhaDesativacaoAdmin, ORIGEM_DESATIVACAO_ADMIN, type ResultadoDesativacao } from "./desativacao-admin.service.js";
 import { RefreshTokensRepository } from "./refresh-tokens.repository.js";
-import { EventoAuth, type EventoAuthDocument } from "./schemas/evento-auth.schema.js";
+import { destinoEventosSeguranca } from "../../common/logger/evento-seguranca.js";
 import { UsuariosRepository } from "./usuarios.repository.js";
 
 /**
@@ -49,7 +49,9 @@ describe("DesativacaoAdminService (integração — MongoDB real, Fase 60.4.3.1.
   let desativacao: DesativacaoAdminService;
   let usuarios: UsuariosRepository;
   let tokens: RefreshTokensRepository;
-  let eventos: Model<EventoAuthDocument>;
+  // Eventos de segurança agora vão para o log técnico: o teste observa o destino das linhas.
+  const capturados: { tipo: string; linha: Record<string, unknown> }[] = [];
+  let falharRegistro = false;
   let jwt: JwtService;
   let config: ConfigService<Configuration>;
   let connection: Connection;
@@ -61,12 +63,15 @@ describe("DesativacaoAdminService (integração — MongoDB real, Fase 60.4.3.1.
     auth = moduleRef.get(AuthService);
     usuarios = moduleRef.get(UsuariosRepository, { strict: false });
     tokens = moduleRef.get(RefreshTokensRepository, { strict: false });
-    eventos = moduleRef.get<Model<EventoAuthDocument>>(getModelToken(EventoAuth.name), { strict: false });
+    spyOn(destinoEventosSeguranca, "registrar").mockImplementation((tipo, linha) => {
+      if (falharRegistro) throw new Error("falha simulada de escrita");
+      capturados.push({ tipo, linha });
+    });
     jwt = moduleRef.get(JwtService, { strict: false });
     config = moduleRef.get<ConfigService<Configuration>>(ConfigService, { strict: false });
     connection = moduleRef.get(getConnectionToken());
     // As MESMAS instâncias de repositório que o `AuthService` usa: os espiões pausam o login/refresh reais.
-    desativacao = new DesativacaoAdminService(usuarios, tokens, eventos);
+    desativacao = new DesativacaoAdminService(usuarios, tokens);
   });
 
   afterEach(() => {
@@ -77,7 +82,6 @@ describe("DesativacaoAdminService (integração — MongoDB real, Fase 60.4.3.1.
     const meus = await connection.collection("usuarios").find({ email: { $regex: `^${PREFIXO_EMAIL.replaceAll(".", "\\.")}` } }).toArray();
     const ids = meus.map((usuario) => usuario["_id"]);
     await connection.collection("refresh_tokens").deleteMany({ usuarioId: { $in: ids } });
-    await connection.collection("eventos_auth").deleteMany({ usuarioId: { $in: ids } });
     await connection.collection("usuarios").deleteMany({ _id: { $in: ids } });
     await moduleRef.close();
   });
@@ -91,7 +95,8 @@ describe("DesativacaoAdminService (integração — MongoDB real, Fase 60.4.3.1.
   const desativar = (email: string, executor: string | null = "operador-de-teste") => desativacao.desativar({ email, motivo: MOTIVO, executor });
   const login = (email: string) => auth.login({ usuario: email, senha: SENHA }, contexto);
   const validas = (usuarioId: Types.ObjectId) => tokens.contarValidosDoUsuario(usuarioId, new Date());
-  const eventosDe = (usuarioId: Types.ObjectId, tipo: string) => connection.collection("eventos_auth").find({ usuarioId, tipo }).toArray();
+  const eventosDe = async (usuarioId: Types.ObjectId, tipo: string) =>
+    capturados.filter((c) => c.tipo === tipo && c.linha["usuarioId"] === usuarioId.toHexString()).map((c) => c.linha);
   const documento = (email: string) => connection.collection("usuarios").findOne({ email });
   /** Mesma verificação do `JwtAuthGuard` (assinatura + expiração), com o segredo do Backoffice — não o do PDV. */
   const verificarAccessToken = (token: string) => jwt.verifyAsync<{ sub: string }>(token, { secret: config.get("jwt.accessSecret", { infer: true }) });
@@ -131,7 +136,7 @@ describe("DesativacaoAdminService (integração — MongoDB real, Fase 60.4.3.1.
       const [evento, ...outros] = await eventosDe(alvo.objectId, "ADMIN_DEACTIVATED");
       expect(outros).toEqual([]);
       expect(evento).toMatchObject({ motivo: MOTIVO, executor: "operador-de-teste", origem: ORIGEM_DESATIVACAO_ADMIN, sessoesRevogadas: 3, reconciliado: false });
-      expect(evento?.["desativadoEm"]).toEqual(depois?.["desativadoEm"]);
+      expect(evento?.["desativadoEm"]).toEqual((depois?.["desativadoEm"] as Date).toISOString());
       const textoDoEvento = JSON.stringify(evento);
       for (const sessao of sessoes) expect(textoDoEvento).not.toContain(sessao.refreshToken);
       expect(textoDoEvento).not.toContain(String(antes?.["senhaHash"]));
@@ -286,6 +291,7 @@ describe("DesativacaoAdminService (integração — MongoDB real, Fase 60.4.3.1.
       }));
 
       const erro = await falhaDe(desativar(alvo.email));
+      falharRegistro = false;
       expect(erro).toBeInstanceOf(FalhaDesativacaoAdmin);
       if (erro instanceof FalhaDesativacaoAdmin) expect({ etapa: erro.etapa, usuarioInativo: erro.usuarioInativo }).toEqual({ etapa: "revogacao", usuarioInativo: true });
       expect(await validas(alvo.objectId)).toBe(1); // a revogação não aconteceu...
@@ -314,11 +320,10 @@ describe("DesativacaoAdminService (integração — MongoDB real, Fase 60.4.3.1.
     it("falha ao gravar o evento: a marca é desfeita e a reexecução grava o evento UMA vez", async () => {
       const alvo = await criarAdmin("falha-evento");
       await login(alvo.email);
-      restaurar.push(spyOn(eventos, "create").mockImplementation(async () => {
-        throw new Error("falha simulada de escrita");
-      }));
+      falharRegistro = true;
 
       const erro = await falhaDe(desativar(alvo.email));
+      falharRegistro = false;
       expect(erro).toBeInstanceOf(FalhaDesativacaoAdmin);
       if (erro instanceof FalhaDesativacaoAdmin) expect({ etapa: erro.etapa, reivindicacaoPresa: erro.reivindicacaoPresa }).toEqual({ etapa: "auditoria", reivindicacaoPresa: false });
       expect((await documento(alvo.email))?.["desativacaoAuditadaEm"]).toBeNull();
@@ -332,14 +337,13 @@ describe("DesativacaoAdminService (integração — MongoDB real, Fase 60.4.3.1.
 
     it("falha ao gravar o evento E ao desfazer a marca: sinalizado como intervenção manual (nunca grava evento duplicado)", async () => {
       const alvo = await criarAdmin("falha-marca");
-      restaurar.push(spyOn(eventos, "create").mockImplementation(async () => {
-        throw new Error("falha simulada de escrita");
-      }));
+      falharRegistro = true;
       restaurar.push(spyOn(usuarios, "liberarAuditoriaDesativacao").mockImplementation(async () => {
         throw new Error("falha simulada de escrita");
       }));
 
       const erro = await falhaDe(desativar(alvo.email));
+      falharRegistro = false;
       expect(erro instanceof FalhaDesativacaoAdmin && erro.reivindicacaoPresa).toBe(true);
       for (const espiao of restaurar.splice(0)) espiao.mockRestore();
 

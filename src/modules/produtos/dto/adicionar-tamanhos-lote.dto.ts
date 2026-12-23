@@ -1,7 +1,8 @@
-import { ApiProperty } from "@nestjs/swagger";
+import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { Type } from "class-transformer";
-import { ArrayMaxSize, ArrayMinSize, IsArray, ValidateNested } from "class-validator";
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsOptional, ValidateNested } from "class-validator";
 import { AdicionarTamanhoDto } from "./adicionar-tamanho.dto.js";
+import { CustoAberturaDto } from "./custo-abertura.dto.js";
 
 /** Fase 8.6 (A-03) — máximo de tamanhos num único lote (a grade de uma cor cabe com folga). */
 export const LIMITE_TAMANHOS_POR_LOTE = 20;
@@ -18,4 +19,10 @@ export class AdicionarTamanhosLoteDto {
   @ValidateNested({ each: true })
   @Type(() => AdicionarTamanhoDto)
   tamanhos!: AdicionarTamanhoDto[];
+
+  @ApiPropertyOptional({ type: CustoAberturaDto, description: "Aquisições — custo da abertura (só na 1ª entrada de produto sem aquisição)." })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => CustoAberturaDto)
+  custoAbertura?: CustoAberturaDto;
 }

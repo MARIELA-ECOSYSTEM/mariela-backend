@@ -1,6 +1,8 @@
 import type { QueryFilter } from "mongoose";
 import {
+  APTOS_EXCLUSAO,
   COM_ESTOQUE,
+  DIAS_ZERADO_PARA_EXCLUSAO,
   EH_NOVIDADE,
   EM_PROMOCAO,
   FACETAS_PRODUTO,
@@ -10,9 +12,9 @@ import type { Produto } from "./schemas/produto.schema.js";
 
 export type SelecaoFacetas = Partial<Record<ChaveFaceta, string[]>>;
 
-/** Filtro aplicado SEMPRE, independente de facetas: nunca traz excluídos; `busca` livre em nome/código/categoria. */
+/** Filtro aplicado SEMPRE, independente de facetas: `busca` livre em nome/código/categoria. */
 export function filtroSempreAtivo(busca?: string): QueryFilter<Produto> {
-  const filtro: QueryFilter<Produto> = { excluidoEm: null };
+  const filtro: QueryFilter<Produto> = {};
   const termo = busca?.trim();
   if (termo) {
     const regex = new RegExp(termo.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
@@ -35,7 +37,11 @@ export function condicaoFaceta(chave: ChaveFaceta, valores: string[]): QueryFilt
     case FACETAS_PRODUTO.fornecedores:
       return { fornecedorId: { $in: valores } };
     case FACETAS_PRODUTO.estoque:
-      return combinarOu(valores.map((v) => (v === COM_ESTOQUE ? { quantidadeTotal: { $gt: 0 } } : { quantidadeTotal: { $lte: 0 } })));
+      return combinarOu(
+        valores.map((v) =>
+          v === COM_ESTOQUE ? { quantidadeTotal: { $gt: 0 } } : v === APTOS_EXCLUSAO ? condicaoAptosExclusao() : { quantidadeTotal: { $lte: 0 } },
+        ),
+      );
     case FACETAS_PRODUTO.promocao:
       return combinarOu(valores.map((v) => ({ ehPromocao: v === EM_PROMOCAO })));
     case FACETAS_PRODUTO.novidade:
@@ -43,6 +49,19 @@ export function condicaoFaceta(chave: ChaveFaceta, valores: string[]): QueryFilt
     default:
       return null;
   }
+}
+
+/**
+ * Aquisições — produto apto à exclusão física: saldo zero há pelo menos 7 dias consecutivos (`estoqueZeradoEm`), ou
+ * nunca estocado, sem aquisição e cadastrado há 7 dias. Mesma regra de `aptoParaExclusaoEm` (exclusão), avaliada na
+ * consulta — nenhum job. Bloqueios raros (devolução pendente) são conferidos na própria exclusão.
+ */
+export function condicaoAptosExclusao(agora = new Date()): QueryFilter<Produto> {
+  const limite = new Date(agora.getTime() - DIAS_ZERADO_PARA_EXCLUSAO * 24 * 60 * 60 * 1000);
+  return {
+    quantidadeTotal: 0,
+    $or: [{ estoqueZeradoEm: { $lte: limite } }, { estoqueZeradoEm: null, aquisicaoId: null, criadoEm: { $lte: limite } }],
+  };
 }
 
 function combinarOu(condicoes: QueryFilter<Produto>[]): QueryFilter<Produto> {
@@ -62,4 +81,16 @@ export function combinarFiltros(
 
   if (condicoes.length === 0) return base;
   return { $and: [base, ...condicoes] };
+}
+
+/**
+ * Data a partir da qual o produto zerado pode ser excluído: 7 dias depois de `estoqueZeradoEm` (o campo é gravado pelo
+ * Backend na operação que zera o saldo e limpo por qualquer entrada — a contagem não depende de nenhum timer). Produto
+ * que nunca teve estoque (`estoqueZeradoEm` nulo, sem aquisição): 7 dias depois do cadastro. `null` = não está zerado.
+ */
+export function aptoParaExclusaoEm(produto: { quantidadeTotal: number; estoqueZeradoEm: Date | null; aquisicaoId: unknown; criadoEm: Date }): Date | null {
+  if (produto.quantidadeTotal !== 0) return null;
+  if (produto.estoqueZeradoEm) return new Date(produto.estoqueZeradoEm.getTime() + DIAS_ZERADO_PARA_EXCLUSAO * 24 * 60 * 60 * 1000);
+  if (!produto.aquisicaoId) return new Date(produto.criadoEm.getTime() + DIAS_ZERADO_PARA_EXCLUSAO * 24 * 60 * 60 * 1000);
+  return null; // vinculado a uma aquisição e nunca estocado: só depois da confirmação (ou do desvínculo)
 }

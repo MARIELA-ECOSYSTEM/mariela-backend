@@ -1,7 +1,6 @@
 import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Post, Put, Query, Req, UseGuards } from "@nestjs/common";
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
 import type { Request } from "express";
-import { CurrentUser } from "../../common/decorators/current-user.decorator.js";
 import { Roles } from "../../common/decorators/roles.decorator.js";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard.js";
 import { RolesGuard } from "../../common/guards/roles.guard.js";
@@ -28,8 +27,8 @@ export class FornecedoresController {
 
   @Post()
   @ApiOperation({ summary: "Cadastra um fornecedor." })
-  async criar(@Body() dto: CriarFornecedorDto, @CurrentUser("sub") usuarioId: string) {
-    return { data: await this.fornecedoresService.criar(dto, usuarioId) };
+  async criar(@Body() dto: CriarFornecedorDto) {
+    return { data: await this.fornecedoresService.criar(dto) };
   }
 
   /**
@@ -76,15 +75,15 @@ export class FornecedoresController {
 
   @Put(":id")
   @ApiOperation({ summary: "Atualiza os dados do fornecedor (substituição completa)." })
-  async atualizar(@Param("id") id: string, @Body() dto: AtualizarFornecedorDto, @CurrentUser("sub") usuarioId: string) {
-    return { data: await this.fornecedoresService.atualizar(id, dto, usuarioId) };
+  async atualizar(@Param("id") id: string, @Body() dto: AtualizarFornecedorDto) {
+    return { data: await this.fornecedoresService.atualizar(id, dto) };
   }
 
   @Delete(":id")
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: "Remove o fornecedor (soft delete — bloqueado se houver produtos vinculados)." })
-  async excluir(@Param("id") id: string, @CurrentUser("sub") usuarioId: string) {
-    await this.fornecedoresService.excluir(id, usuarioId);
+  async excluir(@Param("id") id: string) {
+    await this.fornecedoresService.excluir(id);
     return { data: { id } };
   }
 }

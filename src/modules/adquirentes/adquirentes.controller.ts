@@ -1,6 +1,5 @@
 import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Patch, Post, Query, UseGuards } from "@nestjs/common";
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
-import { CurrentUser } from "../../common/decorators/current-user.decorator.js";
 import { Roles } from "../../common/decorators/roles.decorator.js";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard.js";
 import { RolesGuard } from "../../common/guards/roles.guard.js";
@@ -31,8 +30,8 @@ export class AdquirentesController {
 
   @Post()
   @ApiOperation({ summary: "Cadastra uma adquirente de cartão. A tabela de tarifas é opcional na criação." })
-  async criar(@Body() dto: CriarAdquirenteDto, @CurrentUser("sub") usuarioId: string) {
-    return { data: await this.adquirentesService.criar(dto, usuarioId) };
+  async criar(@Body() dto: CriarAdquirenteDto) {
+    return { data: await this.adquirentesService.criar(dto) };
   }
 
   @Get()
@@ -49,15 +48,15 @@ export class AdquirentesController {
 
   @Patch(":id")
   @ApiOperation({ summary: "Atualiza parcialmente os dados da adquirente. Ao enviar tabelaTarifas, ela substitui a tabela inteira." })
-  async atualizar(@Param("id") id: string, @Body() dto: AtualizarAdquirenteDto, @CurrentUser("sub") usuarioId: string) {
-    return { data: await this.adquirentesService.atualizar(id, dto, usuarioId) };
+  async atualizar(@Param("id") id: string, @Body() dto: AtualizarAdquirenteDto) {
+    return { data: await this.adquirentesService.atualizar(id, dto) };
   }
 
   @Delete(":id")
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: "Remove a adquirente (soft delete — o histórico é preservado)." })
-  async excluir(@Param("id") id: string, @CurrentUser("sub") usuarioId: string) {
-    await this.adquirentesService.excluir(id, usuarioId);
+  async excluir(@Param("id") id: string) {
+    await this.adquirentesService.excluir(id);
     return { data: { id } };
   }
 }

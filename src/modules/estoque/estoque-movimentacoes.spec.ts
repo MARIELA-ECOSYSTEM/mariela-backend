@@ -49,17 +49,17 @@ describe("EstoqueService.listarMovimentacoes (MongoDB real)", () => {
   });
 
   afterAll(async () => {
-    for (const colecao of ["produtos", "eventos_produto", "movimentacoes_estoque"]) await connection.collection(colecao).deleteMany({});
+    for (const colecao of ["produtos", "movimentacoes_estoque"]) await connection.collection(colecao).deleteMany({});
     await connection.collection<Sequencia>("sequencias").deleteMany({ _id: "produto" });
     await moduleRef.close();
   });
 
   /** Produto com 2 cores × 2 tamanhos e saldo inicial 0 (sem ledger); devolve os ids. */
   async function produtoComGrade() {
-    const produto = await produtos.criar({ nome: `Mov 8.1 ${Date.now()}-${randomUUID()}`, categoria: "Vestidos", precoCusto: 10, precoVenda: 20 }, null);
+    const produto = await produtos.criar({ nome: `Mov 8.1 ${Date.now()}-${randomUUID()}`, categoria: "Vestidos", precoVenda: 20 });
     const grade: Record<string, { varianteId: string; tamanhoId: string }> = {};
     for (const cor of ["Preto", "Azul"]) {
-      const varianteId = String((await produtos.adicionarVariante(produto.id, { cor }, null))._id);
+      const varianteId = String((await produtos.adicionarVariante(produto.id, { cor }))._id);
       for (const tamanho of ["P", "M"]) {
         const variante = await produtos.adicionarTamanho(produto.id, varianteId, { tamanho, quantidade: 0 }, null);
         grade[`${cor}-${tamanho}`] = { varianteId, tamanhoId: String(variante.tamanhos.find((t) => t.tamanho === tamanho)!._id) };
@@ -102,7 +102,7 @@ describe("EstoqueService.listarMovimentacoes (MongoDB real)", () => {
     ]);
     const [saida, entrada] = pagina.data;
     expect(Object.keys(saida!).sort()).toEqual(
-      ["criadoEm", "id", "motivo", "origem", "produtoId", "quantidade", "saldoResultante", "tamanhoId", "tipo", "usuarioId", "vendaId", "varianteId"].sort(),
+      ["aquisicaoId", "codProduto", "cor", "criadoEm", "id", "motivo", "nomeProduto", "origem", "produtoId", "quantidade", "saldoResultante", "tamanho", "tamanhoId", "tipo", "usuarioId", "vendaId", "varianteId"].sort(),
     );
     expect(saida).toMatchObject({ produtoId, varianteId: pm.varianteId, tamanhoId: pm.tamanhoId, motivo: "Avaria", usuarioId: "admin-2", origem: "manual", vendaId: null });
     expect(entrada).toMatchObject({ motivo: null, usuarioId: "admin-1" });

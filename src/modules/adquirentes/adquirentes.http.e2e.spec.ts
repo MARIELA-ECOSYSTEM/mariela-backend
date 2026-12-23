@@ -70,15 +70,11 @@ describe("HTTP — Adquirentes (integração — servidor real)", () => {
 
   afterAll(async () => {
     await connection.collection("adquirentes").deleteMany({});
-    await connection.collection("eventos_adquirente").deleteMany({});
     await connection.collection("vendedores").deleteMany({});
-    await connection.collection("eventos_vendedor").deleteMany({});
     await connection.collection("vendedor_refresh_tokens").deleteMany({});
-    await connection.collection("eventos_pdv_auth").deleteMany({});
     await connection.collection<Sequencia>("sequencias").deleteMany({ _id: { $in: ["vendedor", "usuario"] } });
     await connection.collection("usuarios").deleteMany({});
     await connection.collection("refresh_tokens").deleteMany({});
-    await connection.collection("eventos_auth").deleteMany({});
     await app.close();
   });
 
@@ -86,7 +82,6 @@ describe("HTTP — Adquirentes (integração — servidor real)", () => {
     const vendedoresService = app.get(VendedoresService);
     const vendedor = await vendedoresService.criar(
       { nome: "Vendedora HTTP Adquirentes", telefone: telefoneUnico(), ativo: true, senha: "senha123" },
-      null,
     );
 
     const respostaLogin = await fetch(`${baseUrl}/api/v1/pdv/auth/login`, {

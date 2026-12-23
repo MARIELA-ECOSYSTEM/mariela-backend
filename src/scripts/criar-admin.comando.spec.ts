@@ -18,6 +18,16 @@ import {
 } from "./criar-admin.comando.js";
 import { aplicarTeclas, criarTerminalDoProcesso, type TerminalInterativo } from "./criar-admin.terminal.js";
 import { criarAbridorDeContexto, type AbrirContexto, type ContextoSeed } from "./seed-admin.comando.js";
+import { capturarEventosSeguranca } from "../test-utils/eventos-seguranca.util.js";
+
+// Aquisições (spec v3, seção 14) — eventos de segurança vão para o log técnico; os testes observam o destino.
+let seg: ReturnType<typeof capturarEventosSeguranca>;
+beforeAll(() => {
+  seg = capturarEventosSeguranca();
+});
+afterAll(() => {
+  seg.restaurar();
+});
 
 /**
  * Comando interativo `admin:criar`. As respostas vêm de um terminal FALSO (roteiro); a criação real usa o MESMO contexto
@@ -439,7 +449,6 @@ describe("comando interativo admin:criar", () => {
     afterAll(async () => {
       const criados = await connection.collection("usuarios").find({ email: { $regex: `^${PREFIXO_EMAIL.replaceAll(".", "\\.")}` } }).toArray();
       const ids = criados.map((usuario) => usuario["_id"]);
-      await connection.collection("eventos_auth").deleteMany({ usuarioId: { $in: ids } });
       await connection.collection("refresh_tokens").deleteMany({ usuarioId: { $in: ids } });
       await connection.collection("usuarios").deleteMany({ _id: { $in: ids } });
       await moduleRef.close();
@@ -478,15 +487,14 @@ describe("comando interativo admin:criar", () => {
       expect(instr.escritas()).toEqual([
         { nome: "findAndModify", colecao: "sequencias" },
         { nome: "insert", colecao: "usuarios" },
-        { nome: "insert", colecao: "eventos_auth" },
       ]);
 
       const usuario = await connection.collection("usuarios").findOne({ email });
       expect(usuario).toMatchObject({ codigo: codigoEsperado, nome: NOME, email, role: "ADMIN", ativo: true });
       expect(String(usuario?.["senhaHash"])).toStartWith("$argon2id$v=19$m=19456,t=2,");
-      const eventos = await connection.collection("eventos_auth").find({ usuarioId: usuario?.["_id"] }).toArray();
+      const eventos = seg.de(usuario?.["_id"]);
       expect(eventos).toHaveLength(1);
-      expect(eventos[0]).toMatchObject({ tipo: "ADMIN_CREATED", origem: "comando:seed:admin", ip: null, userAgent: null });
+      expect(eventos[0]).toMatchObject({ evento: "ADMIN_CREATED", origem: "comando:seed:admin", ip: null, userAgent: null });
       expect(JSON.stringify(eventos)).not.toContain(SENHA);
       expect(JSON.stringify(eventos)).not.toContain(String(usuario?.["senhaHash"]));
 
@@ -511,7 +519,7 @@ describe("comando interativo admin:criar", () => {
       expect(instr.escritas()).toEqual([]);
       expect(await connection.collection("usuarios").findOne({ email })).toEqual(documento);
       expect(await valorDaSequencia()).toBe(sequencia);
-      expect(await connection.collection("eventos_auth").countDocuments({ usuarioId: documento?.["_id"], tipo: "ADMIN_CREATED" })).toBe(1);
+      expect(seg.de(documento?.["_id"], "ADMIN_CREATED").length).toBe(1);
     });
 
     it("confirmação final recusada ou cancelada: código 4 e NENHUMA escrita (só a leitura do dry-run)", async () => {

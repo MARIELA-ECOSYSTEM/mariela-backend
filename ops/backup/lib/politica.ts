@@ -8,35 +8,26 @@
 export const BANCO_ORIGEM = "marielaDB";
 
 /**
- * LISTA POSITIVA das 27 coleções que entram no backup (fonte de verdade). O `mongodump` 100.17.0 não tem
+ * LISTA POSITIVA das 17 coleções que entram no backup (fonte de verdade). O `mongodump` 100.17.0 não tem
  * `--nsInclude`; por isso o backup (1) recusa a origem se ela tiver coleção fora de `COLECOES_BACKUP ∪
  * COLECOES_EXCLUIDAS` ou se faltar alguma de `COLECOES_BACKUP`, (2) passa `--excludeCollection` só para as excluídas e
- * (3) confere no archive gerado que os namespaces são EXATAMENTE estes 27.
+ * (3) confere no archive gerado que os namespaces são EXATAMENTE estes 17.
  *
  * Histórico: Fase 22.8.9.10.3.1 — 27 → 29 com `mensagens_whatsapp` e `whatsapp_bloqueios`. Fase 6 (pós-remoção do
- * envio de WhatsApp) — 29 → 27: o backend não cria nem usa mais essas coleções; elas passaram para
- * `COLECOES_HISTORICAS_WHATSAPP` (excluídas). Ver `COLECOES_EXCLUIDAS`.
+ * envio de WhatsApp) — 29 → 27. Aquisições (22/12/2026) — 27 → 17: as 12 coleções de auditoria genérica (`eventos_*`)
+ * saíram do código (passaram para `COLECOES_HISTORICAS_AUDITORIA`, excluídas) e entraram `aquisicoes` e
+ * `fotos_historicas`. MUDANÇA DE POLÍTICA: exige nova aprovação do operador antes do primeiro backup real.
  */
 export const COLECOES_BACKUP = [
   "adquirentes",
+  "aquisicoes",
   "caixas",
   "campanhas",
   "clientes",
   "colecoes",
   "configuracoes",
-  "eventos_adquirente",
-  "eventos_auth",
-  "eventos_caixa",
-  "eventos_campanha",
-  "eventos_cliente",
-  "eventos_colecao",
-  "eventos_configuracao",
-  "eventos_fornecedor",
-  "eventos_pdv_auth",
-  "eventos_produto",
-  "eventos_venda",
-  "eventos_vendedor",
   "fornecedores",
+  "fotos_historicas",
   "movimentacoes_estoque",
   "movimentos_caixa",
   "produtos",
@@ -64,6 +55,9 @@ export type ColecaoBackup = (typeof COLECOES_BACKUP)[number];
  */
 export const ASSINATURA_POR_COLECAO: Record<ColecaoBackup, { estrategia: "timestamp" | "insercao" | "conteudo"; camposData: string[] }> = {
   adquirentes: { estrategia: "timestamp", camposData: ["atualizadoEm", "criadoEm"] },
+  aquisicoes: { estrategia: "timestamp", camposData: ["atualizadoEm", "criadoEm"] },
+  // Aquisições — foto histórica: só `atualizadoEm` (sem createdAt); toda escrita (registro, órfã) passa pelo Mongoose.
+  fotos_historicas: { estrategia: "timestamp", camposData: ["atualizadoEm"] },
   caixas: { estrategia: "timestamp", camposData: ["atualizadoEm", "criadoEm"] },
   campanhas: { estrategia: "timestamp", camposData: ["atualizadoEm", "criadoEm"] },
   clientes: { estrategia: "timestamp", camposData: ["atualizadoEm", "criadoEm"] },
@@ -74,18 +68,6 @@ export const ASSINATURA_POR_COLECAO: Record<ColecaoBackup, { estrategia: "timest
   usuarios: { estrategia: "timestamp", camposData: ["atualizadoEm", "criadoEm"] },
   vendas: { estrategia: "timestamp", camposData: ["atualizadoEm", "criadoEm"] },
   vendedores: { estrategia: "timestamp", camposData: ["atualizadoEm", "criadoEm"] },
-  eventos_adquirente: { estrategia: "insercao", camposData: ["criadoEm"] },
-  eventos_auth: { estrategia: "insercao", camposData: ["criadoEm"] },
-  eventos_caixa: { estrategia: "insercao", camposData: ["criadoEm"] },
-  eventos_campanha: { estrategia: "insercao", camposData: ["criadoEm"] },
-  eventos_cliente: { estrategia: "insercao", camposData: ["criadoEm"] },
-  eventos_colecao: { estrategia: "insercao", camposData: ["criadoEm"] },
-  eventos_configuracao: { estrategia: "insercao", camposData: ["criadoEm"] },
-  eventos_fornecedor: { estrategia: "insercao", camposData: ["criadoEm"] },
-  eventos_pdv_auth: { estrategia: "insercao", camposData: ["criadoEm"] },
-  eventos_produto: { estrategia: "insercao", camposData: ["criadoEm"] },
-  eventos_venda: { estrategia: "insercao", camposData: ["criadoEm"] },
-  eventos_vendedor: { estrategia: "insercao", camposData: ["criadoEm"] },
   movimentacoes_estoque: { estrategia: "insercao", camposData: ["criadoEm"] },
   movimentos_caixa: { estrategia: "insercao", camposData: ["criadoEm"] },
   // Datas que EXISTEM em uploads_midia (melhoram a janela), mas reservar/descartar/limpar não as atualizam — por isso hash.
@@ -105,10 +87,29 @@ export const ASSINATURA_POR_COLECAO: Record<ColecaoBackup, { estrategia: "timest
 export const COLECOES_HISTORICAS_WHATSAPP = ["mensagens_whatsapp", "whatsapp_bloqueios", "whatsapp_janelas"] as const;
 
 /**
+ * Aquisições — coleções da antiga auditoria genérica (removida do código). Podem continuar existindo no banco até a
+ * remoção autorizada; ficam entre as EXCLUÍDAS (conhecidas, nunca obrigatórias). Backups futuros não as contêm.
+ */
+export const COLECOES_HISTORICAS_AUDITORIA = [
+  "eventos_adquirente",
+  "eventos_auth",
+  "eventos_caixa",
+  "eventos_campanha",
+  "eventos_cliente",
+  "eventos_colecao",
+  "eventos_configuracao",
+  "eventos_fornecedor",
+  "eventos_pdv_auth",
+  "eventos_produto",
+  "eventos_venda",
+  "eventos_vendedor",
+] as const;
+
+/**
  * Sessões: nunca entram no backup. O backend recria as coleções e os índices (inclusive TTL) no boot; todos fazem login de novo.
  * Mais as coleções históricas do antigo envio de WhatsApp (`COLECOES_HISTORICAS_WHATSAPP`).
  */
-export const COLECOES_EXCLUIDAS = ["refresh_tokens", "vendedor_refresh_tokens", ...COLECOES_HISTORICAS_WHATSAPP] as const;
+export const COLECOES_EXCLUIDAS = ["refresh_tokens", "vendedor_refresh_tokens", ...COLECOES_HISTORICAS_WHATSAPP, ...COLECOES_HISTORICAS_AUDITORIA] as const;
 
 /**
  * Referência INFORMATIVA (estado lido em 09/11/2026): 103 índices nas 27 coleções de então — o mesmo conjunto da lista
@@ -291,6 +292,7 @@ export const SEQUENCIAS_E_CODIGOS: Record<string, { colecao: string; campo: stri
   fornecedor: { colecao: "fornecedores", campo: "codigo" },
   colecao: { colecao: "colecoes", campo: "codigo" },
   campanha: { colecao: "campanhas", campo: "codigo" },
+  aquisicao: { colecao: "aquisicoes", campo: "codAquisicao" },
 };
 
 /** Texto fixo do manifesto: o backup NÃO é um snapshot transacional. */

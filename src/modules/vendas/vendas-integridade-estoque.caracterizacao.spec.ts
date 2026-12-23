@@ -319,14 +319,10 @@ describe.skipIf(!SUITE_E2E_HABILITADA)(`${PREFIXO} integridade entre venda e est
         await connection.collection("vendas").deleteMany({ _id: { $in: bloqueioIds } });
         const vendas = await connection.collection<VendaBruta>("vendas").find({ caixaId: { $in: caixaIds } }).toArray();
         const vendaIds = vendas.map((venda) => venda._id);
-        await connection.collection("eventos_venda").deleteMany({ vendaId: { $in: vendaIds } });
         await connection.collection("vendas").deleteMany({ _id: { $in: vendaIds } });
         await connection.collection("movimentos_caixa").deleteMany({ caixaId: { $in: caixaIds } });
-        await connection.collection("eventos_caixa").deleteMany({ caixaId: { $in: caixaIds.map((id) => new Types.ObjectId(id)) } });
         await connection.collection("caixas").deleteMany({ _id: { $in: caixaIds.map((id) => new Types.ObjectId(id)) } });
-        await connection.collection("eventos_produto").deleteMany({ produtoId: { $in: produtoIds.map((id) => new Types.ObjectId(id)) } });
         await connection.collection("produtos").deleteMany({ _id: { $in: produtoIds.map((id) => new Types.ObjectId(id)) } });
-        await connection.collection("eventos_vendedor").deleteMany({ vendedorId: { $in: vendedorIds.map((id) => new Types.ObjectId(id)) } });
         await connection.collection("vendedores").deleteMany({ _id: { $in: vendedorIds.map((id) => new Types.ObjectId(id)) } });
         // O banco é exclusivo deste arquivo: apagar as coleções remove também a sequência e a configuração criadas aqui.
         await limparBancoE2E(connection);
@@ -345,18 +341,18 @@ describe.skipIf(!SUITE_E2E_HABILITADA)(`${PREFIXO} integridade entre venda e est
     const s = unico();
     let produto: Awaited<ReturnType<ProdutosService["criar"]>>;
     try {
-      produto = await produtosService.criar({ nome: `Produto Caracterização ${s}`, categoria: "Vestidos", precoCusto: PRECO / 2, precoVenda: PRECO, ehNovidade: false }, null);
+      produto = await produtosService.criar({ nome: `Produto Caracterização ${s}`, categoria: "Vestidos", precoVenda: PRECO, ehNovidade: false });
     } catch (erro) {
       if (ehErroDeInfraestrutura(erro)) throw new Error(`[INFRAESTRUTURA] criar produto: ${descrever(erro)}`);
       throw new Error(`[SETUP] criar produto: ${descrever(erro)}`);
     }
     produtoIds.push(produto.id);
-    const variante = await produtosService.adicionarVariante(produto.id, { cor: "Azul" }, null);
+    const variante = await produtosService.adicionarVariante(produto.id, { cor: "Azul" });
     const varianteId = String(variante._id);
     const { tamanhoId } = await produtosService.ajustarQuantidadeTamanho(produto.id, varianteId, { tamanho: "M", delta: ESTOQUE_INICIAL, exigirExistente: false });
 
     const telefone = `119${String((Date.now() + contador) % 100_000_000).padStart(8, "0")}`;
-    const vendedor = await vendedoresService.criar({ nome: `Vendedor Caracterização ${s}`, telefone, ativo: true, senha: "senha123" }, null);
+    const vendedor = await vendedoresService.criar({ nome: `Vendedor Caracterização ${s}`, telefone, ativo: true, senha: "senha123" });
     vendedorIds.push(vendedor.id);
 
     // Fase 60.4.3.4.16 — independência entre cenários: um caixa deixado aberto por um cenário anterior interrompido
@@ -364,7 +360,7 @@ describe.skipIf(!SUITE_E2E_HABILITADA)(`${PREFIXO} integridade entre venda e est
     const residuais = await connection.collection<{ _id: Types.ObjectId }>("caixas").find({ status: "aberto" }).toArray();
     for (const residual of residuais) await fecharCaixa(String(residual._id));
 
-    const aberto = await capturar(caixasService.abrir({ valorInicial: 0, observacao: "caracterização F04" }, null));
+    const aberto = await capturar(caixasService.abrir({ valorInicial: 0, observacao: "caracterização F04" }));
     if (!aberto.ok) throw new Error(`[SETUP] abrir caixa (outro caixa aberto no banco E2E?): ${descrever(aberto.erro)}`);
     caixaIds.push(aberto.valor.id);
 
@@ -400,7 +396,7 @@ describe.skipIf(!SUITE_E2E_HABILITADA)(`${PREFIXO} integridade entre venda e est
   /** Fecha o caixa do cenário (sempre em `finally`): um caixa aberto impediria os próximos testes de abrir o seu. */
   async function fecharCaixa(caixaId: string): Promise<void> {
     const atual = await connection.collection<{ _id: Types.ObjectId; status: string }>("caixas").findOne({ _id: new Types.ObjectId(caixaId) });
-    if (atual?.status === "aberto") await caixasService.fechar(caixaId, { valorInformado: 0, observacao: "fechamento do teste de caracterização" }, null);
+    if (atual?.status === "aberto") await caixasService.fechar(caixaId, { valorInformado: 0, observacao: "fechamento do teste de caracterização" });
   }
 
   async function saldo(produtoId: string, tamanhoId: string): Promise<number> {

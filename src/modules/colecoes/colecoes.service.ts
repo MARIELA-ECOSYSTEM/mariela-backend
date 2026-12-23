@@ -1,6 +1,4 @@
 import { Injectable } from "@nestjs/common";
-import { InjectModel } from "@nestjs/mongoose";
-import type { Model, Types } from "mongoose";
 import { ApiException } from "../../common/exceptions/api.exception.js";
 import type { ApiFacets, ApiMeta } from "../../common/types/api-response.interface.js";
 import { ProdutosRepository } from "../produtos/produtos.repository.js";
@@ -29,7 +27,6 @@ import type { AlterarStatusColecaoDto } from "./dto/alterar-status-colecao.dto.j
 import type { AtualizarColecaoDto } from "./dto/atualizar-colecao.dto.js";
 import type { CriarColecaoDto } from "./dto/criar-colecao.dto.js";
 import type { ListarColecoesQueryDto } from "./dto/listar-colecoes-query.dto.js";
-import { EventoColecao, type EventoColecaoDocument } from "./schemas/evento-colecao.schema.js";
 import type { Colecao, ColecaoDocument } from "./schemas/colecao.schema.js";
 
 /** Espelha `Colecao` do Backoffice (`src/types/colecao.ts`) — inclui o agregado de produtos. */
@@ -62,10 +59,9 @@ export class ColecoesService {
     private readonly colecoesRepository: ColecoesRepository,
     private readonly produtosRepository: ProdutosRepository,
     private readonly sequenciasService: SequenciasService,
-    @InjectModel(EventoColecao.name) private readonly eventoModel: Model<EventoColecaoDocument>,
   ) {}
 
-  async criar(dto: CriarColecaoDto, usuarioId: string | null): Promise<ColecaoRespostaPublica> {
+  async criar(dto: CriarColecaoDto): Promise<ColecaoRespostaPublica> {
     const { inicio, fim } = this.validarPeriodo(dto.inicio, dto.fim);
     const destaque = dto.destaque ?? false;
     const banner = dto.banner ?? false;
@@ -92,7 +88,6 @@ export class ColecoesService {
       excluidoEm: null,
     });
 
-    await this.registrarEvento(colecao.id, "colecao.criada", usuarioId, { codigo });
     return this.paraRespostaPublica(colecao, 0);
   }
 
@@ -165,7 +160,7 @@ export class ColecoesService {
     return this.produtosRepository.listarTodosAtivos({ colecaoId: id });
   }
 
-  async atualizar(id: string, dto: AtualizarColecaoDto, usuarioId: string | null): Promise<ColecaoRespostaPublica> {
+  async atualizar(id: string, dto: AtualizarColecaoDto): Promise<ColecaoRespostaPublica> {
     const { inicio, fim } = this.validarPeriodo(dto.inicio, dto.fim);
     const destaque = dto.destaque ?? false;
     const banner = dto.banner ?? false;
@@ -182,16 +177,14 @@ export class ColecoesService {
       documento.fotoBanner = banner ? dto.fotoBanner?.trim() || null : null;
     });
 
-    await this.registrarEvento(colecao.id, "colecao.atualizada", usuarioId, {});
     const produtosVinculados = await this.contarVinculados(id);
     return this.paraRespostaPublica(colecao, produtosVinculados);
   }
 
-  async alterarStatus(id: string, dto: AlterarStatusColecaoDto, usuarioId: string | null): Promise<ColecaoRespostaPublica> {
+  async alterarStatus(id: string, dto: AlterarStatusColecaoDto): Promise<ColecaoRespostaPublica> {
     const colecao = await this.colecoesRepository.salvarComRetentativa(id, (documento) => {
       documento.ativo = dto.ativo;
     });
-    await this.registrarEvento(colecao.id, dto.ativo ? "colecao.ativada" : "colecao.inativada", usuarioId, {});
     const produtosVinculados = await this.contarVinculados(id);
     return this.paraRespostaPublica(colecao, produtosVinculados);
   }
@@ -201,7 +194,7 @@ export class ColecoesService {
    * regra já aplicada pelo mock (`cadastros.mock.ts`) e replicada em
    * Fornecedores, agora contra dados reais.
    */
-  async excluir(id: string, usuarioId: string | null): Promise<void> {
+  async excluir(id: string): Promise<void> {
     const colecao = await this.colecoesRepository.encontrarPorIdOuFalhar(id);
     const vinculados = await this.produtosRepository.listarTodosAtivos({ colecaoId: id });
     if (vinculados.length > 0) {
@@ -211,7 +204,6 @@ export class ColecoesService {
     }
     colecao.excluidoEm = new Date();
     await colecao.save();
-    await this.registrarEvento(colecao.id, "colecao.excluida", usuarioId, {});
   }
 
   /** `fim` precisa ser maior ou igual a `inicio` — regra cruzando dois campos, validada aqui (não no DTO). */
@@ -253,14 +245,6 @@ export class ColecoesService {
     return { ...json, produtosVinculados };
   }
 
-  private async registrarEvento(
-    colecaoId: string | Types.ObjectId,
-    tipo: string,
-    usuarioId: string | null,
-    detalhes: Record<string, unknown>,
-  ): Promise<void> {
-    await this.eventoModel.create({ colecaoId, tipo, usuarioId, detalhes });
-  }
 }
 
 function construirMapaDeContagem(produtos: ProdutoDocument[]): Map<string, number> {

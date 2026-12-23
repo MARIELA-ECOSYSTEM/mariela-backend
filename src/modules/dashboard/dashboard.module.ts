@@ -1,20 +1,14 @@
 import { Module } from "@nestjs/common";
-import { ClientesModule } from "../clientes/clientes.module.js";
-import { FornecedoresModule } from "../fornecedores/fornecedores.module.js";
+import { MongooseModule } from "@nestjs/mongoose";
+import { Aquisicao, AquisicaoSchema } from "../aquisicoes/schemas/aquisicao.schema.js";
 import { ProdutosModule } from "../produtos/produtos.module.js";
 import { VendasModule } from "../vendas/vendas.module.js";
-import { VendedoresModule } from "../vendedores/vendedores.module.js";
 import { DashboardController } from "./dashboard.controller.js";
 import { DashboardService } from "./dashboard.service.js";
 
-/**
- * Não possui schema/collection própria: agrega dados já persistidos pelos
- * demais módulos (só leitura, sem escrita nenhuma). `VendasModule` já reexporta
- * `ProdutosModule`/`ClientesModule`/`VendedoresModule`, mas cada um é importado
- * aqui explicitamente para deixar clara a dependência real do Dashboard.
- */
+/** Não possui collection própria: agrega (só leitura) vendas, produtos e aquisições. */
 @Module({
-  imports: [VendasModule, ProdutosModule, ClientesModule, FornecedoresModule, VendedoresModule],
+  imports: [MongooseModule.forFeature([{ name: Aquisicao.name, schema: AquisicaoSchema }]), VendasModule, ProdutosModule],
   controllers: [DashboardController],
   providers: [DashboardService],
 })

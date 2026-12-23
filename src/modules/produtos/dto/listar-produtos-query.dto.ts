@@ -69,7 +69,7 @@ export class ListarProdutosQueryDto {
   @Transform(paraLista)
   fornecedores: string[] = [];
 
-  @ApiPropertyOptional({ description: "CSV: com_estoque, sem_estoque." })
+  @ApiPropertyOptional({ description: "CSV: com_estoque, sem_estoque, aptos_exclusao (zerado há 7 dias)." })
   @IsOptional()
   @Transform(paraLista)
   estoque: string[] = [];

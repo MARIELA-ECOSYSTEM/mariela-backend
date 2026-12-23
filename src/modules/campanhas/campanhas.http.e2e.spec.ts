@@ -68,11 +68,9 @@ describe("HTTP — Campanhas (integração — servidor real)", () => {
   afterAll(async () => {
     await connection.collection("campanhas").deleteMany({});
     await connection.collection("produtos").deleteMany({});
-    await connection.collection("eventos_campanha").deleteMany({});
     await connection.collection<Sequencia>("sequencias").deleteMany({ _id: { $in: ["campanha", "produto", "usuario"] } });
     await connection.collection("usuarios").deleteMany({});
     await connection.collection("refresh_tokens").deleteMany({});
-    await connection.collection("eventos_auth").deleteMany({});
     await app.close();
   });
 
@@ -206,7 +204,7 @@ describe("HTTP — Campanhas (integração — servidor real)", () => {
         nome: "Produto Vinculado E2E",
         categoria: "Vestidos",
         campanhaId: campanha.id,
-        precoCusto: 50,
+        
         precoVenda: 100,
       }),
     });
@@ -299,7 +297,7 @@ describe("HTTP — Campanhas (integração — servidor real)", () => {
       await fetch(`${baseUrl}/api/v1/produtos`, {
         method: "POST",
         headers: authHeaders(),
-        body: JSON.stringify({ nome: `Produto Agregado ${Date.now()}`, categoria: "Vestidos", precoCusto: 50, precoVenda: 100, campanhaId }),
+        body: JSON.stringify({ nome: `Produto Agregado ${Date.now()}`, categoria: "Vestidos", precoVenda: 100, campanhaId }),
       });
 
       const resposta = await fetch(`${baseUrl}/api/v1/campanhas`, { headers: authHeaders() });

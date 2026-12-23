@@ -91,8 +91,8 @@ describe("HTTP — Galeria de mídia do produto (integração — servidor real,
 
   async function novoProduto(): Promise<string> {
     contador += 1;
-    const id = (await produtosService.criar({ nome: `Produto Galeria HTTP ${contador}`, categoria: "Vestidos", precoCusto: 50, precoVenda: 100, ehNovidade: false }, null)).id;
-    variantePadrao.set(id, String((await produtosService.adicionarVariante(id, { cor: "Azul" }, null))._id));
+    const id = (await produtosService.criar({ nome: `Produto Galeria HTTP ${contador}`, categoria: "Vestidos", precoVenda: 100, ehNovidade: false })).id;
+    variantePadrao.set(id, String((await produtosService.adicionarVariante(id, { cor: "Azul" }))._id));
     return id;
   }
   const variante = (produtoId: string) => variantePadrao.get(produtoId)!;
@@ -138,7 +138,7 @@ describe("HTTP — Galeria de mídia do produto (integração — servidor real,
     await garantirItemConfiguracao(app.get(ConfiguracoesService), "categorias", "Vestidos");
     for (const cor of ["Azul", "Preto"]) await garantirItemConfiguracao(app.get(ConfiguracoesService), "cores", cor);
 
-    const vendedor = await app.get(VendedoresService).criar({ nome: "Vendedora Galeria", telefone: `1193${String(Date.now()).slice(-6)}`, ativo: true, senha: "senha123" }, null);
+    const vendedor = await app.get(VendedoresService).criar({ nome: "Vendedora Galeria", telefone: `1193${String(Date.now()).slice(-6)}`, ativo: true, senha: "senha123" });
     const login = await chamar("POST", "/pdv/auth/login", undefined, { codigo: vendedor.codigo, senha: "senha123" });
     tokenPdv = dados<{ accessToken: string }>(login).accessToken;
   });
@@ -152,16 +152,12 @@ describe("HTTP — Galeria de mídia do produto (integração — servidor real,
 
   afterAll(async () => {
     await connection.collection("produtos").deleteMany({});
-    await connection.collection("eventos_produto").deleteMany({});
     await connection.collection("uploads_midia").deleteMany({});
     await connection.collection("vendedores").deleteMany({});
-    await connection.collection("eventos_vendedor").deleteMany({});
     await connection.collection("vendedor_refresh_tokens").deleteMany({});
-    await connection.collection("eventos_pdv_auth").deleteMany({});
     await connection.collection<Sequencia>("sequencias").deleteMany({ _id: { $in: ["produto", "vendedor", "usuario"] } });
     await connection.collection("usuarios").deleteMany({});
     await connection.collection("refresh_tokens").deleteMany({});
-    await connection.collection("eventos_auth").deleteMany({});
     await app.close();
     for (const [nome, valor] of Object.entries(originais)) {
       if (valor === undefined) delete process.env[nome];
@@ -289,7 +285,7 @@ describe("HTTP — Galeria de mídia do produto (integração — servidor real,
 
     it("GET, PUT principal, PUT ordem (por variante) e DELETE respondem 200 com { midias, variantes }; DELETE exclui o arquivo (arquivoPendente=false)", async () => {
       const produtoId = await novoProduto();
-      const preta = String((await produtosService.adicionarVariante(produtoId, { cor: "Preto" }, null))._id);
+      const preta = String((await produtosService.adicionarVariante(produtoId, { cor: "Preto" }))._id);
       const a = await midiaConfirmada(produtoId);
       const b = await midiaConfirmada(produtoId);
       const p = await midiaConfirmada(produtoId, {}, "image/jpeg", preta);
@@ -439,9 +435,12 @@ describe("HTTP — Galeria de mídia do produto (integração — servidor real,
       expect(editar.status).toBe(400);
     });
 
-    it("DELETE /produtos/:id (soft delete, agora com retentativa) continua 204/200 e a galeria fica inacessível (404)", async () => {
+    it("DELETE /produtos/:id (exclusão física, Aquisições): recusa antes de 7 dias (409); depois exclui e a galeria fica inacessível (404)", async () => {
       const produtoId = await novoProduto();
       await midiaConfirmada(produtoId);
+      const cedo = await fetch(`${baseUrl}/api/v1/produtos/${produtoId}`, { method: "DELETE", headers: { authorization: `Bearer ${adminToken}` } });
+      expect(cedo.status).toBe(409);
+      await connection.collection("produtos").updateOne({ _id: new Types.ObjectId(produtoId) }, { $set: { criadoEm: new Date(Date.now() - 8 * 24 * 60 * 60 * 1000) } });
       const resposta = await fetch(`${baseUrl}/api/v1/produtos/${produtoId}`, { method: "DELETE", headers: { authorization: `Bearer ${adminToken}` } });
       expect(resposta.status).toBeLessThan(300);
       expect((await chamar("GET", `/produtos/${produtoId}/midias`, adminToken)).status).toBe(404);

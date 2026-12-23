@@ -10,6 +10,16 @@ import { ERROR_CODES } from "../../common/constants/error-codes.constant.js";
 import { MONGODB_URI_TESTE } from "../../test-utils/mongo-teste.util.js";
 import { AuthService } from "./auth.service.js";
 import { RefreshToken, type RefreshTokenDocument } from "./schemas/refresh-token.schema.js";
+import { capturarEventosSeguranca } from "../../test-utils/eventos-seguranca.util.js";
+
+// Aquisições (spec v3, seção 14) — eventos de segurança vão para o log técnico; os testes observam o destino.
+let seg: ReturnType<typeof capturarEventosSeguranca>;
+beforeAll(() => {
+  seg = capturarEventosSeguranca();
+});
+afterAll(() => {
+  seg.restaurar();
+});
 
 /**
  * Fase 22.8.7.1 — FAMÍLIAS DE SESSÃO do refresh token administrativo (integração — MongoDB real, o mesmo replica set
@@ -43,8 +53,7 @@ describe("Família de sessão do refresh token (Fase 22.8.7.1 — integração, 
   };
   const ativosDoUsuario = (usuarioId: Types.ObjectId) => tokens().countDocuments({ usuarioId, revogadoEm: null });
   const ativosDaFamilia = (familiaId: string) => tokens().countDocuments({ familiaId, revogadoEm: null });
-  const eventos = (usuarioId: Types.ObjectId, tipo: string) =>
-    connection.collection("eventos_auth").countDocuments({ usuarioId, tipo });
+  const eventos = async (usuarioId: Types.ObjectId, tipo: string) => seg.de(usuarioId, tipo).length;
 
   async function novoAdmin(sufixo: string) {
     const email = emailUnico(sufixo);
@@ -96,7 +105,6 @@ describe("Família de sessão do refresh token (Fase 22.8.7.1 — integração, 
 
   afterAll(async () => {
     await tokens().deleteMany({ usuarioId: { $in: usuariosCriados } });
-    await connection.collection("eventos_auth").deleteMany({ usuarioId: { $in: usuariosCriados } });
     await connection.collection("usuarios").deleteMany({ _id: { $in: usuariosCriados } });
     await moduleRef.close();
   });
@@ -372,9 +380,9 @@ describe("Família de sessão do refresh token (Fase 22.8.7.1 — integração, 
       const R2 = (await refresh(s.refreshToken)).refreshToken;
       await codigoDoErro(refresh(s.refreshToken)); // REFRESH_REUSED
       await service.logout({ refreshToken: R2 });
-      const lista = await connection.collection("eventos_auth").find({ usuarioId: u.id }).toArray();
+      const lista = seg.de(u.id);
       // `ADMIN_CREATED` = auditoria da criação do usuário de teste (`criarAdminSeed`).
-      expect(lista.map((e) => e["tipo"])).toEqual(["ADMIN_CREATED", "LOGIN_SUCCESS", "REFRESH", "REFRESH_REUSED"]);
+      expect(lista.map((e) => e["evento"])).toEqual(["ADMIN_CREATED", "LOGIN_SUCCESS", "REFRESH", "REFRESH_REUSED"]);
       const serializado = JSON.stringify(lista);
       for (const segredoProibido of [s.refreshToken, s.accessToken, R2, hash(s.refreshToken), hash(R2), (await familiaDe(R2))!]) {
         expect(serializado).not.toContain(segredoProibido);

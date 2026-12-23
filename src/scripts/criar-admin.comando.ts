@@ -245,7 +245,7 @@ export async function executarComando(deps: DependenciasComando): Promise<number
     }
     escrever(`Administrador criado: ${resultado.usuario.codigo} <${resultado.usuario.email}>`);
     escrever(`  Perfil: ${resultado.usuario.tipo}; ativo: ${resultado.usuario.ativo}`);
-    escrever("  Auditoria: ADMIN_CREATED registrado em eventos_auth.");
+    escrever("  Auditoria: ADMIN_CREATED registrado no log técnico (fora do banco).");
     return CODIGOS_DE_SAIDA.sucesso;
   } catch (erro) {
     if (erro instanceof Cancelado) {

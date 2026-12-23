@@ -7,8 +7,7 @@ import { DashboardService } from "./dashboard.service.js";
 import { ResumoDashboardQueryDto } from "./dto/resumo-dashboard-query.dto.js";
 
 /**
- * Somente leitura — nenhum evento de auditoria é gerado aqui (ver
- * `eventos_*`): auditoria cobre operações administrativas, não consultas.
+ * Somente leitura.
  */
 @ApiTags("Dashboard")
 @ApiBearerAuth()
@@ -19,7 +18,7 @@ export class DashboardController {
   constructor(private readonly dashboardService: DashboardService) {}
 
   @Get("resumo")
-  @ApiOperation({ summary: "Indicadores consolidados do Dashboard (vendas, estoque, clientes, fornecedores, vendedores)." })
+  @ApiOperation({ summary: "Dashboard simples: vendas de hoje e do mês, estoque a custo (real × estimado), aquisições do mês, aptos à exclusão." })
   async resumo(@Query() query: ResumoDashboardQueryDto) {
     return { data: await this.dashboardService.resumo(query.mes) };
   }

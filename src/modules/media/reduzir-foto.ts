@@ -1,8 +1,8 @@
-import { LIMITES_VALIDACAO_MIDIA } from "../../media/validacao/validacao-midia.constants.js";
+import { LIMITES_VALIDACAO_MIDIA } from "./validacao/validacao-midia.constants.js";
 
 /**
- * Fase 7.1 — parâmetros da cópia reduzida guardada com a venda. Alvo de tamanho (~50–80 KB) é uma expectativa, não
- * uma garantia: depende do conteúdo da foto.
+ * Parâmetros da cópia reduzida (Fase 7.1). Aquisições — usada só pela FOTO HISTÓRICA do produto, gerada na exclusão
+ * física (uma por produto); não há mais cópia por venda. Alvo de tamanho (~50–80 KB) é uma expectativa, não garantia.
  */
 export const FOTO_VENDA = {
   /** Maior lado da cópia; a proporção é preservada e nunca há ampliação. */

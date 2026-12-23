@@ -22,22 +22,12 @@ describe("AdicionarTamanhoDto", () => {
 });
 
 describe("CriarProdutoDto", () => {
-  it("rejeita preço de custo zero ou negativo", async () => {
-    const dto = plainToInstance(CriarProdutoDto, {
-      nome: "Vestido",
-      categoria: "Vestidos",
-      precoCusto: 0,
-      precoVenda: 100,
-    });
-    const erros = await validate(dto);
-    expect(erros.some((erro) => erro.property === "precoCusto")).toBe(true);
-  });
 
   it("rejeita nome vazio", async () => {
     const dto = plainToInstance(CriarProdutoDto, {
       nome: "",
       categoria: "Vestidos",
-      precoCusto: 10,
+      
       precoVenda: 20,
     });
     const erros = await validate(dto);
@@ -48,7 +38,7 @@ describe("CriarProdutoDto", () => {
     const dto = plainToInstance(CriarProdutoDto, {
       nome: "Vestido Midi",
       categoria: "Vestidos",
-      precoCusto: 89.9,
+      
       precoVenda: 259.9,
       ehNovidade: true,
     });

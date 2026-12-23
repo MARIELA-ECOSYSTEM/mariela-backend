@@ -18,6 +18,10 @@ export type ChaveFaceta = (typeof FACETAS_PRODUTO)[keyof typeof FACETAS_PRODUTO]
 
 export const COM_ESTOQUE = "com_estoque";
 export const SEM_ESTOQUE = "sem_estoque";
+/** Aquisições — zerado há pelo menos `DIAS_ZERADO_PARA_EXCLUSAO` dias consecutivos: pode ser excluído fisicamente. */
+export const APTOS_EXCLUSAO = "aptos_exclusao";
+/** Dias consecutivos com o produto zerado antes de ele poder ser excluído (decisão do usuário). */
+export const DIAS_ZERADO_PARA_EXCLUSAO = 7;
 export const EM_PROMOCAO = "promocao";
 export const SEM_PROMOCAO = "sem_promocao";
 export const EH_NOVIDADE = "novidade";

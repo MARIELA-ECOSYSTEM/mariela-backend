@@ -1,4 +1,4 @@
-import { PREFIXO_CHAVE_PRODUTOS, PREFIXO_CHAVE_SNAPSHOTS_VENDA } from "./media.constants.js";
+import { PREFIXO_CHAVE_HISTORICO, PREFIXO_CHAVE_PRODUTOS, PREFIXO_CHAVE_SNAPSHOTS_VENDA } from "./media.constants.js";
 
 /**
  * Fase 7.6.2 — resolução ÚNICA das chaves de objeto no R2, com um PREFIXO DE AMBIENTE opcional (`R2_KEY_PREFIX`).
@@ -16,9 +16,11 @@ import { PREFIXO_CHAVE_PRODUTOS, PREFIXO_CHAVE_SNAPSHOTS_VENDA } from "./media.c
 const SEGMENTO_DO_PREFIXO = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const MAXIMO_DE_SEGMENTOS = 3;
 /** Primeiros segmentos reservados às chaves de produção: um prefixo com esses nomes se confundiria com elas. */
-const SEGMENTOS_RESERVADOS = new Set([PREFIXO_CHAVE_PRODUTOS, PREFIXO_CHAVE_SNAPSHOTS_VENDA]);
+const SEGMENTOS_RESERVADOS = new Set([PREFIXO_CHAVE_PRODUTOS, PREFIXO_CHAVE_SNAPSHOTS_VENDA, PREFIXO_CHAVE_HISTORICO]);
 /** Identificador que entra na chave (ObjectId, UUID): um único segmento, sem `/`, `.`, `\` nem espaço. */
 const IDENTIFICADOR = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+/** Identificador de uma tentativa de geração de foto histórica: 16 hexadecimais minúsculos (8 bytes aleatórios). */
+export const TENTATIVA_FOTO_HISTORICA = /^[0-9a-f]{16}$/;
 const EXTENSAO = /^[a-z0-9]{2,5}$/;
 const TAMANHO_MAXIMO_DA_CHAVE = 1024;
 
@@ -89,10 +91,26 @@ export class ChavesR2 {
     return `${this.diretorioDoProduto(produtoId)}${exigirIdentificador("uploadId", uploadId)}.${extensao}`;
   }
 
-  /** `[prefixo/]sales-snapshots/{vendaId}/{itemId}.{ext}` — cópia reduzida da foto do item vendido. */
-  chaveDaFotoDaVenda(vendaId: string, itemId: string, extensao: string): string {
-    if (!EXTENSAO.test(extensao)) throw new ChaveR2ForaDoEscopoError("Extensão inválida para compor a chave do R2.");
-    return `${this.raiz}${PREFIXO_CHAVE_SNAPSHOTS_VENDA}/${exigirIdentificador("vendaId", vendaId)}/${exigirIdentificador("itemId", itemId)}.${extensao}`;
+  /**
+   * Aquisições (riscos 9.2/9.3) — `[prefixo/]historico/{produtoId}-v{versao}-{tentativa}.webp`: foto histórica gerada por
+   * UMA tentativa de exclusão da versão `versao`. A `tentativa` (16 hex aleatórios) torna cada chave única: nenhuma
+   * tentativa regrava a chave de outra (a CDN, com `immutable`, nunca serve conteúdo antigo numa URL viva) e uma órfã
+   * nunca coincide com a chave efetiva de outra tentativa.
+   */
+  chaveDaFotoHistorica(produtoId: string, versao: number, tentativa: string): string {
+    if (!Number.isSafeInteger(versao) || versao < 0) throw new ChaveR2ForaDoEscopoError("Versão inválida para compor a chave do R2.");
+    if (!TENTATIVA_FOTO_HISTORICA.test(tentativa)) throw new ChaveR2ForaDoEscopoError("Tentativa inválida para compor a chave do R2.");
+    return `${this.raiz}${PREFIXO_CHAVE_HISTORICO}/${exigirIdentificador("produtoId", produtoId)}-v${versao}-${tentativa}.webp`;
+  }
+
+  /**
+   * A chave é uma foto histórica DESTE produto (qualquer versão e tentativa), dentro do escopo do ambiente. Aceita também
+   * o formato anterior, sem a tentativa (`-v{versao}.webp`), para limpar registros antigos de homologação.
+   */
+  pertenceAoHistoricoDoProduto(chave: string, produtoId: string): boolean {
+    if (!IDENTIFICADOR.test(produtoId)) return false;
+    const inicio = `${this.raiz}${PREFIXO_CHAVE_HISTORICO}/${produtoId}-v`;
+    return this.noEscopo(chave) && chave.startsWith(inicio) && /^\d+(-[0-9a-f]{16})?\.webp$/.test(chave.slice(inicio.length));
   }
 
   /** A chave é bem formada e está sob a raiz deste ambiente (sem prefixo: qualquer chave bem formada). */

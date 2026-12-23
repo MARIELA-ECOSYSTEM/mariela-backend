@@ -13,8 +13,8 @@ import {
 
 /**
  * Espelha `ProdutoPayload` do Backoffice (`src/types/produto.ts`): o código,
- * a margem, a promoção e o estoque NUNCA fazem parte do payload — são
- * calculados/gerados pelo backend.
+ * o custo, a aquisição, a promoção e o estoque NUNCA fazem parte do payload. O custo do lote é definido pela
+ * aquisição (ou pela abertura de estoque), nunca pelo formulário do produto.
  */
 export class CriarProdutoDto {
   @ApiProperty({ example: "Vestido Midi Amalfi", maxLength: 120 })
@@ -48,12 +48,6 @@ export class CriarProdutoDto {
   @IsOptional()
   @IsString()
   fornecedorId?: string;
-
-  @ApiProperty({ example: 89.9, minimum: 0.01 })
-  @Type(() => Number)
-  @IsNumber({ maxDecimalPlaces: 2 }, { message: "Informe um valor com até 2 casas decimais." })
-  @IsPositive({ message: "Preço de custo deve ser maior que zero." })
-  precoCusto!: number;
 
   @ApiProperty({ example: 259.9, minimum: 0.01 })
   @Type(() => Number)

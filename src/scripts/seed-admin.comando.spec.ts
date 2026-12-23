@@ -17,6 +17,16 @@ import {
   LIMITES,
   type AbrirContexto,
 } from "./seed-admin.comando.js";
+import { capturarEventosSeguranca } from "../test-utils/eventos-seguranca.util.js";
+
+// Aquisições (spec v3, seção 14) — eventos de segurança vão para o log técnico; os testes observam o destino.
+let seg: ReturnType<typeof capturarEventosSeguranca>;
+beforeAll(() => {
+  seg = capturarEventosSeguranca();
+});
+afterAll(() => {
+  seg.restaurar();
+});
 
 /**
  * Fase 60.4.3.2.1 — comando `seed:admin` em contexto mínimo.
@@ -265,8 +275,6 @@ describe("comando seed:admin em contexto mínimo (Fase 60.4.3.2.1)", () => {
     });
 
     afterAll(async () => {
-      const criados = await connection.collection("usuarios").find({ email: { $regex: `^${PREFIXO_EMAIL.replaceAll(".", "\\.")}` } }).toArray();
-      await connection.collection("eventos_auth").deleteMany({ usuarioId: { $in: criados.map((usuario) => usuario["_id"]) } });
       await connection.collection("usuarios").deleteMany({ email: { $regex: `^${PREFIXO_EMAIL.replaceAll(".", "\\.")}` } });
       await moduleRef.close();
     });
@@ -325,7 +333,6 @@ describe("comando seed:admin em contexto mínimo (Fase 60.4.3.2.1)", () => {
       expect(instr.comandos.filter((comando) => COMANDOS_DE_ESCRITA.includes(comando.nome))).toEqual([
         { nome: "findAndModify", colecao: "sequencias" },
         { nome: "insert", colecao: "usuarios" },
-        { nome: "insert", colecao: "eventos_auth" },
       ]);
       expect(instr.metodos.filter((metodo) => METODOS_MONGOOSE_DE_ESTRUTURA.includes(metodo))).toEqual([]);
 
@@ -339,9 +346,9 @@ describe("comando seed:admin em contexto mínimo (Fase 60.4.3.2.1)", () => {
       expect(await valorDaSequencia()).toBe(sequenciaAntes + 1);
 
       // Auditoria: um único ADMIN_CREATED, com origem e executor, sem senha nem hash.
-      const eventos = await connection.collection("eventos_auth").find({ usuarioId: usuario?.["_id"] }).toArray();
+      const eventos = seg.de(usuario?.["_id"]);
       expect(eventos).toHaveLength(1);
-      expect(eventos[0]).toMatchObject({ tipo: "ADMIN_CREATED", origem: "comando:seed:admin", executor: "Dev Responsável", ip: null, userAgent: null });
+      expect(eventos[0]).toMatchObject({ evento: "ADMIN_CREATED", origem: "comando:seed:admin", executor: "Dev Responsável", ip: null, userAgent: null });
       expect(JSON.stringify(eventos)).not.toContain(SENHA);
       expect(JSON.stringify(eventos)).not.toContain(String(usuario?.["senhaHash"]));
 
@@ -349,9 +356,8 @@ describe("comando seed:admin em contexto mínimo (Fase 60.4.3.2.1)", () => {
       const depois = await fotografia();
       expect(depois.colecoes).toEqual(antes.colecoes);
       expect(depois.indices).toEqual(antes.indices);
-      expect({ ...depois.contagens, usuarios: 0, sequencias: 0, eventos_auth: 0 }).toEqual({ ...antes.contagens, usuarios: 0, sequencias: 0, eventos_auth: 0 });
+      expect({ ...depois.contagens, usuarios: 0, sequencias: 0 }).toEqual({ ...antes.contagens, usuarios: 0, sequencias: 0 });
       expect(depois.contagens["usuarios"]).toBe((antes.contagens["usuarios"] ?? 0) + 1);
-      expect(depois.contagens["eventos_auth"]).toBe((antes.contagens["eventos_auth"] ?? 0) + 1);
 
       // O hash é o do login: autentica com a senha (e o e-mail em qualquer caixa).
       const sessao = await auth.login({ usuario: email.toUpperCase(), senha: SENHA }, contextoLogin);
@@ -374,7 +380,7 @@ describe("comando seed:admin em contexto mínimo (Fase 60.4.3.2.1)", () => {
       expect(repeticao.texto).toContain("Já existe um usuário com este e-mail");
       expect(await connection.collection("usuarios").findOne({ email })).toEqual(documento);
       expect(await valorDaSequencia()).toBe(sequencia);
-      expect(await connection.collection("eventos_auth").countDocuments({ usuarioId: documento?.["_id"], tipo: "ADMIN_CREATED" })).toBe(1);
+      expect(seg.de(documento?.["_id"], "ADMIN_CREATED").length).toBe(1);
     });
 
     it("o AuthService.criarAdminSeed (usado pelos testes e pelo login) segue o mesmo contrato via o serviço extraído", async () => {

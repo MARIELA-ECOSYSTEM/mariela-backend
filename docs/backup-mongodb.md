@@ -3,6 +3,19 @@
 Política aprovada nas Fases 60.4.3.4.21.1/21.1.2; implementação e validação **locais** na Fase 60.4.3.4.21.2.
 Fonte de verdade dos parâmetros: [`ops/backup/lib/politica.ts`](../ops/backup/lib/politica.ts).
 
+> **Aquisições (22/12/2026) — MUDANÇA DE POLÍTICA pendente de aprovação do operador.** A lista positiva passou de 27
+> para **17** coleções: as 12 `eventos_*` (auditoria genérica removida do código) viraram coleções históricas EXCLUÍDAS
+> (`COLECOES_HISTORICAS_AUDITORIA`, conhecidas e nunca obrigatórias) e entraram `aquisicoes` e `fotos_historicas`.
+> Os números "27" abaixo descrevem a política anterior.
+>
+> **Validação pré-release (23/12/2026, só dados sintéticos: origem 127.0.0.1:27119, restore na instância isolada
+> 127.0.0.1:27118, MongoDB 8.0.37):** unitários `ops/backup/lib` 263/263; `testes-scripts.ps1` 55/55 (5.1 e 7);
+> `executar-testes-integracao.ps1` 21/21 (archive com as 17 coleções; `aquisicoes` e `fotos_historicas` incluídas com
+> documentos e índices; as 12 `eventos_*` com documentos na origem e fora do archive; restore `VERIFICADO` byte a byte);
+> `testes-posse.ps1` 56/56 no PowerShell 7 (no 5.1, ver o relatório pré-release). Correção feita nesta validação: a
+> conferência independente do tamanho da lista positiva em `restore-test.ps1` ainda exigia 27 e recusava todo restore
+> da política nova; agora exige 17. Os testes deixaram de fixar "27" (a posse lê o total da política).
+
 ## Estado atual (09/11/2026) — leia primeiro
 
 | Item | Situação |
@@ -213,7 +226,7 @@ os schemas por teste unitário — nunca deduzida só pela presença de um times
 | Estratégia | Coleções | Assinatura |
 | --- | --- | --- |
 | `timestamp` | adquirentes, caixas, campanhas, clientes, colecoes, configuracoes, fornecedores, produtos, usuarios, vendas, vendedores (schema com `atualizadoEm`) | contagem + maior `atualizadoEm`/`criadoEm` |
-| `insercao` | os 12 `eventos_*`, movimentacoes_estoque, movimentos_caixa (só `criadoEm`, sem atualização no código) | contagem + maior `criadoEm` |
+| `insercao` | movimentacoes_estoque, movimentos_caixa (só `criadoEm`, sem atualização no código; os antigos `eventos_*` saíram — Aquisições) | contagem + maior `criadoEm` |
 | `conteudo` | **uploads_midia** (reservar/descartar/limpar alteram `estado`/`tokenReserva` sem tocar em data), sequencias (sem data) | contagem + maior data disponível + **SHA-256 do conteúdo inteiro** |
 
 O hash é determinístico (ordem por `_id`, EJSON canônico), calculado **em fluxo** (memória constante) e limitado a

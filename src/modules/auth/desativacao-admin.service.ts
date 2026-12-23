@@ -1,13 +1,11 @@
 import { Injectable } from "@nestjs/common";
-import { InjectModel } from "@nestjs/mongoose";
-import type { Model } from "mongoose";
 import { RefreshTokensRepository } from "./refresh-tokens.repository.js";
-import { EventoAuth, type EventoAuthDocument } from "./schemas/evento-auth.schema.js";
 import type { UsuarioDocument } from "./schemas/usuario.schema.js";
 import { normalizarEmailAdmin } from "./usuario-admin.util.js";
 import { UsuariosRepository } from "./usuarios.repository.js";
+import { registrarEventoSeguranca } from "../../common/logger/evento-seguranca.js";
 
-/** Valor de `EventoAuth.origem` dos eventos gravados por este serviço. */
+/** Valor de `origem` nas linhas de segurança (log técnico) registradas por este serviço. */
 export const ORIGEM_DESATIVACAO_ADMIN = "comando:admin:desativar";
 
 /** Mesma regra do login (trim + minúsculas), compartilhada em `usuario-admin.util.ts`. */
@@ -89,7 +87,6 @@ export class DesativacaoAdminService {
   constructor(
     private readonly usuariosRepository: UsuariosRepository,
     private readonly refreshTokensRepository: RefreshTokensRepository,
-    @InjectModel(EventoAuth.name) private readonly eventoModel: Model<EventoAuthDocument>,
   ) {}
 
   /** Somente leitura (dry-run): estado atual e o que a desativação faria. */
@@ -153,9 +150,8 @@ export class DesativacaoAdminService {
     let eventoDeSessoes = false;
     if (transicao === null && auditoria === "ja_registrada" && sessoesRevogadas > 0) {
       try {
-        await this.eventoModel.create({
+        registrarEventoSeguranca("ADMIN_SESSIONS_REVOKED", {
           usuarioId: usuario._id,
-          tipo: "ADMIN_SESSIONS_REVOKED",
           ip: null,
           userAgent: null,
           motivo: dados.motivo,
@@ -184,9 +180,8 @@ export class DesativacaoAdminService {
     if (!reivindicado) return "ja_registrada";
 
     try {
-      await this.eventoModel.create({
+      registrarEventoSeguranca("ADMIN_DEACTIVATED", {
         usuarioId: usuario._id,
-        tipo: "ADMIN_DEACTIVATED",
         ip: null,
         userAgent: null,
         motivo: dados.motivo,

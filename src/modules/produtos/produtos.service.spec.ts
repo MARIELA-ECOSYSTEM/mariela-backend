@@ -34,7 +34,7 @@ function payloadProduto(sufixo: string, extra: Partial<CriarProdutoDto> = {}): C
   return {
     nome: `Vestido Teste ${sufixo}`,
     categoria: "Vestidos",
-    precoCusto: 50,
+    
     precoVenda: 100,
     ehNovidade: false,
     ...extra,
@@ -81,21 +81,16 @@ describe("ProdutosService (integração — MongoDB real)", () => {
   afterAll(async () => {
     await connection.collection("produtos").deleteMany({});
     await connection.collection<Sequencia>("sequencias").deleteMany({});
-    await connection.collection("eventos_produto").deleteMany({});
     await connection.collection("fornecedores").deleteMany({});
-    await connection.collection("eventos_fornecedor").deleteMany({});
     await connection.collection("colecoes").deleteMany({});
-    await connection.collection("eventos_colecao").deleteMany({});
     await connection.collection("campanhas").deleteMany({});
-    await connection.collection("eventos_campanha").deleteMany({});
     await connection.collection<Configuracao>("configuracoes").deleteMany({});
-    await connection.collection("eventos_configuracao").deleteMany({});
     await moduleRef.close();
   });
 
   describe("criação e código", () => {
     it("cria um produto sem estoque nem variantes, com código sequencial gerado pelo backend", async () => {
-      const produto = await service.criar(payloadProduto("A"), null);
+      const produto = await service.criar(payloadProduto("A"));
       expect(produto.codProduto).toMatch(/^PROD-\d{4}$/);
       expect(produto.quantidadeTotal).toBe(0);
       expect(produto.variantes).toHaveLength(0);
@@ -104,22 +99,18 @@ describe("ProdutosService (integração — MongoDB real)", () => {
     });
 
     it("gera códigos distintos e sequenciais para produtos sucessivos", async () => {
-      const primeiro = await service.criar(payloadProduto("B1"), null);
-      const segundo = await service.criar(payloadProduto("B2"), null);
+      const primeiro = await service.criar(payloadProduto("B1"));
+      const segundo = await service.criar(payloadProduto("B2"));
       const seqPrimeiro = Number(primeiro.codProduto.split("-")[1]);
       const seqSegundo = Number(segundo.codProduto.split("-")[1]);
       expect(seqSegundo).toBe(seqPrimeiro + 1);
     });
 
-    it("calcula a margem sobre o preço de custo na criação", async () => {
-      const produto = await service.criar(payloadProduto("C", { precoCusto: 50, precoVenda: 100 }), null);
-      expect(produto.margemLucro).toBe(100); // (100-50)/50*100
-    });
   });
 
   describe("busca e listagem", () => {
     it("busca um produto pelo id", async () => {
-      const criado = await service.criar(payloadProduto("D"), null);
+      const criado = await service.criar(payloadProduto("D"));
       const encontrado = await service.obterPorId(criado.id);
       expect(encontrado.codProduto).toBe(criado.codProduto);
     });
@@ -130,7 +121,7 @@ describe("ProdutosService (integração — MongoDB real)", () => {
 
     it("lista produtos com paginação e meta", async () => {
       const nomeUnico = `Listagem ${Date.now()}`;
-      await service.criar(payloadProduto("E", { nome: nomeUnico }), null);
+      await service.criar(payloadProduto("E", { nome: nomeUnico }));
       const resultado = await service.listar({
         busca: nomeUnico,
         ordenarPor: "nome",
@@ -154,7 +145,7 @@ describe("ProdutosService (integração — MongoDB real)", () => {
       const marcador = `SemPaginacao ${Date.now()}`;
       const quantidade = 22;
       for (let indice = 0; indice < quantidade; indice += 1) {
-        await service.criar(payloadProduto(`H${indice}`, { nome: `${marcador} ${indice}` }), null);
+        await service.criar(payloadProduto(`H${indice}`, { nome: `${marcador} ${indice}` }));
       }
 
       const resultado = await service.listar(
@@ -184,7 +175,7 @@ describe("ProdutosService (integração — MongoDB real)", () => {
     it("Etapa 20.01A — paginado=true (default) continua truncando pelo limit informado", async () => {
       const marcador = `ComPaginacao ${Date.now()}`;
       for (let indice = 0; indice < 3; indice += 1) {
-        await service.criar(payloadProduto(`I${indice}`, { nome: `${marcador} ${indice}` }), null);
+        await service.criar(payloadProduto(`I${indice}`, { nome: `${marcador} ${indice}` }));
       }
 
       const resultado = await service.listar({
@@ -210,7 +201,7 @@ describe("ProdutosService (integração — MongoDB real)", () => {
     it("Fase 29B.2 — página além do total: data vazio, meta consistente, sem erro", async () => {
       const marcador = `AlemDoLimite ${Date.now()}`;
       for (let indice = 0; indice < 3; indice += 1) {
-        await service.criar(payloadProduto(`J${indice}`, { nome: `${marcador} ${indice}` }), null);
+        await service.criar(payloadProduto(`J${indice}`, { nome: `${marcador} ${indice}` }));
       }
 
       const resultado = await service.listar({
@@ -237,58 +228,47 @@ describe("ProdutosService (integração — MongoDB real)", () => {
   });
 
   describe("atualização e validação", () => {
-    it("atualiza os dados cadastrais e recalcula a margem", async () => {
-      const criado = await service.criar(payloadProduto("F", { precoCusto: 50, precoVenda: 100 }), null);
-      const atualizado = await service.atualizar(criado.id, payloadProduto("F", { precoCusto: 60, precoVenda: 120 }), null);
+    it("atualiza os dados cadastrais", async () => {
+      const criado = await service.criar(payloadProduto("F", { precoVenda: 100 }));
+      const atualizado = await service.atualizar(criado.id, payloadProduto("F", { precoVenda: 120 }));
       expect(atualizado.precoVenda).toBe(120);
-      expect(atualizado.margemLucro).toBe(100); // (120-60)/60*100
     });
 
     it("rejeita reduzir o preço de venda abaixo do preço promocional ativo", async () => {
-      const criado = await service.criar(payloadProduto("G", { precoCusto: 50, precoVenda: 100 }), null);
-      await service.definirPromocao(criado.id, { ehPromocao: true, precoPromocional: 80 }, null);
+      const criado = await service.criar(payloadProduto("G", { precoVenda: 100 }));
+      await service.definirPromocao(criado.id, { ehPromocao: true, precoPromocional: 80 });
       await expect(
-        service.atualizar(criado.id, payloadProduto("G", { precoCusto: 50, precoVenda: 70 }), null),
+        service.atualizar(criado.id, payloadProduto("G", { precoVenda: 70 })),
       ).rejects.toThrow(ApiException);
     });
   });
 
-  describe("exclusão (soft delete)", () => {
-    it("some da listagem/detalhe após excluído, mas o documento continua no banco", async () => {
-      const criado = await service.criar(payloadProduto("H"), null);
-      await service.excluir(criado.id, null);
-      await expect(service.obterPorId(criado.id)).rejects.toThrow(ApiException);
-
-      const bruto = await connection.collection("produtos").findOne({ codProduto: criado.codProduto });
-      expect(bruto?.["excluidoEm"]).not.toBeNull();
-    });
-  });
 
   describe("variantes", () => {
     it("adiciona uma variante e deriva o código a partir do código do produto", async () => {
-      const produto = await service.criar(payloadProduto("I"), null);
-      const variante = await service.adicionarVariante(produto.id, { cor: "Azul Marinho" }, null);
+      const produto = await service.criar(payloadProduto("I"));
+      const variante = await service.adicionarVariante(produto.id, { cor: "Azul Marinho" });
       expect(variante.codVariante).toBe(`${produto.codProduto}-AZUL-MARINHO`);
       expect(variante.quantidadeVariante).toBe(0);
     });
 
     it("impede duas variantes com a mesma cor (mesmo case)", async () => {
-      const produto = await service.criar(payloadProduto("J"), null);
-      await service.adicionarVariante(produto.id, { cor: "Preto" }, null);
-      await expect(service.adicionarVariante(produto.id, { cor: "Preto" }, null)).rejects.toThrow(ApiException);
+      const produto = await service.criar(payloadProduto("J"));
+      await service.adicionarVariante(produto.id, { cor: "Preto" });
+      await expect(service.adicionarVariante(produto.id, { cor: "Preto" })).rejects.toThrow(ApiException);
     });
 
     it("impede cor duplicada ignorando maiúsculas/minúsculas e acentos", async () => {
-      const produto = await service.criar(payloadProduto("K"), null);
-      await service.adicionarVariante(produto.id, { cor: "Rosé" }, null);
-      await expect(service.adicionarVariante(produto.id, { cor: "  ROSE " }, null)).rejects.toThrow(ApiException);
+      const produto = await service.criar(payloadProduto("K"));
+      await service.adicionarVariante(produto.id, { cor: "Rosé" });
+      await expect(service.adicionarVariante(produto.id, { cor: "  ROSE " })).rejects.toThrow(ApiException);
     });
 
     it("permite a mesma cor em produtos DIFERENTES", async () => {
-      const produtoA = await service.criar(payloadProduto("L1"), null);
-      const produtoB = await service.criar(payloadProduto("L2"), null);
-      await service.adicionarVariante(produtoA.id, { cor: "Verde" }, null);
-      const variante = await service.adicionarVariante(produtoB.id, { cor: "Verde" }, null);
+      const produtoA = await service.criar(payloadProduto("L1"));
+      const produtoB = await service.criar(payloadProduto("L2"));
+      await service.adicionarVariante(produtoA.id, { cor: "Verde" });
+      const variante = await service.adicionarVariante(produtoB.id, { cor: "Verde" });
       expect(variante.cor).toBe("Verde");
     });
 
@@ -305,10 +285,10 @@ describe("ProdutosService (integração — MongoDB real)", () => {
      * duplicatas DENTRO do mesmo documento, só entre documentos diferentes).
      */
     it("rejeita cor sem nenhum caractere alfanumérico com erro de validação (400)", async () => {
-      const produto = await service.criar(payloadProduto("SEM-ALFANUM"), null);
-      await expect(service.adicionarVariante(produto.id, { cor: "!!!" }, null)).rejects.toThrow(ApiException);
+      const produto = await service.criar(payloadProduto("SEM-ALFANUM"));
+      await expect(service.adicionarVariante(produto.id, { cor: "!!!" })).rejects.toThrow(ApiException);
       try {
-        await service.adicionarVariante(produto.id, { cor: "###" }, null);
+        await service.adicionarVariante(produto.id, { cor: "###" });
         throw new Error("Deveria ter lançado ApiException.");
       } catch (erro) {
         expect(erro).toBeInstanceOf(ApiException);
@@ -331,7 +311,7 @@ describe("ProdutosService (integração — MongoDB real)", () => {
      * real, não uma camada redundante sobre uma proteção do banco.
      */
     it("sem a validação de entrada, o MongoDB aceitaria dois codVariante idênticos silenciosamente (prova da causa raiz real)", async () => {
-      const produto = await service.criar(payloadProduto("SEM-VALIDACAO"), null);
+      const produto = await service.criar(payloadProduto("SEM-VALIDACAO"));
       const primeira = await produtosRepository.adicionarVarianteAtomico(produto.id, {
         cor: "!!!",
         corNormalizada: "!!!",
@@ -357,8 +337,8 @@ describe("ProdutosService (integração — MongoDB real)", () => {
 
   describe("tamanhos e estoque derivado", () => {
     it("normaliza o tamanho ao adicionar", async () => {
-      const produto = await service.criar(payloadProduto("M"), null);
-      const variante = await service.adicionarVariante(produto.id, { cor: "Preto" }, null);
+      const produto = await service.criar(payloadProduto("M"));
+      const variante = await service.adicionarVariante(produto.id, { cor: "Preto" });
       const varianteComTamanho = await service.adicionarTamanho(produto.id, String(variante._id), {
         tamanho: " m ",
         quantidade: 5,
@@ -367,8 +347,8 @@ describe("ProdutosService (integração — MongoDB real)", () => {
     });
 
     it("impede tamanho duplicado na mesma variante", async () => {
-      const produto = await service.criar(payloadProduto("N"), null);
-      const variante = await service.adicionarVariante(produto.id, { cor: "Preto" }, null);
+      const produto = await service.criar(payloadProduto("N"));
+      const variante = await service.adicionarVariante(produto.id, { cor: "Preto" });
       await service.adicionarTamanho(produto.id, String(variante._id), { tamanho: "P", quantidade: 3 }, null);
       await expect(
         service.adicionarTamanho(produto.id, String(variante._id), { tamanho: "p", quantidade: 1 }, null),
@@ -376,8 +356,8 @@ describe("ProdutosService (integração — MongoDB real)", () => {
     });
 
     it("impede o tamanho único (U) de coexistir com outros tamanhos", async () => {
-      const produto = await service.criar(payloadProduto("O"), null);
-      const variante = await service.adicionarVariante(produto.id, { cor: "Preto" }, null);
+      const produto = await service.criar(payloadProduto("O"));
+      const variante = await service.adicionarVariante(produto.id, { cor: "Preto" });
       await service.adicionarTamanho(produto.id, String(variante._id), { tamanho: "P", quantidade: 3 }, null);
       await expect(service.adicionarTamanho(produto.id, String(variante._id), { tamanho: "U", quantidade: 1 }, null)).rejects.toThrow(
         ApiException,
@@ -385,11 +365,11 @@ describe("ProdutosService (integração — MongoDB real)", () => {
     });
 
     it("calcula quantidadeVariante (soma dos tamanhos) e quantidadeTotal (soma das variantes)", async () => {
-      const produto = await service.criar(payloadProduto("P"), null);
-      const preta = await service.adicionarVariante(produto.id, { cor: "Preto" }, null);
+      const produto = await service.criar(payloadProduto("P"));
+      const preta = await service.adicionarVariante(produto.id, { cor: "Preto" });
       await service.adicionarTamanho(produto.id, String(preta._id), { tamanho: "P", quantidade: 4 }, null);
       await service.adicionarTamanho(produto.id, String(preta._id), { tamanho: "M", quantidade: 6 }, null);
-      const branca = await service.adicionarVariante(produto.id, { cor: "Branco" }, null);
+      const branca = await service.adicionarVariante(produto.id, { cor: "Branco" });
       await service.adicionarTamanho(produto.id, String(branca._id), { tamanho: "M", quantidade: 3 }, null);
 
       const final = await service.obterPorId(produto.id);
@@ -399,8 +379,8 @@ describe("ProdutosService (integração — MongoDB real)", () => {
     });
 
     it("marca estoqueZeradoEm somente quando um produto que JÁ TEVE estoque volta a zero", async () => {
-      const produto = await service.criar(payloadProduto("Q"), null);
-      const variante = await service.adicionarVariante(produto.id, { cor: "Preto" }, null);
+      const produto = await service.criar(payloadProduto("Q"));
+      const variante = await service.adicionarVariante(produto.id, { cor: "Preto" });
       // ainda sem estoque: recém-criado, nunca teve → não deve marcar.
       expect((await service.obterPorId(produto.id)).estoqueZeradoEm).toBeNull();
 
@@ -418,8 +398,8 @@ describe("ProdutosService (integração — MongoDB real)", () => {
     });
 
     it("nunca permite estoque negativo", async () => {
-      const produto = await service.criar(payloadProduto("R"), null);
-      const variante = await service.adicionarVariante(produto.id, { cor: "Preto" }, null);
+      const produto = await service.criar(payloadProduto("R"));
+      const variante = await service.adicionarVariante(produto.id, { cor: "Preto" });
       const comTamanho = await service.adicionarTamanho(produto.id, String(variante._id), { tamanho: "M", quantidade: 2 }, null);
       const tamanhoId = String(comTamanho.tamanhos[0]!._id);
 
@@ -433,8 +413,8 @@ describe("ProdutosService (integração — MongoDB real)", () => {
         connection.collection("movimentacoes_estoque").find({ produtoId: new Types.ObjectId(produtoId) }).toArray();
 
       it("cria todos os tamanhos do lote com saldo inicial, numa gravação, com uma entrada no ledger por saldo positivo", async () => {
-        const produto = await service.criar(payloadProduto("Lote1"), null);
-        const variante = await service.adicionarVariante(produto.id, { cor: "Preto" }, null);
+        const produto = await service.criar(payloadProduto("Lote1"));
+        const variante = await service.adicionarVariante(produto.id, { cor: "Preto" });
         const resultado = await service.adicionarTamanhos(
           produto.id,
           String(variante._id),
@@ -446,14 +426,14 @@ describe("ProdutosService (integração — MongoDB real)", () => {
         expect(relido.quantidadeTotal).toBe(7);
         const ledger = await movimentacoes(produto.id);
         expect(ledger.map((m) => [m["tipo"], m["quantidade"], m["origem"]]).sort()).toEqual([
-          ["entrada", 2, "cadastro"],
-          ["entrada", 5, "cadastro"],
+          ["entrada", 2, "abertura"],
+          ["entrada", 5, "abertura"],
         ]);
       });
 
       it("um item recusado (duplicado na variante) desfaz o lote inteiro: nenhum tamanho, saldo ou ledger", async () => {
-        const produto = await service.criar(payloadProduto("Lote2"), null);
-        const variante = await service.adicionarVariante(produto.id, { cor: "Preto" }, null);
+        const produto = await service.criar(payloadProduto("Lote2"));
+        const variante = await service.adicionarVariante(produto.id, { cor: "Preto" });
         await service.adicionarTamanho(produto.id, String(variante._id), { tamanho: "M", quantidade: 1 }, null);
         const erro = await service
           .adicionarTamanhos(produto.id, String(variante._id), { tamanhos: [{ tamanho: "P", quantidade: 4 }, { tamanho: "m", quantidade: 2 }] }, null)
@@ -467,8 +447,8 @@ describe("ProdutosService (integração — MongoDB real)", () => {
       });
 
       it("recusa repetição dentro do lote, tamanho não cadastrado e a regra do tamanho único — sem efeito colateral", async () => {
-        const produto = await service.criar(payloadProduto("Lote3"), null);
-        const variante = await service.adicionarVariante(produto.id, { cor: "Preto" }, null);
+        const produto = await service.criar(payloadProduto("Lote3"));
+        const variante = await service.adicionarVariante(produto.id, { cor: "Preto" });
         const id = String(variante._id);
         const campo = async (tamanhos: { tamanho: string; quantidade: number }[]) => {
           const e = await service.adicionarTamanhos(produto.id, id, { tamanhos }, null).catch((x: unknown) => x);
@@ -484,8 +464,8 @@ describe("ProdutosService (integração — MongoDB real)", () => {
       });
 
       it("repetir o MESMO lote (ex.: reenvio após timeout) nunca duplica: é recusado inteiro", async () => {
-        const produto = await service.criar(payloadProduto("Lote4"), null);
-        const variante = await service.adicionarVariante(produto.id, { cor: "Preto" }, null);
+        const produto = await service.criar(payloadProduto("Lote4"));
+        const variante = await service.adicionarVariante(produto.id, { cor: "Preto" });
         const lote = { tamanhos: [{ tamanho: "P", quantidade: 1 }, { tamanho: "M", quantidade: 1 }] };
         await service.adicionarTamanhos(produto.id, String(variante._id), lote, null);
         await expect(service.adicionarTamanhos(produto.id, String(variante._id), lote, null)).rejects.toThrow(ApiException);
@@ -496,8 +476,8 @@ describe("ProdutosService (integração — MongoDB real)", () => {
       });
 
       it("concorrência: dois lotes simultâneos com um tamanho em comum — no máximo um aplica, sem tamanho duplicado", async () => {
-        const produto = await service.criar(payloadProduto("Lote5"), null);
-        const variante = await service.adicionarVariante(produto.id, { cor: "Preto" }, null);
+        const produto = await service.criar(payloadProduto("Lote5"));
+        const variante = await service.adicionarVariante(produto.id, { cor: "Preto" });
         const id = String(variante._id);
         const resultados = await Promise.allSettled([
           service.adicionarTamanhos(produto.id, id, { tamanhos: [{ tamanho: "P", quantidade: 1 }, { tamanho: "M", quantidade: 1 }] }, null),
@@ -515,27 +495,19 @@ describe("ProdutosService (integração — MongoDB real)", () => {
   });
 
   describe("promoção", () => {
-    it("ativa a promoção e recalcula a margem sobre o preço promocional", async () => {
-      const produto = await service.criar(payloadProduto("S", { precoCusto: 50, precoVenda: 100 }), null);
-      const comPromocao = await service.definirPromocao(produto.id, { ehPromocao: true, precoPromocional: 80 }, null);
+    it("ativa a promoção com o preço promocional", async () => {
+      const produto = await service.criar(payloadProduto("S", { precoVenda: 100 }));
+      const comPromocao = await service.definirPromocao(produto.id, { ehPromocao: true, precoPromocional: 80 });
       expect(comPromocao.precoPromocional).toBe(80);
-      expect(comPromocao.margemLucro).toBe(60); // (80-50)/50*100
     });
 
     it("rejeita preço promocional maior ou igual ao preço de venda", async () => {
-      const produto = await service.criar(payloadProduto("T", { precoCusto: 50, precoVenda: 100 }), null);
+      const produto = await service.criar(payloadProduto("T", { precoVenda: 100 }));
       await expect(
-        service.definirPromocao(produto.id, { ehPromocao: true, precoPromocional: 100 }, null),
+        service.definirPromocao(produto.id, { ehPromocao: true, precoPromocional: 100 }),
       ).rejects.toThrow(ApiException);
     });
 
-    // Etapa 18.7 — margem negativa é matematicamente válida (venda abaixo do
-    // custo, ex.: liquidação de prejuízo) e não deve ser bloqueada nem
-    // arredondada para zero: só o preço efetivo <= 0 devolve 0 (ver `precos.util.ts`).
-    it("permite e calcula corretamente margem negativa (venda abaixo do custo)", async () => {
-      const produto = await service.criar(payloadProduto("U", { precoCusto: 100, precoVenda: 50 }), null);
-      expect(produto.margemLucro).toBe(-50); // (50-100)/100*100
-    });
 
     // Etapa 10.23 — correção 6.11.2: antes, desativar a promoção mantinha
     // `precoPromocional` com o valor antigo ("fantasma") no documento — sem
@@ -543,9 +515,9 @@ describe("ProdutosService (integração — MongoDB real)", () => {
     // reativar exige um novo valor no DTO), mas um dado enganoso para quem
     // inspecionasse o documento diretamente.
     it("desativar a promoção zera precoPromocional (nunca mantém o valor antigo)", async () => {
-      const produto = await service.criar(payloadProduto("V-PROMO", { precoCusto: 50, precoVenda: 100 }), null);
-      await service.definirPromocao(produto.id, { ehPromocao: true, precoPromocional: 80 }, null);
-      const desativada = await service.definirPromocao(produto.id, { ehPromocao: false }, null);
+      const produto = await service.criar(payloadProduto("V-PROMO", { precoVenda: 100 }));
+      await service.definirPromocao(produto.id, { ehPromocao: true, precoPromocional: 80 });
+      const desativada = await service.definirPromocao(produto.id, { ehPromocao: false });
       expect(desativada.ehPromocao).toBe(false);
       expect(desativada.precoPromocional).toBeNull();
     });
@@ -561,7 +533,7 @@ describe("ProdutosService (integração — MongoDB real)", () => {
   describe("concorrência (Etapa 18.7)", () => {
     it("L/M. 15 criações concorrentes: todas succeed, todos os codProduto são distintos (nenhuma colisão)", async () => {
       const resultados = await Promise.allSettled(
-        Array.from({ length: 15 }, (_, indice) => service.criar(payloadProduto(`CONC-${indice}`), null)),
+        Array.from({ length: 15 }, (_, indice) => service.criar(payloadProduto(`CONC-${indice}`))),
       );
       expect(resultados.every((r) => r.status === "fulfilled")).toBe(true);
 
@@ -572,10 +544,10 @@ describe("ProdutosService (integração — MongoDB real)", () => {
     });
 
     it("variantes com cores DIFERENTES adicionadas concorrentemente ao MESMO produto: todas persistem, quantidadeTotal nunca perde escrita", async () => {
-      const produto = await service.criar(payloadProduto("CONC-VAR"), null);
+      const produto = await service.criar(payloadProduto("CONC-VAR"));
       const cores = ["Preto", "Branco", "Azul", "Verde", "Vermelho", "Amarelo"];
 
-      const resultados = await Promise.allSettled(cores.map((cor) => service.adicionarVariante(produto.id, { cor }, null)));
+      const resultados = await Promise.allSettled(cores.map((cor) => service.adicionarVariante(produto.id, { cor })));
       expect(resultados.every((r) => r.status === "fulfilled")).toBe(true);
 
       const final = await service.obterPorId(produto.id);
@@ -584,10 +556,10 @@ describe("ProdutosService (integração — MongoDB real)", () => {
     });
 
     it("variantes com a MESMA cor adicionadas concorrentemente ao mesmo produto: só UMA vence, as demais são rejeitadas (nunca duplicam)", async () => {
-      const produto = await service.criar(payloadProduto("CONC-VAR-DUP"), null);
+      const produto = await service.criar(payloadProduto("CONC-VAR-DUP"));
 
       const resultados = await Promise.allSettled(
-        Array.from({ length: 5 }, () => service.adicionarVariante(produto.id, { cor: "Preto" }, null)),
+        Array.from({ length: 5 }, () => service.adicionarVariante(produto.id, { cor: "Preto" })),
       );
       const sucesso = resultados.filter((r) => r.status === "fulfilled");
       const falha = resultados.filter((r) => r.status === "rejected");
@@ -599,8 +571,8 @@ describe("ProdutosService (integração — MongoDB real)", () => {
     });
 
     it("dois tamanhos DIFERENTES adicionados concorrentemente à MESMA variante: ambos persistem via retry de salvarComRetentativa (nenhum lost update)", async () => {
-      const produto = await service.criar(payloadProduto("CONC-TAM"), null);
-      const variante = await service.adicionarVariante(produto.id, { cor: "Preto" }, null);
+      const produto = await service.criar(payloadProduto("CONC-TAM"));
+      const variante = await service.adicionarVariante(produto.id, { cor: "Preto" });
 
       const resultados = await Promise.allSettled([
         service.adicionarTamanho(produto.id, String(variante._id), { tamanho: "P", quantidade: 5 }, null),
@@ -616,18 +588,17 @@ describe("ProdutosService (integração — MongoDB real)", () => {
     });
 
     it("duas atualizações concorrentes do MESMO produto: ambas succeed via retry otimista, documento final consistente", async () => {
-      const produto = await service.criar(payloadProduto("CONC-UPD", { precoCusto: 50, precoVenda: 100 }), null);
-      const dtoBase = { nome: produto.nome, categoria: produto.categoria, precoCusto: 50, ehNovidade: false };
+      const produto = await service.criar(payloadProduto("CONC-UPD", { precoVenda: 100 }));
+      const dtoBase = { nome: produto.nome, categoria: produto.categoria, ehNovidade: false };
 
       const resultados = await Promise.allSettled([
-        service.atualizar(produto.id, { ...dtoBase, precoVenda: 120 }, null),
-        service.atualizar(produto.id, { ...dtoBase, precoVenda: 150 }, null),
+        service.atualizar(produto.id, { ...dtoBase, precoVenda: 120 }),
+        service.atualizar(produto.id, { ...dtoBase, precoVenda: 150 }),
       ]);
       expect(resultados.every((r) => r.status === "fulfilled")).toBe(true); // retry absorve o VersionError, nunca propaga 409 ao chamador
 
       const final = await service.obterPorId(produto.id);
       expect([120, 150]).toContain(final.precoVenda); // uma das duas escritas venceu por último — nunca um valor corrompido/misturado
-      expect(final.margemLucro).toBe(calcularMargemEsperada(50, final.precoVenda));
     });
   });
 
@@ -643,19 +614,16 @@ describe("ProdutosService (integração — MongoDB real)", () => {
    */
   describe("integridade referencial de fornecedor/coleção/campanha (Etapa 10.23)", () => {
     it("cria produto normalmente quando fornecedor/coleção/campanha existem e estão ativos", async () => {
-      const fornecedor = await fornecedoresService.criar({ nome: `Fornecedor Ref ${Date.now()}` }, null);
+      const fornecedor = await fornecedoresService.criar({ nome: `Fornecedor Ref ${Date.now()}` });
       const colecao = await colecoesService.criar(
         { nome: `Coleção Ref ${Date.now()}`, inicio: "2026-01-01", fim: "2026-03-01" },
-        null,
       );
       const campanha = await campanhasService.criar(
         { nome: `Campanha Ref ${Date.now()}`, inicio: "2026-01-01", fim: "2026-03-01" },
-        null,
       );
 
       const produto = await service.criar(
         payloadProduto("REF-OK", { fornecedorId: fornecedor.id, colecaoId: colecao.id, campanhaId: campanha.id }),
-        null,
       );
       expect(produto.fornecedorId).toBe(fornecedor.id);
       expect(produto.colecaoId).toBe(colecao.id);
@@ -664,44 +632,42 @@ describe("ProdutosService (integração — MongoDB real)", () => {
 
     it("rejeita criação com fornecedorId inexistente", async () => {
       await expect(
-        service.criar(payloadProduto("REF-FORN-INEXISTENTE", { fornecedorId: "65f1a2b3c4d5e6f7a8b9c0d1" }), null),
+        service.criar(payloadProduto("REF-FORN-INEXISTENTE", { fornecedorId: "65f1a2b3c4d5e6f7a8b9c0d1" })),
       ).rejects.toThrow(ApiException);
     });
 
     it("rejeita criação com colecaoId inexistente", async () => {
       await expect(
-        service.criar(payloadProduto("REF-COL-INEXISTENTE", { colecaoId: "65f1a2b3c4d5e6f7a8b9c0d1" }), null),
+        service.criar(payloadProduto("REF-COL-INEXISTENTE", { colecaoId: "65f1a2b3c4d5e6f7a8b9c0d1" })),
       ).rejects.toThrow(ApiException);
     });
 
     it("rejeita criação com campanhaId inexistente", async () => {
       await expect(
-        service.criar(payloadProduto("REF-CAMP-INEXISTENTE", { campanhaId: "65f1a2b3c4d5e6f7a8b9c0d1" }), null),
+        service.criar(payloadProduto("REF-CAMP-INEXISTENTE", { campanhaId: "65f1a2b3c4d5e6f7a8b9c0d1" })),
       ).rejects.toThrow(ApiException);
     });
 
     it("rejeita criação apontando para fornecedor JÁ soft-deleted", async () => {
-      const fornecedor = await fornecedoresService.criar({ nome: `Fornecedor Excluído ${Date.now()}` }, null);
-      await fornecedoresService.excluir(fornecedor.id, null);
+      const fornecedor = await fornecedoresService.criar({ nome: `Fornecedor Excluído ${Date.now()}` });
+      await fornecedoresService.excluir(fornecedor.id);
 
       await expect(
-        service.criar(payloadProduto("REF-FORN-EXCLUIDO", { fornecedorId: fornecedor.id }), null),
+        service.criar(payloadProduto("REF-FORN-EXCLUIDO", { fornecedorId: fornecedor.id })),
       ).rejects.toThrow(ApiException);
     });
 
     it("rejeita atualização apontando para coleção JÁ soft-deleted (regra vale também na edição, não só na criação)", async () => {
       const colecao = await colecoesService.criar(
         { nome: `Coleção Excluída ${Date.now()}`, inicio: "2026-01-01", fim: "2026-03-01" },
-        null,
       );
-      const produto = await service.criar(payloadProduto("REF-COL-ATUALIZAR"), null);
-      await colecoesService.excluir(colecao.id, null);
+      const produto = await service.criar(payloadProduto("REF-COL-ATUALIZAR"));
+      await colecoesService.excluir(colecao.id);
 
       await expect(
         service.atualizar(
           produto.id,
-          { nome: produto.nome, categoria: produto.categoria, precoCusto: 50, precoVenda: 100, ehNovidade: false, colecaoId: colecao.id },
-          null,
+          { nome: produto.nome, categoria: produto.categoria, precoVenda: 100, ehNovidade: false, colecaoId: colecao.id },
         ),
       ).rejects.toThrow(ApiException);
 
@@ -712,14 +678,13 @@ describe("ProdutosService (integração — MongoDB real)", () => {
     it("permite referenciar uma campanha INATIVA (ativo=false), mas não excluída — ativo≠excluído", async () => {
       const campanha = await campanhasService.criar(
         { nome: `Campanha Inativa ${Date.now()}`, inicio: "2026-01-01", fim: "2026-03-01", ativo: false },
-        null,
       );
-      const produto = await service.criar(payloadProduto("REF-CAMP-INATIVA", { campanhaId: campanha.id }), null);
+      const produto = await service.criar(payloadProduto("REF-CAMP-INATIVA", { campanhaId: campanha.id }));
       expect(produto.campanhaId).toBe(campanha.id);
     });
 
     it("continua aceitando produto SEM nenhuma referência (todas opcionais, comportamento inalterado)", async () => {
-      const produto = await service.criar(payloadProduto("REF-NENHUMA"), null);
+      const produto = await service.criar(payloadProduto("REF-NENHUMA"));
       expect(produto.fornecedorId).toBeNull();
       expect(produto.colecaoId).toBeNull();
       expect(produto.campanhaId).toBeNull();
@@ -728,40 +693,40 @@ describe("ProdutosService (integração — MongoDB real)", () => {
 
   describe("validação de cor/tamanho contra configuracoes (Fase 54.2)", () => {
     it("cria variante com cor existente nas configurações", async () => {
-      const produto = await service.criar(payloadProduto("V54-1"), null);
-      const variante = await service.adicionarVariante(produto.id, { cor: "Preto" }, null);
+      const produto = await service.criar(payloadProduto("V54-1"));
+      const variante = await service.adicionarVariante(produto.id, { cor: "Preto" });
       expect(variante.cor).toBe("Preto");
     });
 
     it("rejeita criar variante com cor inexistente nas configurações, com a mensagem de negócio exata", async () => {
-      const produto = await service.criar(payloadProduto("V54-2"), null);
+      const produto = await service.criar(payloadProduto("V54-2"));
       const corInexistente = `CorNuncaCadastrada-${Date.now()}`;
-      await expect(service.adicionarVariante(produto.id, { cor: corInexistente }, null)).rejects.toThrow(
+      await expect(service.adicionarVariante(produto.id, { cor: corInexistente })).rejects.toThrow(
         "Esta cor não está cadastrada nas configurações da loja. Cadastre a cor antes de utilizá-la em um produto.",
       );
     });
 
     it("reconhece variações de maiúsculas/minúsculas da mesma cor cadastrada", async () => {
-      const produto = await service.criar(payloadProduto("V54-3"), null);
+      const produto = await service.criar(payloadProduto("V54-3"));
       // "preto" (minúsculas) deve ser aceito porque "Preto" já está cadastrado.
-      const variante = await service.adicionarVariante(produto.id, { cor: "preto" }, null);
+      const variante = await service.adicionarVariante(produto.id, { cor: "preto" });
       expect(variante.cor).toBe("preto"); // apresentação original preservada, não reescrita para "Preto"
     });
 
     it("altera variante para outra cor existente nas configurações", async () => {
-      const produto = await service.criar(payloadProduto("V54-4"), null);
-      const variante = await service.adicionarVariante(produto.id, { cor: "Preto" }, null);
-      const atualizada = await service.atualizarVariante(produto.id, String(variante._id), { cor: "Verde" }, null);
+      const produto = await service.criar(payloadProduto("V54-4"));
+      const variante = await service.adicionarVariante(produto.id, { cor: "Preto" });
+      const atualizada = await service.atualizarVariante(produto.id, String(variante._id), { cor: "Verde" });
       expect(atualizada.cor).toBe("Verde");
     });
 
     it("rejeita alterar variante para cor inexistente nas configurações, sem modificar a variante", async () => {
-      const produto = await service.criar(payloadProduto("V54-5"), null);
-      const variante = await service.adicionarVariante(produto.id, { cor: "Preto" }, null);
+      const produto = await service.criar(payloadProduto("V54-5"));
+      const variante = await service.adicionarVariante(produto.id, { cor: "Preto" });
       const corInexistente = `CorNuncaCadastrada-${Date.now()}`;
 
       await expect(
-        service.atualizarVariante(produto.id, String(variante._id), { cor: corInexistente }, null),
+        service.atualizarVariante(produto.id, String(variante._id), { cor: corInexistente }),
       ).rejects.toThrow("Esta cor não está cadastrada nas configurações da loja. Cadastre a cor antes de utilizá-la em um produto.");
 
       const produtoFinal = await service.obterPorId(produto.id);
@@ -770,10 +735,10 @@ describe("ProdutosService (integração — MongoDB real)", () => {
     });
 
     it("alterar uma variante SEM mudar sua cor nunca valida contra configuracoes (evita erro por dado histórico)", async () => {
-      const produto = await service.criar(payloadProduto("V54-6"), null);
+      const produto = await service.criar(payloadProduto("V54-6"));
       const corHistorica = `CorHistoricaNuncaMaisCadastrada-${Date.now()}`;
-      await configuracoesService.adicionarItem("cores", corHistorica, null);
-      const variante = await service.adicionarVariante(produto.id, { cor: corHistorica }, null);
+      await configuracoesService.adicionarItem("cores", corHistorica);
+      const variante = await service.adicionarVariante(produto.id, { cor: corHistorica });
       // Simula dado histórico: a cor deixou de existir em `configuracoes.cores`
       // por algum outro meio que não `removerItem` (a proteção de exclusão da
       // Fase 54.0 bloquearia a remoção normal enquanto a variante existir —
@@ -783,20 +748,20 @@ describe("ProdutosService (integração — MongoDB real)", () => {
 
       // Reenviar a MESMA cor (o DTO exige o campo) não deve falhar mesmo com a cor já fora das configurações.
       // Fase 7 — a variante não tem mais foto/vídeo (as imagens vêm da galeria); o reenvio da cor é o que importa aqui.
-      const atualizada = await service.atualizarVariante(produto.id, String(variante._id), { cor: corHistorica }, null);
+      const atualizada = await service.atualizarVariante(produto.id, String(variante._id), { cor: corHistorica });
       expect(atualizada.cor).toBe(corHistorica);
     });
 
     it("cria tamanho com valor existente nas configurações", async () => {
-      const produto = await service.criar(payloadProduto("V54-7"), null);
-      const variante = await service.adicionarVariante(produto.id, { cor: "Preto" }, null);
+      const produto = await service.criar(payloadProduto("V54-7"));
+      const variante = await service.adicionarVariante(produto.id, { cor: "Preto" });
       const atualizada = await service.adicionarTamanho(produto.id, String(variante._id), { tamanho: "M", quantidade: 1 }, null);
       expect(atualizada.tamanhos.some((t) => t.tamanho === "M")).toBe(true);
     });
 
     it("rejeita adicionar tamanho inexistente nas configurações, com a mensagem de negócio exata, sem modificar a variante", async () => {
-      const produto = await service.criar(payloadProduto("V54-8"), null);
-      const variante = await service.adicionarVariante(produto.id, { cor: "Preto" }, null);
+      const produto = await service.criar(payloadProduto("V54-8"));
+      const variante = await service.adicionarVariante(produto.id, { cor: "Preto" });
       const tamanhoInexistente = `XGG-${Date.now()}`;
 
       await expect(
@@ -809,35 +774,34 @@ describe("ProdutosService (integração — MongoDB real)", () => {
     });
 
     it("reconhece variações de caixa e espaços do mesmo tamanho cadastrado ('p' e ' p ' reconhecidos como 'P')", async () => {
-      const produto1 = await service.criar(payloadProduto("V54-9A"), null);
-      const variante1 = await service.adicionarVariante(produto1.id, { cor: "Preto" }, null);
+      const produto1 = await service.criar(payloadProduto("V54-9A"));
+      const variante1 = await service.adicionarVariante(produto1.id, { cor: "Preto" });
       const atualizada1 = await service.adicionarTamanho(produto1.id, String(variante1._id), { tamanho: "p", quantidade: 1 }, null);
       expect(atualizada1.tamanhos.some((t) => t.tamanho === "P")).toBe(true); // normalizarTamanho já uppercase
 
-      const produto2 = await service.criar(payloadProduto("V54-9B"), null);
-      const variante2 = await service.adicionarVariante(produto2.id, { cor: "Preto" }, null);
+      const produto2 = await service.criar(payloadProduto("V54-9B"));
+      const variante2 = await service.adicionarVariante(produto2.id, { cor: "Preto" });
       const atualizada2 = await service.adicionarTamanho(produto2.id, String(variante2._id), { tamanho: "  p  ", quantidade: 1 }, null);
       expect(atualizada2.tamanhos.some((t) => t.tamanho === "P")).toBe(true);
     });
 
     it("editar a descrição do produto não exige revalidar cor/tamanho de nenhuma variante existente", async () => {
-      const produto = await service.criar(payloadProduto("V54-10"), null);
-      await service.adicionarVariante(produto.id, { cor: "Preto" }, null);
+      const produto = await service.criar(payloadProduto("V54-10"));
+      await service.adicionarVariante(produto.id, { cor: "Preto" });
 
       const atualizado = await service.atualizar(
         produto.id,
-        { nome: produto.nome, descricao: "Nova descrição, sem relação com cor/tamanho", categoria: produto.categoria, precoCusto: 50, precoVenda: 100, ehNovidade: false },
-        null,
+        { nome: produto.nome, descricao: "Nova descrição, sem relação com cor/tamanho", categoria: produto.categoria, precoVenda: 100, ehNovidade: false },
       );
       expect(atualizado.descricao).toBe("Nova descrição, sem relação com cor/tamanho");
     });
 
     it("uma falha de validação de cor/tamanho nunca cria efeito parcial no produto", async () => {
-      const produto = await service.criar(payloadProduto("V54-11"), null);
+      const produto = await service.criar(payloadProduto("V54-11"));
       const antes = await service.obterPorId(produto.id);
       expect(antes.variantes).toHaveLength(0);
 
-      await expect(service.adicionarVariante(produto.id, { cor: `Inexistente-${Date.now()}` }, null)).rejects.toThrow(ApiException);
+      await expect(service.adicionarVariante(produto.id, { cor: `Inexistente-${Date.now()}` })).rejects.toThrow(ApiException);
 
       const depois = await service.obterPorId(produto.id);
       expect(depois.variantes).toHaveLength(0); // nenhuma variante parcial foi criada
@@ -847,13 +811,13 @@ describe("ProdutosService (integração — MongoDB real)", () => {
 
   describe("validação de categoria contra configuracoes (Fase 55.1)", () => {
     it("cria produto com categoria existente nas configurações", async () => {
-      const produto = await service.criar(payloadProduto("CAT-1"), null);
+      const produto = await service.criar(payloadProduto("CAT-1"));
       expect(produto.categoria).toBe("Vestidos");
     });
 
     it("rejeita criar produto com categoria inexistente nas configurações, com a mensagem de negócio exata", async () => {
       const categoriaInexistente = `CategoriaNuncaCadastrada-${Date.now()}`;
-      await expect(service.criar(payloadProduto("CAT-2", { categoria: categoriaInexistente }), null)).rejects.toThrow(
+      await expect(service.criar(payloadProduto("CAT-2", { categoria: categoriaInexistente }))).rejects.toThrow(
         "Esta categoria não está cadastrada nas configurações da loja. Cadastre a categoria antes de utilizá-la em um produto.",
       );
     });
@@ -861,35 +825,33 @@ describe("ProdutosService (integração — MongoDB real)", () => {
     it("rejeita categoria com variação de escrita que NÃO corresponde a nenhuma categoria cadastrada (não é só normalização)", async () => {
       // "Vestido" (singular) é uma PALAVRA DIFERENTE de "Vestidos" (plural) depois
       // de normalizada — não deve ser aceita só porque é parecida/compartilha prefixo.
-      await expect(service.criar(payloadProduto("CAT-3", { categoria: "Vestido" }), null)).rejects.toThrow(
+      await expect(service.criar(payloadProduto("CAT-3", { categoria: "Vestido" }))).rejects.toThrow(
         "Esta categoria não está cadastrada nas configurações da loja. Cadastre a categoria antes de utilizá-la em um produto.",
       );
     });
 
     it("reconhece variações de maiúsculas/minúsculas/acentos/espaços da mesma categoria cadastrada", async () => {
-      const produto = await service.criar(payloadProduto("CAT-4", { categoria: "  VESTIDOS  " }), null);
+      const produto = await service.criar(payloadProduto("CAT-4", { categoria: "  VESTIDOS  " }));
       expect(produto.categoria).toBe("VESTIDOS"); // apresentação original preservada (só trim), não reescrita para "Vestidos"
     });
 
     it("altera produto para outra categoria existente nas configurações", async () => {
-      const produto = await service.criar(payloadProduto("CAT-5"), null);
+      const produto = await service.criar(payloadProduto("CAT-5"));
       const atualizado = await service.atualizar(
         produto.id,
-        { nome: produto.nome, descricao: "", categoria: "Calças", precoCusto: 50, precoVenda: 100, ehNovidade: false },
-        null,
+        { nome: produto.nome, descricao: "", categoria: "Calças", precoVenda: 100, ehNovidade: false },
       );
       expect(atualizado.categoria).toBe("Calças");
     });
 
     it("rejeita alterar produto para categoria inexistente nas configurações, sem modificar o produto", async () => {
-      const produto = await service.criar(payloadProduto("CAT-6"), null);
+      const produto = await service.criar(payloadProduto("CAT-6"));
       const categoriaInexistente = `CategoriaNuncaCadastrada-${Date.now()}`;
 
       await expect(
         service.atualizar(
           produto.id,
-          { nome: produto.nome, descricao: "", categoria: categoriaInexistente, precoCusto: 50, precoVenda: 100, ehNovidade: false },
-          null,
+          { nome: produto.nome, descricao: "", categoria: categoriaInexistente, precoVenda: 100, ehNovidade: false },
         ),
       ).rejects.toThrow("Esta categoria não está cadastrada nas configurações da loja. Cadastre a categoria antes de utilizá-la em um produto.");
 
@@ -899,8 +861,8 @@ describe("ProdutosService (integração — MongoDB real)", () => {
 
     it("alterar um produto SEM mudar sua categoria nunca valida contra configuracoes (evita erro por dado histórico)", async () => {
       const categoriaHistorica = `CategoriaHistoricaNuncaMaisCadastrada-${Date.now()}`;
-      await configuracoesService.adicionarItem("categorias", categoriaHistorica, null);
-      const produto = await service.criar(payloadProduto("CAT-7", { categoria: categoriaHistorica }), null);
+      await configuracoesService.adicionarItem("categorias", categoriaHistorica);
+      const produto = await service.criar(payloadProduto("CAT-7", { categoria: categoriaHistorica }));
       // Simula dado histórico: a categoria deixou de existir em
       // `configuracoes.categorias` por algum outro meio que não `removerItem`
       // (a proteção de exclusão da Fase 55.1 bloquearia a remoção normal
@@ -914,8 +876,7 @@ describe("ProdutosService (integração — MongoDB real)", () => {
       // campo) não deve falhar mesmo com a categoria já fora das configurações.
       const atualizado = await service.atualizar(
         produto.id,
-        { nome: produto.nome, descricao: "Nova descrição, sem relação com categoria", categoria: categoriaHistorica, precoCusto: 50, precoVenda: 100, ehNovidade: false },
-        null,
+        { nome: produto.nome, descricao: "Nova descrição, sem relação com categoria", categoria: categoriaHistorica, precoVenda: 100, ehNovidade: false },
       );
       expect(atualizado.categoria).toBe(categoriaHistorica);
       expect(atualizado.descricao).toBe("Nova descrição, sem relação com categoria");
@@ -923,8 +884,8 @@ describe("ProdutosService (integração — MongoDB real)", () => {
 
     it("comparação normalizada identifica mudança efetiva: reenviar a mesma categoria com grafia diferente não revalida", async () => {
       const categoriaHistorica = `HistoricaGrafiaDiferente-${Date.now()}`;
-      await configuracoesService.adicionarItem("categorias", categoriaHistorica, null);
-      const produto = await service.criar(payloadProduto("CAT-8", { categoria: categoriaHistorica }), null);
+      await configuracoesService.adicionarItem("categorias", categoriaHistorica);
+      const produto = await service.criar(payloadProduto("CAT-8", { categoria: categoriaHistorica }));
       await connection
         .collection<Configuracao>("configuracoes")
         .updateOne({}, { $pull: { categorias: categoriaHistorica, categoriasNormalizadas: categoriaHistorica.toLowerCase() } });
@@ -933,29 +894,27 @@ describe("ProdutosService (integração — MongoDB real)", () => {
       // MESMO valor já salvo, então não é uma mudança efetiva: não revalida.
       const atualizado = await service.atualizar(
         produto.id,
-        { nome: produto.nome, descricao: "", categoria: `  ${categoriaHistorica.toUpperCase()}  `, precoCusto: 50, precoVenda: 100, ehNovidade: false },
-        null,
+        { nome: produto.nome, descricao: "", categoria: `  ${categoriaHistorica.toUpperCase()}  `, precoVenda: 100, ehNovidade: false },
       );
       expect(atualizado.categoria).toBe(categoriaHistorica.toUpperCase());
     });
 
     it("uma falha de validação de categoria nunca cria efeito parcial (produto não é criado)", async () => {
       const categoriaInexistente = `CategoriaInexistente-${Date.now()}`;
-      await expect(service.criar(payloadProduto("CAT-9", { categoria: categoriaInexistente }), null)).rejects.toThrow(ApiException);
+      await expect(service.criar(payloadProduto("CAT-9", { categoria: categoriaInexistente }))).rejects.toThrow(ApiException);
 
       const total = await connection.collection("produtos").countDocuments({ nome: /^Vestido Teste CAT-9$/ });
       expect(total).toBe(0);
     });
 
     it("preserva o contrato de resposta existente de criar/atualizar produto (campo 'categoria' continua string simples)", async () => {
-      const produto = await service.criar(payloadProduto("CAT-10"), null);
+      const produto = await service.criar(payloadProduto("CAT-10"));
       expect(typeof produto.categoria).toBe("string");
       expect((produto as unknown as { categoriaNormalizada?: unknown }).categoriaNormalizada).toBeUndefined();
 
       const atualizado = await service.atualizar(
         produto.id,
-        { nome: produto.nome, descricao: "", categoria: "Calças", precoCusto: 50, precoVenda: 100, ehNovidade: false },
-        null,
+        { nome: produto.nome, descricao: "", categoria: "Calças", precoVenda: 100, ehNovidade: false },
       );
       expect(typeof atualizado.categoria).toBe("string");
       expect((atualizado as unknown as { categoriaNormalizada?: unknown }).categoriaNormalizada).toBeUndefined();
@@ -982,8 +941,8 @@ describe("ProdutosService (integração — MongoDB real)", () => {
     type Resultado = { ok: true } | { ok: false; erro: unknown };
 
     async function produtoComVariante(sufixo: string): Promise<{ produtoId: string; varianteId: string }> {
-      const produto = await service.criar(payloadProduto(`TAM-${sufixo}`), null);
-      const variante = await service.adicionarVariante(produto.id, { cor: "Preto" }, null);
+      const produto = await service.criar(payloadProduto(`TAM-${sufixo}`));
+      const variante = await service.adicionarVariante(produto.id, { cor: "Preto" });
       return { produtoId: produto.id, varianteId: String(variante._id) };
     }
 
@@ -1152,7 +1111,7 @@ describe("ProdutosService (integração — MongoDB real)", () => {
         const { produtoId, varianteId } = await produtoComVariante("CONC-FOTO");
         const { a, leituras } = await corrida(
           () => service.adicionarTamanho(produtoId, varianteId, { tamanho: "M", quantidade: 4 }, null),
-          () => service.atualizarVariante(produtoId, varianteId, { cor: "Verde" }, null),
+          () => service.atualizarVariante(produtoId, varianteId, { cor: "Verde" }),
         );
         expect(a.ok).toBe(true);
         expect(leituras).toBe(4); // A leu; B leu (validação) e leu de novo (salvarComRetentativa); A releu
@@ -1336,8 +1295,8 @@ describe("ProdutosService (integração — MongoDB real)", () => {
     }
 
     async function produtoComVarianteVazia(sufixo: string) {
-      const produto = await service.criar(payloadProduto(`F223-${sufixo}`), null);
-      const variante = await service.adicionarVariante(produto.id, { cor: "Preto" }, null);
+      const produto = await service.criar(payloadProduto(`F223-${sufixo}`));
+      const variante = await service.adicionarVariante(produto.id, { cor: "Preto" });
       return { produtoId: produto.id, varianteId: String(variante._id) };
     }
 
@@ -1382,7 +1341,7 @@ describe("ProdutosService (integração — MongoDB real)", () => {
           tipo: "entrada",
           quantidade: 7,
           saldoResultante: 7,
-          origem: "cadastro",
+          origem: "abertura",
           motivo: "Saldo inicial do tamanho G",
           usuarioId: "usuario-22.3",
           vendaId: null,
@@ -1486,7 +1445,7 @@ describe("ProdutosService (integração — MongoDB real)", () => {
         const antes = await tamanhosNoBanco(produtoId, varianteId);
         const ledgerAntes = await ledgerDoProduto(produtoId);
 
-        const erro = await erroDaOperacao(service.removerTamanho(produtoId, varianteId, tamanhoId, null));
+        const erro = await erroDaOperacao(service.removerTamanho(produtoId, varianteId, tamanhoId));
         expect(erro).toBeInstanceOf(ApiException);
         expect((erro as ApiException).getStatus()).toBe(422);
         expect(erro).toMatchObject({ code: "VALIDATION_ERROR", errors: [{ field: "tamanhoId" }] });
@@ -1499,7 +1458,7 @@ describe("ProdutosService (integração — MongoDB real)", () => {
       it("(2) com saldo zero: a remoção continua permitida (e não gera movimentação)", async () => {
         const { produtoId, varianteId } = await produtoComVarianteVazia("RT2");
         const variante = await service.adicionarTamanho(produtoId, varianteId, { tamanho: "M", quantidade: 0 }, null);
-        await service.removerTamanho(produtoId, varianteId, String(variante.tamanhos[0]!._id), null);
+        await service.removerTamanho(produtoId, varianteId, String(variante.tamanhos[0]!._id));
         expect((await tamanhosNoBanco(produtoId, varianteId)).tamanhos).toHaveLength(0);
         expect(await ledgerDoProduto(produtoId)).toHaveLength(0);
       });
@@ -1509,7 +1468,7 @@ describe("ProdutosService (integração — MongoDB real)", () => {
         const variante = await service.adicionarTamanho(produtoId, varianteId, { tamanho: "M", quantidade: 2 }, null);
         const tamanhoId = String(variante.tamanhos[0]!._id);
         await service.ajustarQuantidadeTamanho(produtoId, varianteId, { tamanhoId, delta: -2, exigirExistente: true });
-        await service.removerTamanho(produtoId, varianteId, tamanhoId, null);
+        await service.removerTamanho(produtoId, varianteId, tamanhoId);
         expect((await tamanhosNoBanco(produtoId, varianteId)).tamanhos).toHaveLength(0);
       });
     });
@@ -1523,7 +1482,7 @@ describe("ProdutosService (integração — MongoDB real)", () => {
         const antes = await tamanhosNoBanco(produtoId, varianteId);
         const ledgerAntes = await ledgerDoProduto(produtoId);
 
-        const erro = await erroDaOperacao(service.removerVariante(produtoId, varianteId, null));
+        const erro = await erroDaOperacao(service.removerVariante(produtoId, varianteId));
         expect(erro).toBeInstanceOf(ApiException);
         expect((erro as ApiException).getStatus()).toBe(422);
         expect(erro).toMatchObject({ code: "VALIDATION_ERROR", errors: [{ field: "varianteId" }] });
@@ -1537,7 +1496,7 @@ describe("ProdutosService (integração — MongoDB real)", () => {
       it("(2) vários tamanhos, todos com saldo zero: a remoção continua permitida", async () => {
         const { produtoId, varianteId } = await produtoComVarianteVazia("RV2");
         for (const tamanho of ["P", "M", "G"]) await service.adicionarTamanho(produtoId, varianteId, { tamanho, quantidade: 0 }, null);
-        await service.removerVariante(produtoId, varianteId, null);
+        await service.removerVariante(produtoId, varianteId);
         const produto = await service.obterPorId(produtoId);
         expect(produto.variantes.some((v) => String(v._id) === varianteId)).toBe(false);
         expect(produto.quantidadeTotal).toBe(0);
@@ -1545,13 +1504,9 @@ describe("ProdutosService (integração — MongoDB real)", () => {
 
       it("variante sem nenhum tamanho continua removível", async () => {
         const { produtoId, varianteId } = await produtoComVarianteVazia("RV3");
-        await service.removerVariante(produtoId, varianteId, null);
+        await service.removerVariante(produtoId, varianteId);
         expect((await service.obterPorId(produtoId)).variantes).toHaveLength(0);
       });
     });
   });
 });
-
-function calcularMargemEsperada(custo: number, precoEfetivoValor: number): number {
-  return Number((((precoEfetivoValor - custo) / custo) * 100).toFixed(2));
-}

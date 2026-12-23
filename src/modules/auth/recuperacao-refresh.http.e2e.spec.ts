@@ -72,7 +72,6 @@ describe("HTTP — Idempotency-Key no /auth/refresh (Fase 22.8.7.2 — servidor 
 
   afterAll(async () => {
     await connection.collection("refresh_tokens").deleteMany({ usuarioId: { $in: criados } });
-    await connection.collection("eventos_auth").deleteMany({ usuarioId: { $in: criados } });
     await connection.collection("usuarios").deleteMany({ _id: { $in: criados } });
     await app.close();
     if (anterior === undefined) delete process.env["REFRESH_IDEMPOTENCIA_HMAC_SECRET"];

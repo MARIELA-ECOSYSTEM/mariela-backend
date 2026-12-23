@@ -3,8 +3,17 @@ import { SchemaTypes, type HydratedDocument, type Types } from "mongoose";
 import { aplicarSerializacaoPadrao } from "../../../database/mongoose-json.util.js";
 
 export type TipoMovimentacaoEstoque = "entrada" | "saida";
-/** Fase 22.3 — `cadastro`: saldo inicial informado ao cadastrar um tamanho (`POST /produtos/:id/variantes/:vid/tamanhos`). */
-export const ORIGENS_MOVIMENTACAO_ESTOQUE = ["manual", "venda", "cancelamento", "cadastro"] as const;
+/**
+ * Origem de cada linha do ledger:
+ *  - `manual`: entrada/saída do módulo Estoque;
+ *  - `venda` / `cancelamento`: baixa da venda e devolução ao estoque (inclusive a devolução que reconstrói um produto
+ *    excluído — ajuste A-2: é sempre uma entrada por devolução vinculada à venda, nunca aquisição nem abertura);
+ *  - `abertura`: saldo inicial de um produto de estoque de abertura (sem aquisição);
+ *  - `cadastro`: nome antigo (Fase 22.3) do saldo inicial do tamanho — registros anteriores; lido como `abertura`;
+ *  - `aquisicao`: entrada da confirmação de uma aquisição; `aquisicao_ajuste`: correção administrativa de quantidade
+ *    de uma aquisição já confirmada (entrada ou saída).
+ */
+export const ORIGENS_MOVIMENTACAO_ESTOQUE = ["manual", "venda", "cancelamento", "cadastro", "abertura", "aquisicao", "aquisicao_ajuste"] as const;
 export type OrigemMovimentacaoEstoque = (typeof ORIGENS_MOVIMENTACAO_ESTOQUE)[number];
 
 /**
@@ -54,6 +63,26 @@ export class MovimentacaoEstoque {
   @Prop({ type: String, default: null, index: true })
   vendaId!: string | null;
 
+  /** Aquisições — aquisição que originou a movimentação (`aquisicao`/`aquisicao_ajuste`); `null` nas demais. */
+  @Prop({ type: SchemaTypes.ObjectId, default: null })
+  aquisicaoId!: Types.ObjectId | null;
+
+  /**
+   * Aquisições — SNAPSHOT do item movimentado no momento da movimentação. O produto pode ser excluído fisicamente
+   * depois; o histórico continua legível sem ele. Registros anteriores não têm estes campos (`null`).
+   */
+  @Prop({ type: String, default: null })
+  codProduto!: string | null;
+
+  @Prop({ type: String, default: null })
+  nomeProduto!: string | null;
+
+  @Prop({ type: String, default: null })
+  cor!: string | null;
+
+  @Prop({ type: String, default: null })
+  tamanho!: string | null;
+
   /**
    * Fase 22.1 — chave de idempotência OPCIONAL das movimentações MANUAIS (`POST /estoque/entrada|saida`). Sem
    * `default`: movimentações sem chave (inclusive as de venda/cancelamento) continuam gravadas sem o campo, como antes.
@@ -87,3 +116,8 @@ MovimentacaoEstoqueSchema.index(
 // Só ADICIONA índices (o `produtoId` simples existente fica): nenhum documento muda, nenhuma migração.
 MovimentacaoEstoqueSchema.index({ criadoEm: -1, _id: -1 }, { name: "criadoEm_id_desc" });
 MovimentacaoEstoqueSchema.index({ produtoId: 1, criadoEm: -1, _id: -1 }, { name: "produtoId_criadoEm_id_desc" });
+// Aquisições — movimentações de uma aquisição (confirmação, ajustes e relatórios). Parcial: só as que têm aquisição.
+MovimentacaoEstoqueSchema.index(
+  { aquisicaoId: 1, criadoEm: -1 },
+  { name: "aquisicaoId_parcial", partialFilterExpression: { aquisicaoId: { $type: "objectId" } } },
+);

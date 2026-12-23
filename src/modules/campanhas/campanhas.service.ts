@@ -1,6 +1,4 @@
 import { Injectable } from "@nestjs/common";
-import { InjectModel } from "@nestjs/mongoose";
-import type { Model, Types } from "mongoose";
 import { ApiException } from "../../common/exceptions/api.exception.js";
 import type { ApiFacets, ApiMeta } from "../../common/types/api-response.interface.js";
 import { ProdutosRepository } from "../produtos/produtos.repository.js";
@@ -29,7 +27,6 @@ import type { AlterarStatusCampanhaDto } from "./dto/alterar-status-campanha.dto
 import type { AtualizarCampanhaDto } from "./dto/atualizar-campanha.dto.js";
 import type { CriarCampanhaDto } from "./dto/criar-campanha.dto.js";
 import type { ListarCampanhasQueryDto } from "./dto/listar-campanhas-query.dto.js";
-import { EventoCampanha, type EventoCampanhaDocument } from "./schemas/evento-campanha.schema.js";
 import type { Campanha, CampanhaDocument } from "./schemas/campanha.schema.js";
 
 /** Espelha `Campanha` do Backoffice (`src/types/campanha.ts`) — inclui o agregado de produtos. */
@@ -62,10 +59,9 @@ export class CampanhasService {
     private readonly campanhasRepository: CampanhasRepository,
     private readonly produtosRepository: ProdutosRepository,
     private readonly sequenciasService: SequenciasService,
-    @InjectModel(EventoCampanha.name) private readonly eventoModel: Model<EventoCampanhaDocument>,
   ) {}
 
-  async criar(dto: CriarCampanhaDto, usuarioId: string | null): Promise<CampanhaRespostaPublica> {
+  async criar(dto: CriarCampanhaDto): Promise<CampanhaRespostaPublica> {
     const { inicio, fim } = this.validarPeriodo(dto.inicio, dto.fim);
     const destaque = dto.destaque ?? false;
     const banner = dto.banner ?? false;
@@ -92,7 +88,6 @@ export class CampanhasService {
       excluidoEm: null,
     });
 
-    await this.registrarEvento(campanha.id, "campanha.criada", usuarioId, { codigo });
     return this.paraRespostaPublica(campanha, 0);
   }
 
@@ -165,7 +160,7 @@ export class CampanhasService {
     return this.produtosRepository.listarTodosAtivos({ campanhaId: id });
   }
 
-  async atualizar(id: string, dto: AtualizarCampanhaDto, usuarioId: string | null): Promise<CampanhaRespostaPublica> {
+  async atualizar(id: string, dto: AtualizarCampanhaDto): Promise<CampanhaRespostaPublica> {
     const { inicio, fim } = this.validarPeriodo(dto.inicio, dto.fim);
     const destaque = dto.destaque ?? false;
     const banner = dto.banner ?? false;
@@ -182,16 +177,14 @@ export class CampanhasService {
       documento.fotoBanner = banner ? dto.fotoBanner?.trim() || null : null;
     });
 
-    await this.registrarEvento(campanha.id, "campanha.atualizada", usuarioId, {});
     const produtosVinculados = await this.contarVinculados(id);
     return this.paraRespostaPublica(campanha, produtosVinculados);
   }
 
-  async alterarStatus(id: string, dto: AlterarStatusCampanhaDto, usuarioId: string | null): Promise<CampanhaRespostaPublica> {
+  async alterarStatus(id: string, dto: AlterarStatusCampanhaDto): Promise<CampanhaRespostaPublica> {
     const campanha = await this.campanhasRepository.salvarComRetentativa(id, (documento) => {
       documento.ativo = dto.ativo;
     });
-    await this.registrarEvento(campanha.id, dto.ativo ? "campanha.ativada" : "campanha.inativada", usuarioId, {});
     const produtosVinculados = await this.contarVinculados(id);
     return this.paraRespostaPublica(campanha, produtosVinculados);
   }
@@ -201,7 +194,7 @@ export class CampanhasService {
    * regra já aplicada pelo mock (`cadastros.mock.ts`) e replicada em
    * Fornecedores/Coleções, agora contra dados reais.
    */
-  async excluir(id: string, usuarioId: string | null): Promise<void> {
+  async excluir(id: string): Promise<void> {
     const campanha = await this.campanhasRepository.encontrarPorIdOuFalhar(id);
     const vinculados = await this.produtosRepository.listarTodosAtivos({ campanhaId: id });
     if (vinculados.length > 0) {
@@ -211,7 +204,6 @@ export class CampanhasService {
     }
     campanha.excluidoEm = new Date();
     await campanha.save();
-    await this.registrarEvento(campanha.id, "campanha.excluida", usuarioId, {});
   }
 
   /** `fim` precisa ser maior ou igual a `inicio` — regra cruzando dois campos, validada aqui (não no DTO). */
@@ -253,14 +245,6 @@ export class CampanhasService {
     return { ...json, produtosVinculados };
   }
 
-  private async registrarEvento(
-    campanhaId: string | Types.ObjectId,
-    tipo: string,
-    usuarioId: string | null,
-    detalhes: Record<string, unknown>,
-  ): Promise<void> {
-    await this.eventoModel.create({ campanhaId, tipo, usuarioId, detalhes });
-  }
 }
 
 function construirMapaDeContagem(produtos: ProdutoDocument[]): Map<string, number> {

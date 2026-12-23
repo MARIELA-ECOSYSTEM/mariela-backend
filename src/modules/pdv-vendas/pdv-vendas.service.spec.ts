@@ -3,7 +3,7 @@ import { ConfigModule } from "@nestjs/config";
 import { JwtModule } from "@nestjs/jwt";
 import { getConnectionToken } from "@nestjs/mongoose";
 import { Test, type TestingModule } from "@nestjs/testing";
-import type { Connection } from "mongoose";
+import { Types, type Connection } from "mongoose";
 import configuration from "../../config/configuration.js";
 import { validateEnv } from "../../config/env.validation.js";
 import { ApiException } from "../../common/exceptions/api.exception.js";
@@ -97,16 +97,11 @@ describe("PdvVendasService (integração — MongoDB real)", () => {
 
   afterAll(async () => {
     await connection.collection("vendas").deleteMany({});
-    await connection.collection("eventos_venda").deleteMany({});
     await connection.collection("produtos").deleteMany({});
-    await connection.collection("eventos_produto").deleteMany({});
     await connection.collection("vendedores").deleteMany({});
-    await connection.collection("eventos_vendedor").deleteMany({});
     await connection.collection("clientes").deleteMany({});
-    await connection.collection("eventos_cliente").deleteMany({});
     await connection.collection("caixas").deleteMany({});
     await connection.collection("movimentos_caixa").deleteMany({});
-    await connection.collection("eventos_caixa").deleteMany({});
     await connection.collection<Sequencia>("sequencias").deleteMany({ _id: { $in: ["venda", "produto", "vendedor", "cliente", "caixa"] } });
     await moduleRef.close();
   });
@@ -114,10 +109,9 @@ describe("PdvVendasService (integração — MongoDB real)", () => {
   async function criarProdutoComEstoque(precoVenda: number, quantidade: number, extra: Partial<CriarProdutoDto> = {}) {
     const s = sufixo();
     const produto = await produtosService.criar(
-      { nome: `Produto PDV Venda ${s}`, categoria: "Vestidos", precoCusto: precoVenda / 2, precoVenda, ehNovidade: false, ...extra },
-      null,
+      { nome: `Produto PDV Venda ${s}`, categoria: "Vestidos", precoVenda, ehNovidade: false, ...extra },
     );
-    const variante = await produtosService.adicionarVariante(produto.id, { cor: "Azul" }, null);
+    const variante = await produtosService.adicionarVariante(produto.id, { cor: "Azul" });
     const varianteId = String(variante._id);
     const { tamanhoId } = await produtosService.ajustarQuantidadeTamanho(produto.id, varianteId, {
       tamanho: "M",
@@ -130,17 +124,17 @@ describe("PdvVendasService (integração — MongoDB real)", () => {
   async function criarVendedor(ativo = true) {
     const s = sufixo();
     const dto: CriarVendedorDto = { nome: `Vendedor PDV Venda ${s}`, telefone: `1194${String(contador).padStart(6, "0")}`, ativo, senha: "senha123" };
-    return vendedoresService.criar(dto, null);
+    return vendedoresService.criar(dto);
   }
 
   async function criarCliente() {
     const s = sufixo();
     const dto: CriarClienteDto = { nome: `Cliente PDV Venda ${s}`, telefone: `8392${String(contador).padStart(6, "0")}` };
-    return clientesService.criar(dto, null);
+    return clientesService.criar(dto);
   }
 
   async function abrirCaixa() {
-    return caixasService.abrir({ valorInicial: 1000, observacao: "" }, null);
+    return caixasService.abrir({ valorInicial: 1000, observacao: "" });
   }
 
   /**
@@ -151,7 +145,7 @@ describe("PdvVendasService (integração — MongoDB real)", () => {
   async function fecharConferindoSaldo(caixaId: string, saldoTotalEsperado: number) {
     const { resumo } = await caixasService.obterDetalhe(caixaId);
     expect(resumo.saldoEsperado).toBe(saldoTotalEsperado);
-    await caixasService.fechar(caixaId, { valorInformado: resumo.dinheiroEsperado }, null);
+    await caixasService.fechar(caixaId, { valorInformado: resumo.dinheiroEsperado });
   }
 
   function payloadPadrao(extra: Partial<CriarVendaPdvDto> & Pick<CriarVendaPdvDto, "itens" | "pagamentos">): CriarVendaPdvDto {
@@ -248,7 +242,7 @@ describe("PdvVendasService (integração — MongoDB real)", () => {
   describe("preço e estoque (delegados ao domínio de Vendas — nunca recalculados aqui)", () => {
     it("preço praticado usa a promoção quando ativa (precoEfetivo, não o preço de tabela)", async () => {
       const produto = await criarProdutoComEstoque(200, 5);
-      await produtosService.definirPromocao(produto.produtoId, { ehPromocao: true, precoPromocional: 150 }, null);
+      await produtosService.definirPromocao(produto.produtoId, { ehPromocao: true, precoPromocional: 150 });
       const vendedor = await criarVendedor();
       const caixa = await abrirCaixa();
 
@@ -469,7 +463,7 @@ describe("PdvVendasService (integração — MongoDB real)", () => {
       const nomeOriginal = venda.itens[0]!.nome;
       const precoOriginal = venda.itens[0]!.precoPraticado;
 
-      await produtosService.atualizar(produto.produtoId, { nome: "Nome Totalmente Diferente", categoria: "Vestidos", precoCusto: 999, precoVenda: 999 }, null);
+      await produtosService.atualizar(produto.produtoId, { nome: "Nome Totalmente Diferente", categoria: "Vestidos", precoVenda: 999 });
 
       const vendaFresca = await vendasService.obterPorId(venda.id);
       expect(vendaFresca.itens[0]!.nome).toBe(nomeOriginal);
@@ -636,6 +630,49 @@ describe("PdvVendasService (integração — MongoDB real)", () => {
       );
       expect(venda.pagamentos[0]!.forma).toBe("PIX");
       await fecharConferindoSaldo(caixa.id, 1100);
+    });
+  });
+  describe("Aquisições — snapshots do item da venda (custo, lote, receita)", () => {
+    it("grava custo e classificação do lote NO MOMENTO da venda; correção posterior não muda a venda", async () => {
+      // Produto de abertura: 1ª entrada congela custo estimado = 120 ÷ 2,4 = 50.
+      const produto = await criarProdutoComEstoque(120, 5);
+      const vendedor = await criarVendedor();
+      const caixa = await abrirCaixa();
+      const venda = await service.criar(
+        vendedor.id,
+        payloadPadrao({ itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 2 }], pagamentos: [{ forma: "DINHEIRO", valor: 240 }] }),
+      );
+      const item = venda.itens[0]!;
+      expect(item).toMatchObject({ custoUnitario: 50, custoClassificacao: "estimado", aquisicaoId: null, tamanhoId: produto.tamanhoId, receitaLiquida: 240 });
+
+      // Correção do custo do lote depois da venda: a venda continua com o custo do momento.
+      await connection.collection("produtos").updateOne({ _id: new Types.ObjectId(venda.itens[0]!.produtoId) }, { $set: { "custo.unitario": 70 } });
+      const relida = await vendasService.obterPorId(venda.id);
+      expect(relida.itens[0]!.custoUnitario).toBe(50);
+      await fecharConferindoSaldo(caixa.id, 1240);
+    });
+
+    it("rateia o desconto da venda entre os itens em centavos (resíduo no último item)", async () => {
+      const a = await criarProdutoComEstoque(100, 5);
+      const b = await criarProdutoComEstoque(50, 5);
+      const vendedor = await criarVendedor();
+      const caixa = await abrirCaixa();
+      const venda = await service.criar(
+        vendedor.id,
+        payloadPadrao({
+          itens: [
+            { produtoId: a.produtoId, varianteId: a.varianteId, tamanhoId: a.tamanhoId, quantidade: 1 },
+            { produtoId: b.produtoId, varianteId: b.varianteId, tamanhoId: b.tamanhoId, quantidade: 1 },
+          ],
+          descontoVenda: { tipo: "valor", valor: 10 },
+          pagamentos: [{ forma: "DINHEIRO", valor: 140 }],
+        }),
+      );
+      expect(venda.valorFinal).toBe(140);
+      // 10 × 100/150 = 6,666… → 6,66 no 1º; resíduo 3,34 no último.
+      expect(venda.itens.map((item) => item.receitaLiquida)).toEqual([93.34, 46.66]);
+      expect(venda.itens.reduce((soma, item) => soma + (item.receitaLiquida ?? 0), 0)).toBeCloseTo(140, 10);
+      await fecharConferindoSaldo(caixa.id, 1140);
     });
   });
 });

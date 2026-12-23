@@ -300,7 +300,8 @@ describe("Inventário de controllers — autenticação/autorização (Fase 22.8
     // Fase 4 (envio de WhatsApp removido do backend): −3 ADMIN (`WhatsappController`, `EnviosWhatsappController`,
     // `BloqueiosWhatsappController`) e −1 PÚBLICO (`WebhookWhatsappController`) → 24 = 16 + 5 + 3.
     // Fase 7: −1 ADMIN (`MediaController`, endpoint legado `POST /media/presigned-upload` removido) → 23 = 15 + 5 + 3.
-    expect(porCategoria["ADMIN"]).toHaveLength(15);
+    // Aquisições: +2 ADMIN (`AquisicoesController`, `ExclusaoProdutosController`) → 25 = 17 + 5 + 3.
+    expect(porCategoria["ADMIN"]).toHaveLength(17);
     expect(porCategoria["PDV"]).toHaveLength(5);
     expect(porCategoria["PUBLICO"]).toHaveLength(3);
   });

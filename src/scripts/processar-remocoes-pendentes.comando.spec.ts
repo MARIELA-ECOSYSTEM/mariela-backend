@@ -44,7 +44,6 @@ import {
  */
 
 const JWT_MODULO_DE_TESTE = JwtModule.register({ global: true, secret: "segredo-de-teste", signOptions: { expiresIn: "15m" } });
-const USUARIO_ID = "64b000000000000000000003";
 const BANCO_DE_TESTE = "mariela_test";
 const ARGS_DRY_RUN = ["--banco", BANCO_DE_TESTE];
 const ARGS_APPLY = ["--banco", BANCO_DE_TESTE, "--apply"];
@@ -336,7 +335,6 @@ describe("comando processar-remocoes-pendentes (Fase 56.4.3)", () => {
 
     afterAll(async () => {
       await connection.collection<Configuracao>("configuracoes").deleteMany({});
-      await connection.collection("eventos_configuracao").deleteMany({ usuarioId: USUARIO_ID });
       await connection.collection("produtos").deleteMany({ nome: /^Produto Comando Teste / });
       await moduleRef.close();
     });
@@ -358,9 +356,9 @@ describe("comando processar-remocoes-pendentes (Fase 56.4.3)", () => {
     async function corNova(rotulo: string) {
       contador += 1;
       const base = `Cmd${rotulo}-${Date.now()}-${contador}`;
-      await service.adicionarItem("cores", `${base}-Antes`, USUARIO_ID);
-      await service.adicionarItem("cores", `${base}-Alvo`, USUARIO_ID);
-      await service.adicionarItem("cores", `${base}-Depois`, USUARIO_ID);
+      await service.adicionarItem("cores", `${base}-Antes`);
+      await service.adicionarItem("cores", `${base}-Alvo`);
+      await service.adicionarItem("cores", `${base}-Depois`);
       return `${base}-Alvo`;
     }
 
@@ -386,7 +384,7 @@ describe("comando processar-remocoes-pendentes (Fase 56.4.3)", () => {
         throw new Error("processo interrompido (simulado)");
       });
       try {
-        await service.removerItem(lista, valor, USUARIO_ID).then(
+        await service.removerItem(lista, valor).then(
           () => {
             throw new Error("a remoção deveria ter sido interrompida");
           },
@@ -403,8 +401,7 @@ describe("comando processar-remocoes-pendentes (Fase 56.4.3)", () => {
     /** Variante com a cor, validada e pausada antes de gravar; `gravar()` a grava (usado na janela depois do `$pull`). */
     async function vinculoDeCor(cor: string) {
       const produto = await produtosService.criar(
-        { nome: `Produto Comando Teste ${cor}`, categoria: "Vestidos", precoCusto: 50, precoVenda: 100, ehNovidade: false },
-        null,
+        { nome: `Produto Comando Teste ${cor}`, categoria: "Vestidos", precoVenda: 100, ehNovidade: false },
       );
       const pausa = novoPonto();
       const original = produtosRepositorio.adicionarVarianteAtomico.bind(produtosRepositorio);
@@ -413,7 +410,7 @@ describe("comando processar-remocoes-pendentes (Fase 56.4.3)", () => {
         await pausa.liberacao.promessa;
         return original(produtoId, variante);
       });
-      const inclusao = produtosService.adicionarVariante(produto.id, { cor }, null);
+      const inclusao = produtosService.adicionarVariante(produto.id, { cor });
       inclusao.catch(() => undefined);
       await pausa.chegou.promessa;
       espiao.mockRestore();

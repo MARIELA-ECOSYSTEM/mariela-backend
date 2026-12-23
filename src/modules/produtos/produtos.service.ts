@@ -1,10 +1,12 @@
 import { forwardRef, HttpStatus, Inject, Injectable } from "@nestjs/common";
 import { InjectConnection, InjectModel } from "@nestjs/mongoose";
-import type { ClientSession, Connection, Model, Types } from "mongoose";
+import type { ClientSession, Connection, Model } from "mongoose";
 import { ERROR_CODES } from "../../common/constants/error-codes.constant.js";
 import { ApiException } from "../../common/exceptions/api.exception.js";
 import { executarEmTransacao } from "../../database/transacao.util.js";
-import { registrarMovimentacaoEstoque } from "../estoque/registrar-movimentacao-estoque.js";
+import { registrarMovimentacaoEstoque, snapshotDoLedger } from "../estoque/registrar-movimentacao-estoque.js";
+import { custoEstimadoPorPreco, deCentavos, ErroFormacaoPreco, paraCentavos } from "../../common/utils/formacao-preco.util.js";
+import type { CustoAberturaDto } from "./dto/custo-abertura.dto.js";
 import { MovimentacaoEstoque, type MovimentacaoEstoqueDocument } from "../estoque/schemas/movimentacao-estoque.schema.js";
 import type { ApiFacets, ApiMeta } from "../../common/types/api-response.interface.js";
 import { CampanhasRepository } from "../campanhas/campanhas.repository.js";
@@ -20,13 +22,14 @@ import type { AtualizarVarianteDto } from "./dto/atualizar-variante.dto.js";
 import type { CriarProdutoDto } from "./dto/criar-produto.dto.js";
 import type { CriarVarianteDto } from "./dto/criar-variante.dto.js";
 import type { DefinirNovidadeDto } from "./dto/definir-novidade.dto.js";
+import type { DefinirPrecoVendaDto } from "./dto/definir-preco-venda.dto.js";
 import type { DefinirPromocaoDto } from "./dto/definir-promocao.dto.js";
 import type { ListarProdutosQueryDto } from "./dto/listar-produtos-query.dto.js";
 import { conflitoTamanhoUnico, formatarCodigoVariante, normalizarCategoria, normalizarCor, normalizarSegmentoCodigo, normalizarTamanho } from "./utils/normalizacao.util.js";
-import { arredondarMoeda, calcularMargem, precoEfetivo } from "./utils/precos.util.js";
+import { arredondarMoeda } from "./utils/precos.util.js";
+import { custoDesconhecido } from "./schemas/custo-produto.schema.js";
 import { ProdutosRepository } from "./produtos.repository.js";
 import type { DadosNovaVariante, VarianteSubdocumento } from "./produtos.types.js";
-import { EventoProduto, type EventoProdutoDocument } from "./schemas/evento-produto.schema.js";
 import type { ProdutoDocument } from "./schemas/produto.schema.js";
 import type { VarianteDocument } from "./schemas/variante.schema.js";
 import type { SelecaoFacetas } from "./produtos-filtros.util.js";
@@ -42,7 +45,6 @@ export class ProdutosService {
   constructor(
     private readonly produtosRepository: ProdutosRepository,
     private readonly sequenciasService: SequenciasService,
-    @InjectModel(EventoProduto.name) private readonly eventoModel: Model<EventoProdutoDocument>,
     // Etapa 10.23 — correção 6.10: injeção via `forwardRef` (ver
     // `produtos.module.ts`) — dependência circular genuína entre módulos,
     // resolvida da forma padrão do NestJS, nunca acesso direto ao Mongoose
@@ -70,7 +72,7 @@ export class ProdutosService {
    * O replay vem antes das validações de referência: repetir um pedido já atendido não pode falhar porque uma coleção,
    * campanha ou categoria mudou depois.
    */
-  async criar(dto: CriarProdutoDto, usuarioId: string | null): Promise<ProdutoDocument> {
+  async criar(dto: CriarProdutoDto): Promise<ProdutoDocument> {
     const dados = dadosNormalizadosDeCriacao(dto);
     const idempotencyKey = dto.idempotencyKey;
     const assinatura = idempotencyKey ? assinaturaDaCriacao(dados) : undefined;
@@ -87,12 +89,13 @@ export class ProdutosService {
     const montar = (codProduto: string) => ({
       codProduto,
       ...dados,
-      margemLucro: calcularMargem(dados.precoCusto, precoEfetivo({ precoVenda: dados.precoVenda, ehPromocao: false, precoPromocional: null })),
+      aquisicaoId: null,
+      custo: custoDesconhecido(),
+      reconstruidoEm: null,
       ehPromocao: false as const,
       precoPromocional: null,
       quantidadeTotal: 0 as const,
       estoqueZeradoEm: null,
-      excluidoEm: null,
       variantes: [] as [],
       midias: [] as [],
     });
@@ -121,22 +124,16 @@ export class ProdutosService {
       }
     }
 
-    await this.registrarEvento(produto.id, null, "produto.criado", usuarioId, { codProduto: produto.codProduto });
     return produto;
   }
 
-  /** `null` se a chave nunca foi usada; 409 se foi usada para outro pedido ou se o produto já foi excluído; senão o produto. */
+  /** `null` se a chave nunca foi usada (ou o produto já foi excluído fisicamente); 409 se foi usada para outro pedido. */
   private async replayDaCriacao(idempotencyKey: string, assinatura: string): Promise<ProdutoDocument | null> {
     const existente = await this.produtosRepository.encontrarPorChaveDeIdempotencia(idempotencyKey);
     if (!existente) return null;
     if (existente.idempotencyAssinatura !== assinatura) {
       throw ApiException.idempotencyConflict(
         "Esta idempotencyKey já foi usada para criar um produto com dados diferentes. Gere uma nova chave para este cadastro.",
-      );
-    }
-    if (existente.excluidoEm) {
-      throw ApiException.idempotencyConflict(
-        "O produto criado com esta idempotencyKey já foi excluído. Gere uma nova chave para cadastrar outro produto.",
       );
     }
     return existente;
@@ -195,7 +192,7 @@ export class ProdutosService {
     return this.produtosRepository.encontrarPorIdOuFalhar(id);
   }
 
-  async atualizar(id: string, dto: AtualizarProdutoDto, usuarioId: string | null): Promise<ProdutoDocument> {
+  async atualizar(id: string, dto: AtualizarProdutoDto): Promise<ProdutoDocument> {
     const colecaoId = dto.colecaoId?.trim() || null;
     const campanhaId = dto.campanhaId?.trim() || null;
     const fornecedorId = dto.fornecedorId?.trim() || null;
@@ -213,7 +210,6 @@ export class ProdutosService {
       await this.validarCategoriaCadastrada(dto.categoria);
     }
 
-    const precoCusto = arredondarMoeda(dto.precoCusto);
     const precoVenda = arredondarMoeda(dto.precoVenda);
 
     const produto = await this.produtosRepository.salvarComRetentativa(id, (documento) => {
@@ -236,38 +232,15 @@ export class ProdutosService {
       documento.colecaoId = colecaoId;
       documento.campanhaId = campanhaId;
       documento.fornecedorId = fornecedorId;
-      documento.precoCusto = precoCusto;
       documento.precoVenda = precoVenda;
       documento.ehNovidade = dto.ehNovidade ?? false;
       this.recalcularDerivados(documento);
     });
 
-    await this.registrarEvento(produto.id, null, "produto.atualizado", usuarioId, {});
     return produto;
   }
 
-  /**
-   * Fase 60.1 — soft delete pelo mesmo `salvarComRetentativa` das demais mutações: uma escrita concorrente (ex.: na
-   * galeria) não vira mais `VersionError` cru (500); a exclusão é refeita sobre o estado novo e, se esgotar, 409.
-   * Comportamento preservado: só marca `excluidoEm` — galeria, variantes e campos legados ficam intactos.
-   *
-   * Fase 8.1 (DT-01) — com saldo diferente de zero em QUALQUER tamanho de qualquer variante, a exclusão é recusada
-   * (409 `PRODUCT_HAS_STOCK`) ANTES de qualquer mudança. A checagem roda sobre o documento lido em cada tentativa
-   * (concorrência otimista: uma entrada de estoque concorrente muda a versão, o `save` falha e a checagem é refeita
-   * sobre o saldo novo; uma entrada que leu o produto antes da exclusão falha ao gravar e, refeita, não o encontra
-   * mais). O saldo negativo não é gravável pelo sistema (`Tamanho.quantidade` tem `min: 0`), mas, se existir por dado
-   * inconsistente, também bloqueia — excluir esconderia a inconsistência em vez de corrigi-la.
-   */
-  async excluir(id: string, usuarioId: string | null): Promise<void> {
-    const produto = await this.produtosRepository.salvarComRetentativa(id, (documento) => {
-      const tamanhosComSaldo = documento.variantes.flatMap((variante) => variante.tamanhos.filter((tamanho) => tamanho.quantidade !== 0));
-      if (tamanhosComSaldo.length > 0) throw recusaPorEstoqueDoProduto(tamanhosComSaldo.map((tamanho) => tamanho.quantidade));
-      documento.excluidoEm = new Date();
-    });
-    await this.registrarEvento(produto.id, null, "produto.excluido", usuarioId, {});
-  }
-
-  async definirPromocao(id: string, dto: DefinirPromocaoDto, usuarioId: string | null): Promise<ProdutoDocument> {
+  async definirPromocao(id: string, dto: DefinirPromocaoDto): Promise<ProdutoDocument> {
     const produto = await this.produtosRepository.salvarComRetentativa(id, (documento) => {
       if (dto.ehPromocao) {
         const preco = arredondarMoeda(dto.precoPromocional ?? 0);
@@ -296,28 +269,46 @@ export class ProdutosService {
       this.recalcularDerivados(documento);
     });
 
-    await this.registrarEvento(
-      produto.id,
-      null,
-      dto.ehPromocao ? "promocao.ativada" : "promocao.desativada",
-      usuarioId,
-      { precoPromocional: produto.precoPromocional },
-    );
     return produto;
   }
 
-  async definirNovidade(id: string, dto: DefinirNovidadeDto, usuarioId: string | null): Promise<ProdutoDocument> {
+  /**
+   * Aquisições (spec v3) — aplica um preço de venda por ação EXPLÍCITA do administrador (ex.: "Aplicar preço sugerido"
+   * de um item de aquisição). Mesma proteção do `PUT`: nunca abaixo do preço promocional ativo.
+   */
+  async definirPrecoVenda(id: string, dto: DefinirPrecoVendaDto): Promise<ProdutoDocument> {
+    const precoVenda = arredondarMoeda(dto.precoVenda);
+    return this.produtosRepository.salvarComRetentativa(id, (documento) => {
+      if (documento.ehPromocao && documento.precoPromocional && precoVenda <= documento.precoPromocional) {
+        throw ApiException.validation(
+          "O preço de venda deve ser maior que o preço promocional ativo. Desative a promoção antes de reduzir o preço.",
+          [
+            {
+              field: "precoVenda",
+              message: "O preço de venda deve ser maior que o preço promocional ativo. Desative a promoção antes de reduzir o preço.",
+            },
+          ],
+        );
+      }
+      documento.precoVenda = precoVenda;
+    });
+  }
+
+  async definirNovidade(id: string, dto: DefinirNovidadeDto): Promise<ProdutoDocument> {
     const produto = await this.produtosRepository.salvarComRetentativa(id, (documento) => {
       documento.ehNovidade = Boolean(dto.ehNovidade);
     });
-    await this.registrarEvento(produto.id, null, "novidade.alterada", usuarioId, { ehNovidade: produto.ehNovidade });
     return produto;
   }
 
-  async adicionarVariante(produtoId: string, dto: CriarVarianteDto, usuarioId: string | null): Promise<VarianteSubdocumento> {
+  /**
+   * Aquisições — `sessao` opcional: a confirmação de uma aquisição cria as cores novas DENTRO da própria transação
+   * (mesmas regras do cadastro de variantes; rollback desfaz a cor junto com o resto).
+   */
+  async adicionarVariante(produtoId: string, dto: CriarVarianteDto, sessao?: ClientSession): Promise<VarianteSubdocumento> {
     // Confirma a existência do produto ANTES de tudo, só para reportar 404 vs.
     // "cor duplicada" corretamente — a inserção em si é atômica (ver repository).
-    const produtoAtual = await this.produtosRepository.encontrarPorIdOuFalhar(produtoId);
+    const produtoAtual = await this.produtosRepository.encontrarPorIdOuFalhar(produtoId, sessao);
 
     // Etapa 10.23 — CORREÇÃO: `codVariante` é `${codProduto}-${segmento}` ou,
     // quando `segmento` fica vazio (cor sem NENHUM caractere alfanumérico
@@ -357,7 +348,7 @@ export class ProdutosService {
       tamanhos: [],
     };
 
-    const produtoAtualizado = await this.produtosRepository.adicionarVarianteAtomico(produtoId, novaVariante);
+    const produtoAtualizado = await this.produtosRepository.adicionarVarianteAtomico(produtoId, novaVariante, sessao);
     if (!produtoAtualizado) {
       throw ApiException.validation("Dados inválidos.", [
         { field: "cor", message: "Esta cor já está cadastrada neste produto." },
@@ -365,7 +356,6 @@ export class ProdutosService {
     }
 
     const variante = produtoAtualizado.variantes[produtoAtualizado.variantes.length - 1]!;
-    await this.registrarEvento(produtoId, String(variante._id), "variante.criada", usuarioId, { cor: variante.cor });
     return variante;
   }
 
@@ -373,7 +363,6 @@ export class ProdutosService {
     produtoId: string,
     varianteId: string,
     dto: AtualizarVarianteDto,
-    usuarioId: string | null,
   ): Promise<VarianteDocument> {
     const corNormalizada = normalizarCor(dto.cor);
 
@@ -403,13 +392,10 @@ export class ProdutosService {
     });
 
     const variante = this.encontrarVarianteOuFalhar(produto, varianteId);
-    await this.registrarEvento(produtoId, varianteId, "variante.atualizada", usuarioId, { cor: variante.cor });
     return variante;
   }
 
-  async removerVariante(produtoId: string, varianteId: string, usuarioId: string | null): Promise<void> {
-    let snapshot: { cor: string; codVariante: string } | null = null;
-
+  async removerVariante(produtoId: string, varianteId: string): Promise<void> {
     await this.produtosRepository.salvarComRetentativa(produtoId, (documento) => {
       const variante = this.encontrarVarianteOuFalhar(documento, varianteId);
       // Fase 22.3 — nunca apaga saldo sem histórico: com estoque em qualquer tamanho, a remoção é recusada (422) ANTES de
@@ -432,12 +418,10 @@ export class ProdutosService {
           "varianteId",
         );
       }
-      snapshot = { cor: variante.cor, codVariante: variante.codVariante };
       documento.variantes.pull({ _id: varianteId });
       this.recalcularDerivados(documento);
     });
 
-    await this.registrarEvento(produtoId, varianteId, "variante.excluida", usuarioId, snapshot ?? {});
   }
 
   async adicionarTamanho(
@@ -469,11 +453,17 @@ export class ProdutosService {
           throw ApiException.validation("Dados inválidos.", [{ field: "tamanho", message: conflito }]);
         }
 
+        if (saldoInicial !== null) this.recusarSaldoInicialDeProdutoDeAquisicao(documento);
         variante.tamanhos.push({ tamanho: tamanhoNormalizado, quantidade: quantidadeGravada });
         const criado = variante.tamanhos[variante.tamanhos.length - 1]!;
         aplicado = saldoInicial === null
           ? null
-          : this.aplicarAjuste(documento, varianteId, { tamanhoId: String(criado._id), delta: saldoInicial, exigirExistente: true });
+          : this.aplicarAjuste(documento, varianteId, {
+              tamanhoId: String(criado._id),
+              delta: saldoInicial,
+              exigirExistente: true,
+              custoAbertura: dto.custoAbertura,
+            });
         this.recalcularDerivados(documento);
       }, 3, sessao);
       return salvo.then((produto) => ({ produto, aplicado: aplicado as { tamanhoId: string; saldoResultante: number } | null }));
@@ -486,8 +476,8 @@ export class ProdutosService {
       ({ produto } = await criarTamanho(dto.quantidade, null));
     } else {
       // Fase 22.3 — saldo inicial positivo: UMA transação com UMA leitura e UMA gravação do produto (tamanho criado com 0
-      // e saldo aplicado pela regra única) + UMA entrada no ledger (`origem: "cadastro"`). Qualquer falha desfaz tudo; um
-      // conflito transitório repete a transação inteira (`executarEmTransacao`), então o commit é um só.
+      // e saldo aplicado pela regra única) + UMA entrada no ledger. Aquisições — a origem é `abertura` (produto sem
+      // aquisição; o de aquisição recebe estoque só pela aquisição) e o custo da abertura é congelado na 1ª entrada.
       produto = await executarEmTransacao(this.conexao, async (sessao) => {
         const { produto: gravado, aplicado } = await criarTamanho(0, dto.quantidade, sessao);
         if (!aplicado) throw new Error("saldo inicial não aplicado"); // invariante: saldoInicial informado
@@ -502,7 +492,8 @@ export class ProdutosService {
             saldoResultante: aplicado.saldoResultante,
             motivo: `Saldo inicial do tamanho ${tamanhoNormalizado}`,
             usuarioId,
-            origem: "cadastro",
+            origem: "abertura",
+            snapshot: snapshotDoLedger(gravado, varianteId, aplicado.tamanhoId),
           },
           sessao,
         );
@@ -511,10 +502,6 @@ export class ProdutosService {
     }
 
     const variante = this.encontrarVarianteOuFalhar(produto, varianteId);
-    await this.registrarEvento(produtoId, varianteId, "tamanho.adicionado", usuarioId, {
-      tamanho: tamanhoNormalizado,
-      quantidade: dto.quantidade,
-    });
     return variante;
   }
 
@@ -561,6 +548,7 @@ export class ProdutosService {
       const gravado = await this.produtosRepository.salvarComRetentativa(produtoId, (documento) => {
         aplicados.length = 0;
         const variante = this.encontrarVarianteOuFalhar(documento, varianteId);
+        if (itens.some((item) => item.quantidade > 0)) this.recusarSaldoInicialDeProdutoDeAquisicao(documento);
         for (const [indice, item] of itens.entries()) {
           const existentes = variante.tamanhos.map((t) => t.tamanho);
           if (existentes.some((t) => normalizarTamanho(t) === item.normalizado)) {
@@ -577,6 +565,7 @@ export class ProdutosService {
               tamanhoId: String(criado._id),
               delta: item.quantidade,
               exigirExistente: true,
+              custoAbertura: dto.custoAbertura,
             });
             aplicados.push({ tamanho: item.normalizado, quantidade: item.quantidade, ...aplicado });
           }
@@ -595,7 +584,8 @@ export class ProdutosService {
             saldoResultante: aplicado.saldoResultante,
             motivo: `Saldo inicial do tamanho ${aplicado.tamanho}`,
             usuarioId,
-            origem: "cadastro",
+            origem: "abertura",
+            snapshot: snapshotDoLedger(gravado, varianteId, aplicado.tamanhoId),
           },
           sessao,
         );
@@ -603,21 +593,13 @@ export class ProdutosService {
       return gravado;
     });
 
-    const variante = this.encontrarVarianteOuFalhar(produto, varianteId);
-    for (const item of itens) {
-      await this.registrarEvento(produtoId, varianteId, "tamanho.adicionado", usuarioId, {
-        tamanho: item.normalizado,
-        quantidade: item.quantidade,
-      });
-    }
-    return variante;
+    return this.encontrarVarianteOuFalhar(produto, varianteId);
   }
 
   async removerTamanho(
     produtoId: string,
     varianteId: string,
     tamanhoId: string,
-    usuarioId: string | null,
   ): Promise<void> {
     await this.produtosRepository.salvarComRetentativa(produtoId, (documento) => {
       const variante = this.encontrarVarianteOuFalhar(documento, varianteId);
@@ -635,7 +617,6 @@ export class ProdutosService {
       this.recalcularDerivados(documento);
     });
 
-    await this.registrarEvento(produtoId, varianteId, "tamanho.excluido", usuarioId, { tamanhoId });
   }
 
   /**
@@ -658,7 +639,15 @@ export class ProdutosService {
   async ajustarQuantidadeTamanho(
     produtoId: string,
     varianteId: string,
-    ajuste: { tamanhoId?: string; tamanho?: string; delta: number; exigirExistente: boolean; exigirTamanhoCadastrado?: boolean },
+    ajuste: {
+      tamanhoId?: string;
+      tamanho?: string;
+      delta: number;
+      exigirExistente: boolean;
+      exigirTamanhoCadastrado?: boolean;
+      /** Aquisições — custo da abertura escolhido na 1ª entrada de produto sem aquisição (padrão: estimado). */
+      custoAbertura?: CustoAberturaDto;
+    },
     /** Fase 60.4.3.4.15 (F04) — quando informada, a leitura e a gravação do produto fazem parte desta transação. */
     sessao?: ClientSession,
   ): Promise<{ produto: ProdutoDocument; tamanhoId: string; saldoResultante: number }> {
@@ -694,7 +683,7 @@ export class ProdutosService {
   private aplicarAjuste(
     documento: ProdutoDocument,
     varianteId: string,
-    ajuste: { tamanhoId?: string; tamanho?: string; delta: number; exigirExistente: boolean },
+    ajuste: { tamanhoId?: string; tamanho?: string; delta: number; exigirExistente: boolean; custoAbertura?: CustoAberturaDto },
   ): { tamanhoId: string; saldoResultante: number } {
       const variante = this.encontrarVarianteOuFalhar(documento, varianteId);
 
@@ -730,8 +719,48 @@ export class ProdutosService {
         ]);
       }
       tamanho!.quantidade = resultado;
+      if (ajuste.delta > 0) this.congelarCustoDeAbertura(documento, ajuste.custoAbertura);
       this.recalcularDerivados(documento);
       return { tamanhoId: String(tamanho!._id), saldoResultante: resultado };
+  }
+
+  /**
+   * Aquisições (spec v3, seção 11.8) — na PRIMEIRA entrada de estoque de um produto sem aquisição, define e congela o
+   * custo da abertura: `estimado` (padrão: preço de venda ÷ 2,4), `real` (informado) ou `desconhecido` ("não estimar").
+   * Nada muda se o produto é de aquisição (o custo vem da aquisição) ou se o custo já foi definido antes.
+   */
+  private congelarCustoDeAbertura(documento: ProdutoDocument, escolha: CustoAberturaDto | undefined): void {
+    if (documento.aquisicaoId || documento.custo?.definidoEm) return;
+    const agora = new Date();
+    const modo = escolha?.modo ?? "estimado";
+    if (modo === "real") {
+      if (escolha?.unitario === undefined || escolha.unitario === null) {
+        throw ApiException.validation("Informe o custo unitário real da abertura.", [
+          { field: "custoAbertura.unitario", message: "Informe o custo unitário real da abertura." },
+        ]);
+      }
+      let unitario: number;
+      try {
+        unitario = deCentavos(paraCentavos(escolha.unitario, "custoAbertura.unitario", "Custo unitário"));
+      } catch (erro) {
+        if (erro instanceof ErroFormacaoPreco) throw ApiException.validation(erro.message, [{ field: erro.campo, message: erro.message }]);
+        throw erro;
+      }
+      documento.custo = { unitario, classificacao: "real", definidoEm: agora };
+    } else if (modo === "desconhecido") {
+      documento.custo = { unitario: null, classificacao: "desconhecido", definidoEm: agora };
+    } else {
+      documento.custo = { unitario: custoEstimadoPorPreco(documento.precoVenda), classificacao: "estimado", definidoEm: agora };
+    }
+  }
+
+  /** Aquisições — o estoque de um produto de aquisição entra só pela aquisição (confirmação ou edição dela). */
+  private recusarSaldoInicialDeProdutoDeAquisicao(documento: ProdutoDocument): void {
+    if (!documento.aquisicaoId) return;
+    throw recusaPorSaldo(
+      "Este produto pertence a uma aquisição: as quantidades entram pela aquisição. Cadastre o tamanho com quantidade 0 ou edite a aquisição.",
+      "quantidade",
+    );
   }
 
   private encontrarVarianteOuFalhar(produto: ProdutoDocument, varianteId: string): VarianteDocument {
@@ -832,7 +861,7 @@ export class ProdutosService {
     }
   }
 
-  /** Única função que recalcula estoque/margem — nunca duplicar esta lógica em outro lugar do módulo. */
+  /** Única função que recalcula os derivados de estoque — nunca duplicar esta lógica em outro lugar do módulo. */
   private recalcularDerivados(produto: ProdutoDocument): void {
     produto.variantes.forEach((variante) => {
       variante.quantidadeVariante = variante.tamanhos.reduce((total, tamanho) => total + tamanho.quantidade, 0);
@@ -848,19 +877,8 @@ export class ProdutosService {
     } else if (produto.quantidadeTotal > 0) {
       produto.estoqueZeradoEm = null;
     }
-
-    produto.margemLucro = calcularMargem(produto.precoCusto, precoEfetivo(produto));
   }
 
-  private async registrarEvento(
-    produtoId: string | Types.ObjectId,
-    varianteId: string | null,
-    tipo: string,
-    usuarioId: string | null,
-    detalhes: Record<string, unknown>,
-  ): Promise<void> {
-    await this.eventoModel.create({ produtoId, varianteId, tipo, usuarioId, detalhes });
-  }
 }
 
 /**
@@ -885,7 +903,6 @@ interface DadosNormalizadosDeCriacao {
   colecaoId: string | null;
   campanhaId: string | null;
   fornecedorId: string | null;
-  precoCusto: number;
   precoVenda: number;
   ehNovidade: boolean;
 }
@@ -898,7 +915,6 @@ function dadosNormalizadosDeCriacao(dto: CriarProdutoDto): DadosNormalizadosDeCr
     colecaoId: dto.colecaoId?.trim() || null,
     campanhaId: dto.campanhaId?.trim() || null,
     fornecedorId: dto.fornecedorId?.trim() || null,
-    precoCusto: arredondarMoeda(dto.precoCusto),
     precoVenda: arredondarMoeda(dto.precoVenda),
     ehNovidade: dto.ehNovidade ?? false,
   };
@@ -918,7 +934,6 @@ function assinaturaDaCriacao(dados: DadosNormalizadosDeCriacao): string {
     colecaoId: dados.colecaoId,
     campanhaId: dados.campanhaId,
     fornecedorId: dados.fornecedorId,
-    precoCusto: dados.precoCusto,
     precoVenda: dados.precoVenda,
     ehNovidade: dados.ehNovidade,
   });
@@ -930,23 +945,4 @@ function ehChaveDeIdempotenciaDuplicada(erro: unknown): boolean {
   const keyPattern = (erro as { keyPattern?: Record<string, unknown> }).keyPattern;
   if (keyPattern) return "idempotencyKey" in keyPattern;
   return String((erro as { message?: unknown }).message ?? "").includes("idempotencyKey");
-}
-
-/**
- * Fase 8.1 (DT-01) — exclusão de PRODUTO recusada por saldo: HTTP 409 com o código estável `PRODUCT_HAS_STOCK` e o
- * campo `produtoId` (exigência histórica do backlog). Diferente de variante/tamanho (422 `VALIDATION_ERROR`, Fase 22.3,
- * mantidos sem mudança). A mensagem traz só a quantidade de peças — nenhum id, código interno ou dado de outra entidade.
- */
-function recusaPorEstoqueDoProduto(saldos: number[]): ApiException {
-  const pecas = saldos.filter((saldo) => saldo > 0).reduce((total, saldo) => total + saldo, 0);
-  const mensagem =
-    pecas > 0
-      ? `Este produto ainda tem ${pecas} peça(s) em estoque. Zere o estoque de todos os tamanhos com uma saída de estoque (com motivo) antes de excluir o produto.`
-      : "O estoque deste produto está inconsistente (saldo negativo). Regularize o estoque antes de excluir o produto.";
-  return new ApiException({
-    statusCode: HttpStatus.CONFLICT,
-    code: ERROR_CODES.PRODUCT_HAS_STOCK,
-    message: mensagem,
-    errors: [{ field: "produtoId", message: mensagem }],
-  });
 }

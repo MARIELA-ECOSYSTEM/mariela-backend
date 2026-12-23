@@ -7,13 +7,11 @@ import { ClientesController } from "./clientes.controller.js";
 import { ClientesRepository } from "./clientes.repository.js";
 import { ClientesService } from "./clientes.service.js";
 import { Cliente, ClienteSchema } from "./schemas/cliente.schema.js";
-import { EventoCliente, EventoClienteSchema } from "./schemas/evento-cliente.schema.js";
 
 @Module({
   imports: [
     MongooseModule.forFeature([
       { name: Cliente.name, schema: ClienteSchema },
-      { name: EventoCliente.name, schema: EventoClienteSchema },
       // `Venda` é registrada aqui (não via `VendasModule`) de propósito: `VendasModule`
       // já importa `ClientesModule` para resolver `ClientesRepository` — importar
       // `VendasModule` de volta aqui criaria uma dependência circular entre módulos.

@@ -3,7 +3,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { Db } from "mongodb";
 import { verificarColecoesDaOrigem } from "./janela.js";
-import { ASSINATURA_POR_COLECAO, COLECOES_BACKUP, COLECOES_EXCLUIDAS, COLECOES_HISTORICAS_WHATSAPP, RETENCAO, SEQUENCIAS_E_CODIGOS } from "./politica.js";
+import { ASSINATURA_POR_COLECAO, COLECOES_BACKUP, COLECOES_EXCLUIDAS, COLECOES_HISTORICAS_AUDITORIA, COLECOES_HISTORICAS_WHATSAPP, RETENCAO, SEQUENCIAS_E_CODIGOS } from "./politica.js";
 
 /** Para cada coleção declarada num schema: o arquivo mantém `atualizadoEm`? tem `criadoEm`? `updatedAt: false`? */
 function opcoesTimestampPorColecao(): Record<string, { atualizadoEm: boolean; criadoEm: boolean; updatedFalse: boolean }> {
@@ -51,17 +51,17 @@ function colecoesDosSchemas(): string[] {
   return [...nomes].sort();
 }
 
-const historicas = COLECOES_HISTORICAS_WHATSAPP as readonly string[];
+const historicas = [...COLECOES_HISTORICAS_WHATSAPP, ...COLECOES_HISTORICAS_AUDITORIA] as readonly string[];
 
 describe("política de backup", () => {
-  it("27 incluídas + 5 excluídas = exatamente as coleções dos schemas + as 3 históricas do WhatsApp, sem sobreposição", () => {
-    expect(COLECOES_BACKUP).toHaveLength(27);
+  it("17 incluídas + 17 excluídas = exatamente as coleções dos schemas + as históricas (WhatsApp e auditoria), sem sobreposição", () => {
+    expect(COLECOES_BACKUP).toHaveLength(17);
     expect(new Set(COLECOES_BACKUP).size).toBe(COLECOES_BACKUP.length); // sem repetição
-    expect(COLECOES_EXCLUIDAS).toEqual(["refresh_tokens", "vendedor_refresh_tokens", "mensagens_whatsapp", "whatsapp_bloqueios", "whatsapp_janelas"]);
+    expect(COLECOES_EXCLUIDAS).toEqual(["refresh_tokens", "vendedor_refresh_tokens", "mensagens_whatsapp", "whatsapp_bloqueios", "whatsapp_janelas", ...COLECOES_HISTORICAS_AUDITORIA]);
     expect(new Set(COLECOES_EXCLUIDAS).size).toBe(COLECOES_EXCLUIDAS.length);
     expect(COLECOES_BACKUP.filter((c) => (COLECOES_EXCLUIDAS as readonly string[]).includes(c))).toEqual([]);
     const schemas = colecoesDosSchemas();
-    // Todas as coleções do código atual entram na política; as únicas sem schema são as 3 históricas (Fase 6).
+    // Todas as coleções do código atual entram na política; as únicas sem schema são as históricas (Fase 6 e Aquisições).
     expect(schemas.filter((c) => historicas.includes(c))).toEqual([]);
     const declaradas: string[] = [...COLECOES_BACKUP, ...COLECOES_EXCLUIDAS].sort();
     expect(declaradas).toEqual([...schemas, ...historicas].sort());
@@ -82,7 +82,7 @@ describe("política de backup", () => {
     expect(COLECOES_EXCLUIDAS.filter((c) => !historicas.includes(c))).toEqual(["refresh_tokens", "vendedor_refresh_tokens"]);
   });
 
-  it("R21-2.1-01: estratégia de assinatura declarada para as 27 e coerente com os schemas reais", () => {
+  it("R21-2.1-01: estratégia de assinatura declarada para as 17 e coerente com os schemas reais", () => {
     expect(Object.keys(ASSINATURA_POR_COLECAO).sort()).toEqual([...COLECOES_BACKUP].sort());
     const schemas = opcoesTimestampPorColecao();
     for (const [colecao, regra] of Object.entries(ASSINATURA_POR_COLECAO)) {
@@ -125,7 +125,7 @@ describe("Fase 6 — conferência das coleções da origem (pré-backup) com as 
     expect(r.desconhecidas).toEqual([]);
   });
 
-  it("cada coleção funcional continua obrigatória: a ausência de qualquer uma das 27 é detectada", async () => {
+  it("cada coleção funcional continua obrigatória: a ausência de qualquer uma das 17 é detectada", async () => {
     for (const ausente of COLECOES_BACKUP) {
       const r = await verificarColecoesDaOrigem(origemCom(COLECOES_BACKUP.filter((c) => c !== ausente)));
       expect(r.faltando).toEqual([ausente]);

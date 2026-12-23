@@ -80,18 +80,13 @@ describe("HTTP — Vendedores (integração — servidor real)", () => {
 
   afterAll(async () => {
     await connection.collection("vendedores").deleteMany({});
-    await connection.collection("eventos_vendedor").deleteMany({});
     await connection.collection("vendas").deleteMany({});
-    await connection.collection("eventos_venda").deleteMany({});
     await connection.collection("produtos").deleteMany({});
-    await connection.collection("eventos_produto").deleteMany({});
     await connection.collection("caixas").deleteMany({});
     await connection.collection("movimentos_caixa").deleteMany({});
-    await connection.collection("eventos_caixa").deleteMany({});
     await connection.collection<Sequencia>("sequencias").deleteMany({ _id: { $in: ["vendedor", "usuario", "venda", "produto", "caixa"] } });
     await connection.collection("usuarios").deleteMany({});
     await connection.collection("refresh_tokens").deleteMany({});
-    await connection.collection("eventos_auth").deleteMany({});
     await app.close();
   });
 
@@ -100,12 +95,12 @@ describe("HTTP — Vendedores (integração — servidor real)", () => {
     const caixasService = app.get(CaixasService);
     const vendasService = app.get(VendasService);
 
-    const produto = await produtosService.criar({ nome: `Produto HTTP Histórico Vendedor ${Date.now()}`, categoria: "Vestidos", precoCusto: 50, precoVenda: 100, ehNovidade: false }, null);
-    const variante = await produtosService.adicionarVariante(produto.id, { cor: "Azul" }, null);
+    const produto = await produtosService.criar({ nome: `Produto HTTP Histórico Vendedor ${Date.now()}`, categoria: "Vestidos", precoVenda: 100, ehNovidade: false });
+    const variante = await produtosService.adicionarVariante(produto.id, { cor: "Azul" });
     const { tamanhoId } = await produtosService.ajustarQuantidadeTamanho(produto.id, String(variante._id), { tamanho: "M", delta: 5, exigirExistente: false });
 
     let caixaAtual = await caixasService.obterAtual();
-    if (!caixaAtual) caixaAtual = await caixasService.abrir({ valorInicial: 1000, observacao: "" }, null);
+    if (!caixaAtual) caixaAtual = await caixasService.abrir({ valorInicial: 1000, observacao: "" });
 
     return vendasService.criar(
       {

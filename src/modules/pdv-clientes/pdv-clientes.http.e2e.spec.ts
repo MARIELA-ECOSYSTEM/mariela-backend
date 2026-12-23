@@ -71,15 +71,11 @@ describe("HTTP — PDV Clientes (integração — servidor real)", () => {
 
   afterAll(async () => {
     await connection.collection("clientes").deleteMany({});
-    await connection.collection("eventos_cliente").deleteMany({});
     await connection.collection("vendedores").deleteMany({});
-    await connection.collection("eventos_vendedor").deleteMany({});
     await connection.collection("vendedor_refresh_tokens").deleteMany({});
-    await connection.collection("eventos_pdv_auth").deleteMany({});
     await connection.collection<Sequencia>("sequencias").deleteMany({ _id: { $in: ["cliente", "vendedor", "usuario"] } });
     await connection.collection("usuarios").deleteMany({});
     await connection.collection("refresh_tokens").deleteMany({});
-    await connection.collection("eventos_auth").deleteMany({});
     await app.close();
   });
 
@@ -95,17 +91,17 @@ describe("HTTP — PDV Clientes (integração — servidor real)", () => {
   async function criarELogarVendedor(ativo = true): Promise<{ id: string; codigo: string; accessToken: string }> {
     const vendedoresService = app.get(VendedoresService);
     const pdvAuthService = app.get(PdvAuthService);
-    const vendedor = await vendedoresService.criar({ nome: "Vendedora HTTP PDV Clientes", telefone: telefoneUnico(), ativo: true, senha: "senha123" }, null);
+    const vendedor = await vendedoresService.criar({ nome: "Vendedora HTTP PDV Clientes", telefone: telefoneUnico(), ativo: true, senha: "senha123" });
     const login = await pdvAuthService.login({ codigo: vendedor.codigo, senha: "senha123" }, { ip: null, userAgent: null });
 
-    if (!ativo) await vendedoresService.alterarStatus(vendedor.id, { ativo: false }, null);
+    if (!ativo) await vendedoresService.alterarStatus(vendedor.id, { ativo: false });
 
     return { id: vendedor.id, codigo: vendedor.codigo, accessToken: login.accessToken };
   }
 
   async function criarCliente(nome: string) {
     const clientesService = app.get(ClientesService);
-    return clientesService.criar({ nome, telefone: telefoneUnico() }, null);
+    return clientesService.criar({ nome, telefone: telefoneUnico() });
   }
 
   it("GET /api/v1/pdv/clientes SEM token retorna 401", async () => {
@@ -165,7 +161,7 @@ describe("HTTP — PDV Clientes (integração — servidor real)", () => {
     const vendedor = await criarELogarVendedor();
     const clientesService = app.get(ClientesService);
     const cliente = await criarCliente(`Excluído HTTP ${Date.now()}`);
-    await clientesService.excluir(cliente.id, null);
+    await clientesService.excluir(cliente.id);
 
     const resposta = await fetch(`${baseUrl}/api/v1/pdv/clientes?busca=${encodeURIComponent(cliente.nome)}`, { headers: jsonHeaders(vendedor.accessToken) });
     const corpo = (await resposta.json()) as { data: unknown[] };
@@ -181,7 +177,7 @@ describe("HTTP — PDV Clientes (integração — servidor real)", () => {
   it("vendedor excluído (soft delete) é rejeitado (401)", async () => {
     const vendedoresService = app.get(VendedoresService);
     const vendedor = await criarELogarVendedor();
-    await vendedoresService.excluir(vendedor.id, null);
+    await vendedoresService.excluir(vendedor.id);
 
     const resposta = await fetch(`${baseUrl}/api/v1/pdv/clientes`, { headers: jsonHeaders(vendedor.accessToken) });
     expect(resposta.status).toBe(401);
