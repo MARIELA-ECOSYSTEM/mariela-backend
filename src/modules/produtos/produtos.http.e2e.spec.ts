@@ -318,6 +318,101 @@ describe("HTTP — Produtos (integração — servidor real)", () => {
     });
   });
 
+  describe("Item 2 — publicação no Instagram (instagramUrl + instagramStatus)", () => {
+    const LINK = "https://www.instagram.com/p/HttpItem2a/";
+    const LINK_NOVO = "https://www.instagram.com/p/HttpItem2b/";
+
+    async function enviar(metodo: "POST" | "PUT", caminho: string, corpo: Record<string, unknown>) {
+      const resposta = await fetch(`${baseUrl}/api/v1${caminho}`, { method: metodo, headers: jsonHeaders(adminAccessToken), body: JSON.stringify(corpo) });
+      return { status: resposta.status, corpo: (await resposta.json()) as { data: Record<string, unknown>; errors?: { field: string }[] } };
+    }
+
+    async function obter(id: string) {
+      const resposta = await fetch(`${baseUrl}/api/v1/produtos/${id}`, { headers: jsonHeaders(adminAccessToken) });
+      return ((await resposta.json()) as { data: Record<string, unknown> }).data;
+    }
+
+    it("POST sem os campos: 201 com instagramUrl null e NAO_PUBLICADO; GET devolve o mesmo", async () => {
+      const { status, corpo } = await enviar("POST", "/produtos", payloadProduto());
+      expect(status).toBe(201);
+      expect(corpo.data).toMatchObject({ instagramUrl: null, instagramStatus: "NAO_PUBLICADO" });
+      expect(await obter(String(corpo.data["id"]))).toMatchObject({ instagramUrl: null, instagramStatus: "NAO_PUBLICADO" });
+    });
+
+    it("POST com link válido e status PUBLICADO: persiste e volta no GET por id e na listagem", async () => {
+      const nome = `Instagram HTTP ${Date.now()}`;
+      const { status, corpo } = await enviar("POST", "/produtos", payloadProduto({ nome, instagramUrl: LINK, instagramStatus: "PUBLICADO" }));
+      expect(status).toBe(201);
+      expect(corpo.data).toMatchObject({ instagramUrl: LINK, instagramStatus: "PUBLICADO" });
+      expect(await obter(String(corpo.data["id"]))).toMatchObject({ instagramUrl: LINK, instagramStatus: "PUBLICADO" });
+
+      const lista = await fetch(`${baseUrl}/api/v1/produtos?busca=${encodeURIComponent(nome)}`, { headers: jsonHeaders(adminAccessToken) });
+      const corpoLista = (await lista.json()) as { data: Record<string, unknown>[] };
+      expect(corpoLista.data).toHaveLength(1);
+      expect(corpoLista.data[0]).toMatchObject({ instagramUrl: LINK, instagramStatus: "PUBLICADO" });
+    });
+
+    it("PUT: altera o link, remove com null e com \"\", alterna o status; sem os campos mantém o gravado", async () => {
+      const criado = await enviar("POST", "/produtos", payloadProduto({ instagramUrl: LINK }));
+      const id = String(criado.corpo.data["id"]);
+      const nome = String(criado.corpo.data["nome"]);
+
+      const alterado = await enviar("PUT", `/produtos/${id}`, payloadProduto({ nome, instagramUrl: LINK_NOVO, instagramStatus: "PUBLICADO" }));
+      expect(alterado.status).toBe(200);
+      expect(alterado.corpo.data).toMatchObject({ instagramUrl: LINK_NOVO, instagramStatus: "PUBLICADO" });
+
+      const semCampos = await enviar("PUT", `/produtos/${id}`, payloadProduto({ nome, precoVenda: 140 }));
+      expect(semCampos.status).toBe(200);
+      expect(semCampos.corpo.data).toMatchObject({ precoVenda: 140, instagramUrl: LINK_NOVO, instagramStatus: "PUBLICADO" });
+
+      const removidoNull = await enviar("PUT", `/produtos/${id}`, payloadProduto({ nome, instagramUrl: null, instagramStatus: "NAO_PUBLICADO" }));
+      expect(removidoNull.corpo.data).toMatchObject({ instagramUrl: null, instagramStatus: "NAO_PUBLICADO" });
+
+      await enviar("PUT", `/produtos/${id}`, payloadProduto({ nome, instagramUrl: LINK }));
+      const removidoVazio = await enviar("PUT", `/produtos/${id}`, payloadProduto({ nome, instagramUrl: "", instagramStatus: "PUBLICADO" }));
+      expect(removidoVazio.corpo.data).toMatchObject({ instagramUrl: null, instagramStatus: "PUBLICADO" });
+      expect(await obter(id)).toMatchObject({ instagramUrl: null, instagramStatus: "PUBLICADO" });
+    });
+
+    it("status inválido → 400 (POST e PUT), apontando instagramStatus; nada é gravado", async () => {
+      const criado = await enviar("POST", "/produtos", payloadProduto());
+      const id = String(criado.corpo.data["id"]);
+      for (const instagramStatus of ["AGENDADO", "publicado", "", null]) {
+        const post = await enviar("POST", "/produtos", payloadProduto({ instagramStatus }));
+        expect(post.status).toBe(400);
+        expect(post.corpo.errors?.map((erro) => erro.field)).toContain("instagramStatus");
+        const put = await enviar("PUT", `/produtos/${id}`, payloadProduto({ instagramStatus }));
+        expect(put.status).toBe(400);
+      }
+      expect(await obter(id)).toMatchObject({ instagramStatus: "NAO_PUBLICADO" });
+    });
+
+    it("URL inválida ou protocolo não permitido → 400 (POST e PUT), apontando instagramUrl; o link gravado não muda", async () => {
+      const criado = await enviar("POST", "/produtos", payloadProduto({ instagramUrl: LINK }));
+      const id = String(criado.corpo.data["id"]);
+      for (const instagramUrl of ["javascript:alert(1)", "data:text/html,<script>alert(1)</script>", "ftp://instagram.com/p/x", "instagram.com/p/x", "não é link"]) {
+        const post = await enviar("POST", "/produtos", payloadProduto({ instagramUrl }));
+        expect(post.status).toBe(400);
+        expect(post.corpo.errors?.map((erro) => erro.field)).toContain("instagramUrl");
+        const put = await enviar("PUT", `/produtos/${id}`, payloadProduto({ instagramUrl }));
+        expect(put.status).toBe(400);
+      }
+      expect(await obter(id)).toMatchObject({ instagramUrl: LINK });
+    });
+
+    it("produto antigo sem os campos no banco: GET devolve null/NAO_PUBLICADO e o PUT sem os campos continua 200", async () => {
+      const criado = await enviar("POST", "/produtos", payloadProduto());
+      const id = String(criado.corpo.data["id"]);
+      const nome = String(criado.corpo.data["nome"]);
+      await connection.collection("produtos").updateOne({ codProduto: criado.corpo.data["codProduto"] }, { $unset: { instagramUrl: "", instagramStatus: "" } });
+
+      expect(await obter(id)).toMatchObject({ instagramUrl: null, instagramStatus: "NAO_PUBLICADO" });
+      const put = await enviar("PUT", `/produtos/${id}`, payloadProduto({ nome, precoVenda: 115 }));
+      expect(put.status).toBe(200);
+      expect(put.corpo.data).toMatchObject({ precoVenda: 115, instagramUrl: null, instagramStatus: "NAO_PUBLICADO" });
+    });
+  });
+
   describe("DELETE /produtos/:id", () => {
     it("Aquisições — exclusão FÍSICA: antes de 7 dias → 409; depois some da API e do banco", async () => {
       const produto = await criarProdutoViaHttp();

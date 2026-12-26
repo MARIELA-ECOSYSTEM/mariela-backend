@@ -6,6 +6,7 @@
  */
 
 import type { Types } from "mongoose";
+import type { InstagramStatus } from "./produtos.constants.js";
 import type { CustoProduto } from "./schemas/custo-produto.schema.js";
 import type { Variante } from "./schemas/variante.schema.js";
 
@@ -22,6 +23,9 @@ export interface DadosCriarProduto {
   custo: CustoProduto;
   reconstruidoEm: null;
   ehNovidade: boolean;
+  /** Item 2 do backlog — link opcional (`null` = sem link) e status manual de publicação no Instagram. */
+  instagramUrl: string | null;
+  instagramStatus: InstagramStatus;
   ehPromocao: false;
   precoPromocional: null;
   quantidadeTotal: 0;

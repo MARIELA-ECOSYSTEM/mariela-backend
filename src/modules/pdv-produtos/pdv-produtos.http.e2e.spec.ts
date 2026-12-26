@@ -232,6 +232,30 @@ describe("HTTP — PDV Produtos (integração — servidor real)", () => {
     expect(bruto.toLowerCase()).not.toContain("senhahash");
   });
 
+  it("Item 2 — o catálogo do PDV não expõe o link nem o status de publicação no Instagram (controle só do Backoffice)", async () => {
+    const vendedor = await criarELogarVendedor();
+    const produtosService = app.get(ProdutosService);
+    // O nome NÃO contém "instagram": a busca textual abaixo procura qualquer vestígio dos campos na resposta.
+    const nome = `Publicacao PDV HTTP ${Date.now()}`;
+    const produto = await produtosService.criar({
+      nome,
+      categoria: "Vestidos",
+      precoVenda: 150,
+      ehNovidade: false,
+      instagramUrl: "https://www.instagram.com/p/PdvNaoVe/",
+      instagramStatus: "PUBLICADO",
+    });
+
+    const lista = await fetch(`${baseUrl}/api/v1/pdv/produtos?busca=${encodeURIComponent(nome)}`, { headers: jsonHeaders(vendedor.accessToken) });
+    const detalhe = await fetch(`${baseUrl}/api/v1/pdv/produtos/${produto.id}`, { headers: jsonHeaders(vendedor.accessToken) });
+    expect(lista.status).toBe(200);
+    expect(detalhe.status).toBe(200);
+    for (const bruto of [await lista.text(), await detalhe.text()]) {
+      expect(bruto.toLowerCase()).not.toContain("instagram");
+      expect(bruto).not.toContain("PdvNaoVe");
+    }
+  });
+
   it("não existe endpoint administrativo de Produtos acessível por token do PDV (/produtos é rejeitado)", async () => {
     const vendedor = await criarELogarVendedor();
     const resposta = await fetch(`${baseUrl}/api/v1/produtos`, { headers: jsonHeaders(vendedor.accessToken) });

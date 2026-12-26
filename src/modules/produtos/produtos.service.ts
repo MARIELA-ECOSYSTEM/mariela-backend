@@ -13,7 +13,13 @@ import { CampanhasRepository } from "../campanhas/campanhas.repository.js";
 import { ColecoesRepository } from "../colecoes/colecoes.repository.js";
 import { ConfiguracoesRepository } from "../configuracoes/configuracoes.repository.js";
 import { FornecedoresRepository } from "../fornecedores/fornecedores.repository.js";
-import { CHAVE_SEQUENCIA_PRODUTO, DIGITOS_CODIGO_PRODUTO, PREFIXO_CODIGO_PRODUTO } from "./produtos.constants.js";
+import {
+  CHAVE_SEQUENCIA_PRODUTO,
+  DIGITOS_CODIGO_PRODUTO,
+  INSTAGRAM_STATUS_PADRAO,
+  PREFIXO_CODIGO_PRODUTO,
+  type InstagramStatus,
+} from "./produtos.constants.js";
 import { SequenciasService } from "../sequencias/sequencias.service.js";
 import type { AdicionarTamanhoDto } from "./dto/adicionar-tamanho.dto.js";
 import type { AdicionarTamanhosLoteDto } from "./dto/adicionar-tamanhos-lote.dto.js";
@@ -234,6 +240,10 @@ export class ProdutosService {
       documento.fornecedorId = fornecedorId;
       documento.precoVenda = precoVenda;
       documento.ehNovidade = dto.ehNovidade ?? false;
+      // Item 2 do backlog — ausente no pedido = mantém o gravado (um cliente que ainda não conhece os campos não apaga o
+      // link nem despublica); `null`/"" remove o link; o status só muda quando informado.
+      if (dto.instagramUrl !== undefined) documento.instagramUrl = normalizarInstagramUrl(dto.instagramUrl);
+      if (dto.instagramStatus !== undefined) documento.instagramStatus = dto.instagramStatus;
       this.recalcularDerivados(documento);
     });
 
@@ -905,6 +915,13 @@ interface DadosNormalizadosDeCriacao {
   fornecedorId: string | null;
   precoVenda: number;
   ehNovidade: boolean;
+  instagramUrl: string | null;
+  instagramStatus: InstagramStatus;
+}
+
+/** Item 2 do backlog — link normalizado: espaços nas pontas removidos; `null`, "" ou só espaços viram `null` (sem link). */
+function normalizarInstagramUrl(valor: string | null | undefined): string | null {
+  return valor?.trim() || null;
 }
 
 function dadosNormalizadosDeCriacao(dto: CriarProdutoDto): DadosNormalizadosDeCriacao {
@@ -917,6 +934,8 @@ function dadosNormalizadosDeCriacao(dto: CriarProdutoDto): DadosNormalizadosDeCr
     fornecedorId: dto.fornecedorId?.trim() || null,
     precoVenda: arredondarMoeda(dto.precoVenda),
     ehNovidade: dto.ehNovidade ?? false,
+    instagramUrl: normalizarInstagramUrl(dto.instagramUrl),
+    instagramStatus: dto.instagramStatus ?? INSTAGRAM_STATUS_PADRAO,
   };
 }
 
@@ -936,6 +955,10 @@ function assinaturaDaCriacao(dados: DadosNormalizadosDeCriacao): string {
     fornecedorId: dados.fornecedorId,
     precoVenda: dados.precoVenda,
     ehNovidade: dados.ehNovidade,
+    // Item 2 do backlog — só entram na assinatura quando diferem do padrão: um pedido sem os campos (como todos os
+    // anteriores ao item) mantém exatamente a assinatura de antes, e o replay de uma chave antiga continua valendo.
+    ...(dados.instagramUrl !== null ? { instagramUrl: dados.instagramUrl } : {}),
+    ...(dados.instagramStatus !== INSTAGRAM_STATUS_PADRAO ? { instagramStatus: dados.instagramStatus } : {}),
   });
 }
 

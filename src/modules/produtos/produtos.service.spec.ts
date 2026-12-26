@@ -243,6 +243,97 @@ describe("ProdutosService (integração — MongoDB real)", () => {
     });
   });
 
+  describe("Item 2 — publicação no Instagram (link opcional + status manual)", () => {
+    const LINK = "https://www.instagram.com/p/ItemDois01/";
+    const LINK_NOVO = "https://www.instagram.com/p/ItemDois02/";
+
+    it("criação sem os campos: sem link e NAO_PUBLICADO (persistido no documento)", async () => {
+      const produto = await service.criar(payloadProduto("IG1"));
+      expect(produto.instagramUrl).toBeNull();
+      expect(produto.instagramStatus).toBe("NAO_PUBLICADO");
+      const bruto = await connection.collection("produtos").findOne({ _id: produto._id });
+      expect(bruto?.["instagramUrl"]).toBeNull();
+      expect(bruto?.["instagramStatus"]).toBe("NAO_PUBLICADO");
+    });
+
+    it("criação com link (aparado) e com status PUBLICADO; link vazio/só espaços vira null", async () => {
+      const comLink = await service.criar(payloadProduto("IG2", { instagramUrl: `  ${LINK}  `, instagramStatus: "PUBLICADO" }));
+      expect(comLink.instagramUrl).toBe(LINK);
+      expect(comLink.instagramStatus).toBe("PUBLICADO");
+
+      const publicadoSemLink = await service.criar(payloadProduto("IG3", { instagramStatus: "PUBLICADO", instagramUrl: "   " }));
+      expect(publicadoSemLink.instagramUrl).toBeNull();
+      expect(publicadoSemLink.instagramStatus).toBe("PUBLICADO");
+    });
+
+    it("atualização: altera o link, remove com null e com \"\", e alterna o status nos dois sentidos", async () => {
+      const produto = await service.criar(payloadProduto("IG4", { instagramUrl: LINK }));
+
+      const alterado = await service.atualizar(produto.id, payloadProduto("IG4", { instagramUrl: LINK_NOVO, instagramStatus: "PUBLICADO" }));
+      expect(alterado.instagramUrl).toBe(LINK_NOVO);
+      expect(alterado.instagramStatus).toBe("PUBLICADO");
+
+      const semLinkNull = await service.atualizar(produto.id, payloadProduto("IG4", { instagramUrl: null }));
+      expect(semLinkNull.instagramUrl).toBeNull();
+      expect(semLinkNull.instagramStatus).toBe("PUBLICADO");
+
+      await service.atualizar(produto.id, payloadProduto("IG4", { instagramUrl: LINK }));
+      const semLinkVazio = await service.atualizar(produto.id, payloadProduto("IG4", { instagramUrl: "", instagramStatus: "NAO_PUBLICADO" }));
+      expect(semLinkVazio.instagramUrl).toBeNull();
+      expect(semLinkVazio.instagramStatus).toBe("NAO_PUBLICADO");
+    });
+
+    it("atualização SEM os campos mantém o link e o status gravados (cliente antigo não apaga nem despublica)", async () => {
+      const produto = await service.criar(payloadProduto("IG5", { instagramUrl: LINK, instagramStatus: "PUBLICADO" }));
+      const atualizado = await service.atualizar(produto.id, payloadProduto("IG5", { precoVenda: 130 }));
+      expect(atualizado.precoVenda).toBe(130);
+      expect(atualizado.instagramUrl).toBe(LINK);
+      expect(atualizado.instagramStatus).toBe("PUBLICADO");
+    });
+
+    it("produto antigo SEM os campos no banco: lido como sem link e NAO_PUBLICADO, sem migração; o PUT continua funcionando", async () => {
+      const produto = await service.criar(payloadProduto("IG6"));
+      await connection.collection("produtos").updateOne({ _id: produto._id }, { $unset: { instagramUrl: "", instagramStatus: "" } });
+      const bruto = await connection.collection("produtos").findOne({ _id: produto._id });
+      expect(bruto && "instagramStatus" in bruto).toBe(false);
+
+      const lido = await service.obterPorId(produto.id);
+      expect(lido.instagramUrl).toBeNull();
+      expect(lido.instagramStatus).toBe("NAO_PUBLICADO");
+      expect(lido.toJSON()).toMatchObject({ instagramUrl: null, instagramStatus: "NAO_PUBLICADO" });
+
+      const listado = await service.listar({
+        busca: produto.codProduto, ordenarPor: "nome", ordem: "asc", page: 1, limit: 20,
+        categorias: [], colecoes: [], campanhas: [], fornecedores: [], estoque: [], promocao: [], novidade: [],
+      });
+      expect(listado.data).toHaveLength(1);
+      expect(listado.data[0]!.toJSON()).toMatchObject({ instagramUrl: null, instagramStatus: "NAO_PUBLICADO" });
+
+      const atualizado = await service.atualizar(produto.id, payloadProduto("IG6", { precoVenda: 110 }));
+      expect(atualizado.precoVenda).toBe(110);
+      expect(atualizado.instagramStatus).toBe("NAO_PUBLICADO");
+    });
+
+    it("status fora dos dois valores é barrado também pelo schema (defesa além do DTO)", async () => {
+      const produto = await service.criar(payloadProduto("IG7"));
+      await expect(
+        service.atualizar(produto.id, payloadProduto("IG7", { instagramStatus: "AGENDADO" as unknown as "PUBLICADO" })),
+      ).rejects.toThrow();
+      const lido = await service.obterPorId(produto.id);
+      expect(lido.instagramStatus).toBe("NAO_PUBLICADO");
+    });
+
+    it("idempotência da criação: pedido sem os campos tem a MESMA assinatura de antes; com link diferente → 409", async () => {
+      const chave = crypto.randomUUID();
+      const original = await service.criar(payloadProduto("IG8", { idempotencyKey: chave }));
+      const bruto = await connection.collection("produtos").findOne({ _id: original._id });
+      expect(String(bruto?.["idempotencyAssinatura"])).not.toContain("instagram");
+
+      const replay = await service.criar(payloadProduto("IG8", { idempotencyKey: chave, instagramStatus: "NAO_PUBLICADO", instagramUrl: "" }));
+      expect(replay.id).toBe(original.id);
+      await expect(service.criar(payloadProduto("IG8", { idempotencyKey: chave, instagramUrl: LINK }))).rejects.toThrow(ApiException);
+    });
+  });
 
   describe("variantes", () => {
     it("adiciona uma variante e deriva o código a partir do código do produto", async () => {

@@ -1,6 +1,7 @@
 import { Prop, Schema, SchemaFactory } from "@nestjs/mongoose";
 import { SchemaTypes, type HydratedDocument, type Types } from "mongoose";
 import { aplicarSerializacaoPadrao } from "../../../database/mongoose-json.util.js";
+import { INSTAGRAM_STATUS, INSTAGRAM_STATUS_PADRAO, INSTAGRAM_URL_MAXIMO, type InstagramStatus } from "../produtos.constants.js";
 import { CustoProduto, CustoProdutoSchema, custoDesconhecido } from "./custo-produto.schema.js";
 import { MidiaProduto, MidiaProdutoSchema } from "./midia-produto.schema.js";
 import { Variante, VarianteSchema } from "./variante.schema.js";
@@ -72,6 +73,20 @@ export class Produto {
 
   @Prop({ type: Boolean, default: false })
   ehNovidade!: boolean;
+
+  /**
+   * Item 2 do backlog — link opcional da publicação do produto no Instagram (http/https, validado no DTO). `null` = sem
+   * link. Produtos anteriores ao item não têm o campo: o `default` do Mongoose devolve `null` na leitura, sem migração.
+   */
+  @Prop({ type: String, default: null, maxlength: INSTAGRAM_URL_MAXIMO })
+  instagramUrl!: string | null;
+
+  /**
+   * Item 2 do backlog — status MANUAL de publicação (`PUBLICADO` | `NAO_PUBLICADO`). Independe do link. Produtos
+   * anteriores ao item não têm o campo: o `default` devolve `NAO_PUBLICADO` na leitura, sem migração em massa.
+   */
+  @Prop({ type: String, enum: INSTAGRAM_STATUS, default: INSTAGRAM_STATUS_PADRAO })
+  instagramStatus!: InstagramStatus;
 
   @Prop({ type: Boolean, default: false })
   ehPromocao!: boolean;

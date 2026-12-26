@@ -27,6 +27,16 @@ export const SEM_PROMOCAO = "sem_promocao";
 export const EH_NOVIDADE = "novidade";
 export const SEM_NOVIDADE = "sem_novidade";
 
+/**
+ * Item 2 do backlog — controle MANUAL de publicação no Instagram (sem integração com a Meta, sem agendamento). Exatamente
+ * dois valores; produto sem o campo gravado (anterior ao item) vale `NAO_PUBLICADO`.
+ */
+export const INSTAGRAM_STATUS = ["PUBLICADO", "NAO_PUBLICADO"] as const;
+export type InstagramStatus = (typeof INSTAGRAM_STATUS)[number];
+export const INSTAGRAM_STATUS_PADRAO: InstagramStatus = "NAO_PUBLICADO";
+/** Tamanho máximo do link da publicação. */
+export const INSTAGRAM_URL_MAXIMO = 500;
+
 export const PREFIXO_CODIGO_PRODUTO = "PROD";
 export const CHAVE_SEQUENCIA_PRODUTO = "produto";
 export const DIGITOS_CODIGO_PRODUTO = 4;
