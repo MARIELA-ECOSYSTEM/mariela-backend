@@ -133,4 +133,84 @@ describe("PdvClientesService (integração — MongoDB real)", () => {
       expect(bruto).not.toContain("telefoneNormalizado");
     });
   });
+
+  describe("criar (Item 3 — cadastro pelo PDV)", () => {
+    it("cria pelo ClientesService: código sequencial, persistência completa e resposta na projeção do PDV", async () => {
+      const telefone = `(11) 9${telefoneUnico().slice(2, 6)}-${sufixo().padStart(4, "0")}`;
+      const criado = await service.criar({
+        nome: "  Cliente Cadastro PDV  ",
+        telefone,
+        dataNascimento: "1991-03-15",
+        observacao: "  Prefere tons claros  ",
+      });
+
+      expect(Object.keys(criado).sort()).toEqual(["codigo", "foto", "id", "nome", "telefone"]);
+      expect(criado.codigo).toMatch(/^CLI-\d+$/);
+      expect(criado.nome).toBe("Cliente Cadastro PDV");
+      expect(criado.telefone).toBe(telefone);
+      expect(criado.foto).toBeNull();
+
+      // Persistido como qualquer cadastro do Backoffice (mesmo documento, mesmos agregados zerados).
+      const gravado = await clientesService.obterPorId(criado.id);
+      expect(gravado.telefoneNormalizado).toBe(telefone.replace(/\D/g, ""));
+      expect(gravado.observacao).toBe("Prefere tons claros");
+      expect(gravado.dataNascimento?.toISOString().slice(0, 10)).toBe("1991-03-15");
+      expect(gravado.endereco).toBeNull();
+      expect(gravado.compras).toBe(0);
+      expect(gravado.excluidoEm).toBeNull();
+    });
+
+    it("só nome e telefone: opcionais ficam vazios", async () => {
+      const criado = await service.criar({ nome: `Mínimo PDV ${sufixo()}`, telefone: telefoneUnico() });
+      const gravado = await clientesService.obterPorId(criado.id);
+      expect(gravado.dataNascimento).toBeNull();
+      expect(gravado.observacao).toBe("");
+    });
+
+    it("cliente criado aparece na busca do PDV (por nome e por telefone)", async () => {
+      const criado = await service.criar({ nome: `Busca Pós Cadastro ${sufixo()}`, telefone: telefoneUnico() });
+      const porNome = await service.listar({ busca: criado.nome, page: 1, limit: 20 });
+      const porTelefone = await service.listar({ busca: criado.telefone, page: 1, limit: 20 });
+      expect(porNome.data).toEqual([criado]);
+      expect(porTelefone.data.some((c) => c.id === criado.id)).toBe(true);
+    });
+
+    it("telefone já cadastrado (mesmo com outra máscara) → 409 CONFLICT; nenhum cliente duplicado", async () => {
+      const digitos = telefoneUnico();
+      const original = await service.criar({ nome: `Original ${sufixo()}`, telefone: digitos });
+      const mascarado = `(${digitos.slice(0, 2)}) ${digitos.slice(2, 6)}-${digitos.slice(6)}`;
+
+      const erro = await service.criar({ nome: "Duplicada", telefone: mascarado }).then(
+        () => null,
+        (e: unknown) => e as { getStatus(): number; getResponse(): { code: string; message: string } },
+      );
+      expect(erro?.getStatus()).toBe(409);
+      expect(erro?.getResponse()).toMatchObject({ code: "CONFLICT", message: "Já existe um cliente cadastrado com este telefone." });
+      expect(await connection.collection("clientes").countDocuments({ telefoneNormalizado: digitos })).toBe(1);
+      expect((await clientesService.obterPorId(original.id)).nome).toBe(original.nome);
+    });
+
+    it("duas criações simultâneas com o mesmo telefone: uma vence, a outra recebe 409", async () => {
+      const telefone = telefoneUnico();
+      const resultados = await Promise.allSettled([
+        service.criar({ nome: "Concorrente A", telefone }),
+        service.criar({ nome: "Concorrente B", telefone }),
+      ]);
+      expect(resultados.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+      const recusa = resultados.find((r) => r.status === "rejected") as PromiseRejectedResult;
+      expect((recusa.reason as { getStatus(): number }).getStatus()).toBe(409);
+      expect(await connection.collection("clientes").countDocuments({ telefoneNormalizado: telefone })).toBe(1);
+    });
+
+    it("telefone com dígitos insuficientes → 400 no campo telefone, nada gravado", async () => {
+      const nome = `Telefone Curto ${sufixo()}`;
+      const erro = await service.criar({ nome, telefone: "1234" }).then(
+        () => null,
+        (e: unknown) => e as { getStatus(): number; getResponse(): { errors: { field: string }[] } },
+      );
+      expect(erro?.getStatus()).toBe(400);
+      expect(erro?.getResponse().errors.map((e) => e.field)).toEqual(["telefone"]);
+      expect(await connection.collection("clientes").countDocuments({ nome })).toBe(0);
+    });
+  });
 });

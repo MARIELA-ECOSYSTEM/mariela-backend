@@ -5,6 +5,9 @@
  * para localizar um cliente durante a venda: `compras`/`totalComprado`/
  * `ultimaCompra` (agregados de gestão do Backoffice), `dataNascimento` e
  * `observacao` (dados pessoais/administrativos sem uso na venda).
+ *
+ * Item 3 do backlog — também é a resposta de `POST /pdv/clientes`: o cadastro
+ * aceita `dataNascimento`/`observacao`, mas eles não voltam na resposta.
  */
 export interface ClientePdv {
   id: string;

@@ -18,6 +18,14 @@ describe("CriarClienteDto", () => {
     expect(erros.some((erro) => erro.property === "nome")).toBe(true);
   });
 
+  it("Item 3 — nome só com espaços é recusado no DTO (antes virava 500 no Mongoose) e o nome válido chega aparado", async () => {
+    const vazio = plainToInstance(CriarClienteDto, { nome: "   ", telefone: "(83) 99999-9999" });
+    expect((await validate(vazio)).some((erro) => erro.property === "nome")).toBe(true);
+    const comEspacos = plainToInstance(CriarClienteDto, { nome: "  Maria Souza  ", telefone: "(83) 99999-9999" });
+    expect(await validate(comEspacos)).toHaveLength(0);
+    expect(comEspacos.nome).toBe("Maria Souza");
+  });
+
   it("rejeita telefone ausente", async () => {
     const dto = plainToInstance(CriarClienteDto, { nome: "Maria Souza" });
     const erros = await validate(dto);

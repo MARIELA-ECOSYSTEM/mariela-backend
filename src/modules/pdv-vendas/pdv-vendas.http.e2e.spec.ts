@@ -227,6 +227,53 @@ describe("HTTP — PDV Vendas (integração — servidor real)", () => {
     await fecharCaixaAbertoSeExistir();
   });
 
+  it("Item 3 — cliente cadastrado PELO PDV entra na venda pelo `clienteId` (inclusive FIADO); venda sem cliente segue igual", async () => {
+    await fecharCaixaAbertoSeExistir();
+    const vendedor = await criarELogarVendedor();
+    await abrirCaixaViaPdv(vendedor.accessToken);
+    const produto = await criarProdutoComEstoque(100, 5);
+    const itens = [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }];
+
+    const nome = `Cliente Cadastrada no PDV ${Date.now()}`;
+    const cadastro = await fetch(`${baseUrl}/api/v1/pdv/clientes`, {
+      method: "POST",
+      headers: jsonHeaders(vendedor.accessToken),
+      body: JSON.stringify({ nome, telefone: telefoneUnico() }),
+    });
+    expect(cadastro.status).toBe(201);
+    const cliente = ((await cadastro.json()) as { data: { id: string } }).data;
+
+    const comCliente = await fetch(`${baseUrl}/api/v1/pdv/vendas`, {
+      method: "POST",
+      headers: jsonHeaders(vendedor.accessToken),
+      body: JSON.stringify({
+        idempotencyKey: randomUUID(),
+        clienteId: cliente.id,
+        itens,
+        pagamentos: [
+          { forma: "DINHEIRO", valor: 30 },
+          { forma: "FIADO", valor: 70, parcelas: 1 },
+        ],
+      }),
+    });
+    expect(comCliente.status).toBe(201);
+    const venda = ((await comCliente.json()) as { data: { clienteId: string; clienteNome: string; valorPendente: number } }).data;
+    expect(venda).toMatchObject({ clienteId: cliente.id, clienteNome: nome, valorPendente: 70 });
+    // Agregados do cliente atualizados pela venda, como para qualquer cliente do Backoffice.
+    const gravado = await connection.collection("clientes").findOne({ nome });
+    expect(gravado).toMatchObject({ compras: 1, totalComprado: 100 });
+
+    const semCliente = await fetch(`${baseUrl}/api/v1/pdv/vendas`, {
+      method: "POST",
+      headers: jsonHeaders(vendedor.accessToken),
+      body: JSON.stringify({ idempotencyKey: randomUUID(), itens, pagamentos: [{ forma: "DINHEIRO", valor: 100 }] }),
+    });
+    expect(semCliente.status).toBe(201);
+    expect(((await semCliente.json()) as { data: { clienteId: string | null } }).data.clienteId).toBeNull();
+
+    await fecharCaixaAbertoSeExistir();
+  });
+
   it("payload com vendedorId ou caixaId é rejeitado (400) pelo whitelist global — nunca usado como autoridade", async () => {
     await fecharCaixaAbertoSeExistir();
     const vendedor = await criarELogarVendedor();

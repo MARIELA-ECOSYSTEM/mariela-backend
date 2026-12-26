@@ -1,5 +1,5 @@
 import { ApiPropertyOptional, ApiProperty } from "@nestjs/swagger";
-import { Type } from "class-transformer";
+import { Transform, Type } from "class-transformer";
 import { IsDateString, IsNotEmpty, IsObject, IsOptional, IsString, MaxLength, ValidateNested } from "class-validator";
 import { EnderecoClienteDto } from "./endereco-cliente.dto.js";
 
@@ -13,6 +13,9 @@ import { EnderecoClienteDto } from "./endereco-cliente.dto.js";
  */
 export class CriarClienteDto {
   @ApiProperty({ example: "Maria Souza", maxLength: 120 })
+  // Item 3 do backlog — apara ANTES de validar: nome só com espaços passava no `@IsNotEmpty`, virava "" no service e
+  // estourava o `required` do Mongoose (500, com um código de cliente consumido). Agora é 400 no campo, como os demais.
+  @Transform(({ value }: { value: unknown }) => (typeof value === "string" ? value.trim() : value))
   @IsString()
   @IsNotEmpty({ message: "Nome é obrigatório." })
   @MaxLength(120, { message: "Máximo de 120 caracteres." })

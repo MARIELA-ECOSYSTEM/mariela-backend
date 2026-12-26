@@ -3,6 +3,7 @@ import type { ApiMeta } from "../../common/types/api-response.interface.js";
 import { ClientesService } from "../clientes/clientes.service.js";
 import type { ListarClientesQueryDto } from "../clientes/dto/listar-clientes-query.dto.js";
 import type { ClienteDocument } from "../clientes/schemas/cliente.schema.js";
+import type { CriarClientePdvDto } from "./dto/criar-cliente-pdv.dto.js";
 import type { ListarClientesPdvQueryDto } from "./dto/listar-clientes-pdv-query.dto.js";
 import type { ClientePdv } from "./pdv-clientes.types.js";
 
@@ -18,8 +19,9 @@ export interface ResultadoListaClientesPdv {
  * `clientes-filtros.util.ts`; este service só delega e projeta o resultado
  * para o formato do PDV (`ClientePdv`), removendo campos administrativos.
  *
- * Só leitura: nenhum método de criação/atualização/exclusão — o cadastro de
- * clientes continua exclusivo do Backoffice (`POST/PUT/DELETE /clientes`).
+ * Item 3 do backlog — além da busca, só o CADASTRO (`criar`), delegado a
+ * `ClientesService.criar`. Edição e exclusão continuam exclusivas do Backoffice
+ * (`PUT/DELETE /clientes`).
  */
 @Injectable()
 export class PdvClientesService {
@@ -44,6 +46,22 @@ export class PdvClientesService {
 
     const { data, meta } = await this.clientesService.listar(queryAdmin);
     return { data: data.map((cliente) => this.paraClientePdv(cliente)), meta };
+  }
+
+  /**
+   * Item 3 do backlog — cadastro de cliente pelo PDV. Delega INTEIRAMENTE a `ClientesService.criar` (mesma validação
+   * de telefone, mesma recusa 409 de telefone duplicado — inclusive na corrida, pelo índice único parcial —, mesmo
+   * código sequencial, mesma persistência do Backoffice) e devolve a MESMA projeção da busca (`ClientePdv`), pronta para
+   * ser selecionada na venda. Não existe edição nem exclusão pelo PDV.
+   */
+  async criar(dto: CriarClientePdvDto): Promise<ClientePdv> {
+    const cliente = await this.clientesService.criar({
+      nome: dto.nome,
+      telefone: dto.telefone,
+      ...(dto.dataNascimento !== undefined ? { dataNascimento: dto.dataNascimento } : {}),
+      ...(dto.observacao !== undefined ? { observacao: dto.observacao } : {}),
+    });
+    return this.paraClientePdv(cliente);
   }
 
   private paraClientePdv(cliente: ClienteDocument): ClientePdv {
