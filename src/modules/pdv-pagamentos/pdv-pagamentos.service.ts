@@ -1,52 +1,73 @@
 import { Injectable } from "@nestjs/common";
+import { BANDEIRAS, type Bandeira } from "../adquirentes/adquirentes.constants.js";
 import { AdquirentesService, type AdquirenteRespostaPublica } from "../adquirentes/adquirentes.service.js";
+import type { PreviaPagamentoDto } from "../vendas/dto/previa-pagamento.dto.js";
 import { listarFormasPagamento, type RegraFormaPagamento } from "../vendas/formas-pagamento.js";
-import type { AdquirentePdv } from "./pdv-pagamentos.types.js";
+import { VendasService } from "../vendas/vendas.service.js";
+import type { AdquirentePdv, OpcaoParcelamentoPdv, PreviaPagamentoPdv } from "./pdv-pagamentos.types.js";
 
 /**
- * Fase 59 — camada de ADAPTAÇÃO entre o MARIELA PDV e a configuração de
- * pagamento (mesmo papel de `PdvClientesService`): NÃO é uma segunda fonte de
- * regras. As formas vêm da lista fixa `modules/vendas/formas-pagamento.ts` (Fase 5.1) e as adquirentes de
- * `AdquirentesService` — exatamente o que `VendasService` valida ao criar a
- * venda. Somente leitura: nada aqui cria, altera ou exclui configuração.
+ * Fase 59 — camada de ADAPTAÇÃO entre o MARIELA PDV e a configuração de pagamento (mesmo papel de
+ * `PdvClientesService`): NÃO é uma segunda fonte de regras. As formas vêm da lista fixa
+ * `modules/vendas/formas-pagamento.ts`, as adquirentes de `AdquirentesService` e a prévia de
+ * `VendasService.previaPagamento` — exatamente o que `VendasService` valida e calcula ao criar a venda. Nada aqui
+ * grava configuração.
  */
 @Injectable()
 export class PdvPagamentosService {
-  constructor(private readonly adquirentesService: AdquirentesService) {}
+  constructor(
+    private readonly adquirentesService: AdquirentesService,
+    private readonly vendasService: VendasService,
+  ) {}
 
-  /**
-   * Fase 5.1 — as cinco formas aceitas em `POST /pdv/vendas` (`pagamentos[].forma`), na ordem oficial, com rótulo e
-   * regras (`exigeAdquirente`, `parcelasMax`, `troco`, `gaveta`). No crédito, `parcelasMax` é `null`: o limite é o da
-   * adquirente escolhida (ver `listarAdquirentes`).
-   */
+  /** As cinco formas aceitas em `POST /pdv/vendas`, na ordem oficial, com rótulo e regras. */
   listarFormas(): RegraFormaPagamento[] {
     return listarFormasPagamento();
   }
 
-  /**
-   * Adquirentes ativas com ao menos uma tarifa configurada — sem tarifa, nenhum
-   * pagamento no débito/crédito com ela passaria em `VendasService` (a tarifa
-   * de (modalidade, parcelas) é obrigatória), então ela não é oferecida ao vendedor.
-   */
+  /** Item 4 — todas as adquirentes ativas (todas recebem PIX), com as combinações de cartão disponíveis, sem percentuais. */
   async listarAdquirentes(): Promise<AdquirentePdv[]> {
     const ativas = await this.adquirentesService.listarAtivasParaVenda();
-    return ativas.map(paraAdquirentePdv).filter((adquirente) => adquirente.modalidades.debito !== null || adquirente.modalidades.credito !== null);
+    return ativas.map(paraAdquirentePdv);
+  }
+
+  /** Item 4 — prévia restrita ao que a venda precisa (nunca percentual, tarifa ou líquido). */
+  async previa(dto: PreviaPagamentoDto): Promise<PreviaPagamentoPdv> {
+    const previa = await this.vendasService.previaPagamento(dto);
+    return {
+      forma: previa.forma,
+      adquirenteId: previa.adquirenteId,
+      bandeira: previa.tarifa?.bandeira ?? null,
+      parcelas: previa.parcelas,
+      valorOriginal: previa.valorOriginal,
+      acrescimo: previa.acrescimo,
+      valorCobrado: previa.valorCobrado,
+      repasseAoCliente: previa.acrescimo > 0,
+      responsavel: previa.responsavel,
+      origemConfiguracao: previa.tarifa?.origemConfiguracao ?? null,
+    };
   }
 }
 
+/** Bandeiras aceitas numa combinação: todas quando há tarifa padrão; senão, só as que têm tarifa específica. */
+function bandeirasDa(tabela: AdquirenteRespostaPublica["tabelaTarifas"], modalidade: "debito" | "credito", parcelas: number): Bandeira[] {
+  const linhas = tabela.filter((t) => t.modalidade === modalidade && t.parcelas === parcelas);
+  if (linhas.some((t) => t.bandeira === null || t.bandeira === undefined)) return [...BANDEIRAS];
+  return BANDEIRAS.filter((b) => linhas.some((t) => t.bandeira === b));
+}
+
 function paraAdquirentePdv(adquirente: AdquirenteRespostaPublica): AdquirentePdv {
-  // Débito só existe em 1 parcela (regra de `AdquirentesService.validarTabelaTarifas`).
-  const debito = adquirente.tabelaTarifas.find((tarifa) => tarifa.modalidade === "debito" && tarifa.parcelas === 1);
-  const opcoesCredito = adquirente.tabelaTarifas
-    .filter((tarifa) => tarifa.modalidade === "credito")
-    .map((tarifa) => ({ parcelas: tarifa.parcelas, tarifaPercentual: tarifa.percentual }))
-    .sort((a, b) => a.parcelas - b.parcelas);
+  const tabela = adquirente.tabelaTarifas;
+  const bandeirasDebito = bandeirasDa(tabela, "debito", 1);
+  const parcelasCredito = [...new Set(tabela.filter((t) => t.modalidade === "credito").map((t) => t.parcelas))].sort((a, b) => a - b);
+  const opcoesCredito: OpcaoParcelamentoPdv[] = parcelasCredito.map((parcelas) => ({ parcelas, bandeiras: bandeirasDa(tabela, "credito", parcelas) }));
   return {
     id: adquirente.id,
     nome: adquirente.nome,
     modalidades: {
-      debito: debito ? { tarifaPercentual: debito.percentual } : null,
+      debito: bandeirasDebito.length > 0 ? { bandeiras: bandeirasDebito } : null,
       credito: opcoesCredito.length > 0 ? { opcoes: opcoesCredito } : null,
+      pix: { disponivel: true },
     },
   };
 }

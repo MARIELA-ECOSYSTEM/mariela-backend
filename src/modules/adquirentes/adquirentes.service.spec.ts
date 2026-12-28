@@ -1,14 +1,15 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { JwtModule } from "@nestjs/jwt";
-import { getConnectionToken } from "@nestjs/mongoose";
+import { getConnectionToken, getModelToken } from "@nestjs/mongoose";
 import { Test, type TestingModule } from "@nestjs/testing";
-import { Error as MongooseErrors, Types, type Connection } from "mongoose";
+import { Error as MongooseErrors, Types, type Connection, type Model } from "mongoose";
 import { mongooseModuloDeTeste } from "../../test-utils/mongo-teste.util.js";
 import { erroDe, executarComConflitosDeVersao } from "../../test-utils/conflito-versao.util.js";
 import { ApiException } from "../../common/exceptions/api.exception.js";
 import { AdquirentesModule } from "./adquirentes.module.js";
 import { AdquirentesRepository } from "./adquirentes.repository.js";
 import { AdquirentesService } from "./adquirentes.service.js";
+import { Adquirente } from "./schemas/adquirente.schema.js";
 import type { CriarAdquirenteDto } from "./dto/criar-adquirente.dto.js";
 import type { ListarAdquirentesQueryDto } from "./dto/listar-adquirentes-query.dto.js";
 
@@ -142,11 +143,14 @@ describe("AdquirentesService (integração — MongoDB real)", () => {
       expect(criada.tabelaTarifas).toHaveLength(1);
     });
 
-    it("permite crédito de 24x", async () => {
+    it("Item 4 — crédito vai até 12x: 12x aceito, 13x recusado (service, além do DTO)", async () => {
       const criada = await service.criar(
-        payloadAdquirente("Credito24x", { tabelaTarifas: [{ modalidade: "credito", parcelas: 24, percentual: 12 }] }),
+        payloadAdquirente("Credito12x", { tabelaTarifas: [{ modalidade: "credito", parcelas: 12, percentual: 12 }] }),
       );
       expect(criada.tabelaTarifas).toHaveLength(1);
+      await expect(
+        service.criar(payloadAdquirente("Credito13x", { tabelaTarifas: [{ modalidade: "credito", parcelas: 13, percentual: 12 }] })),
+      ).rejects.toBeInstanceOf(ApiException);
     });
 
     it("aceita diferentes tarifas para diferentes parcelas", async () => {
@@ -174,6 +178,93 @@ describe("AdquirentesService (integração — MongoDB real)", () => {
           }),
         ),
       ).rejects.toBeInstanceOf(ApiException);
+    });
+  });
+
+  describe("Item 4 — bandeiras, tarifa padrão, PIX e versão da tabela", () => {
+    it("tarifa padrão + específicas das cinco bandeiras na mesma modalidade/parcelas; padrão e bandeira repetidas são recusadas", async () => {
+      const bandeiras = ["VISA", "MASTERCARD", "ELO", "HIPERCARD", "AMERICAN_EXPRESS"] as const;
+      const criada = await service.criar(
+        payloadAdquirente("Bandeiras", {
+          tabelaTarifas: [
+            { modalidade: "credito", parcelas: 2, percentual: 4 },
+            ...bandeiras.map((bandeira, i) => ({ modalidade: "credito" as const, bandeira, parcelas: 2, percentual: 4.1 + i / 10 })),
+          ],
+        }),
+      );
+      expect(criada.tabelaTarifas).toHaveLength(6);
+      expect(criada.tabelaTarifas.find((t) => t.bandeira === null)).toMatchObject({ percentual: 4 });
+      expect(criada.tabelaTarifas.find((t) => t.bandeira === "ELO")).toMatchObject({ percentual: 4.3 });
+
+      for (const repetida of [
+        [{ modalidade: "debito" as const, parcelas: 1, percentual: 1 }, { modalidade: "debito" as const, bandeira: null, parcelas: 1, percentual: 2 }],
+        [{ modalidade: "debito" as const, bandeira: "VISA" as const, parcelas: 1, percentual: 1 }, { modalidade: "debito" as const, bandeira: "VISA" as const, parcelas: 1, percentual: 2 }],
+      ]) {
+        await expect(service.criar(payloadAdquirente(`Rep${Math.random()}`, { tabelaTarifas: repetida }))).rejects.toBeInstanceOf(ApiException);
+      }
+    });
+
+    it("PIX: padrão ISENTO; PERCENTUAL e FIXO exclusivos; resíduo do outro tipo é recusado", async () => {
+      const isenta = await service.criar(payloadAdquirente("PixPadrao"));
+      expect(isenta.pix).toEqual({ tipo: "ISENTO", percentual: null, valorFixo: null });
+
+      const percentual = await service.criar(payloadAdquirente("PixPercentual", { pix: { tipo: "PERCENTUAL", percentual: 0.99 } }));
+      expect(percentual.pix).toEqual({ tipo: "PERCENTUAL", percentual: 0.99, valorFixo: null });
+      const fixo = await service.criar(payloadAdquirente("PixFixo", { pix: { tipo: "FIXO", valorFixo: 0.5 } }));
+      expect(fixo.pix).toEqual({ tipo: "FIXO", percentual: null, valorFixo: 0.5 });
+
+      for (const pix of [
+        { tipo: "ISENTO" as const, percentual: 0 },
+        { tipo: "ISENTO" as const, valorFixo: 1 },
+        { tipo: "PERCENTUAL" as const, percentual: 1, valorFixo: 0.5 },
+        { tipo: "PERCENTUAL" as const },
+        { tipo: "FIXO" as const, valorFixo: 0.5, percentual: 1 },
+        { tipo: "FIXO" as const },
+      ]) {
+        await expect(service.criar(payloadAdquirente(`PixInvalido${Math.random()}`, { pix }))).rejects.toBeInstanceOf(ApiException);
+      }
+    });
+
+    it("versão: nasce 1; salvar a mesma configuração NÃO gera versão; mudar tarifa ou PIX incrementa e registra a data", async () => {
+      const tabela = [{ modalidade: "credito" as const, parcelas: 1, percentual: 3 }];
+      const criada = await service.criar(payloadAdquirente("Versao", { tabelaTarifas: tabela }));
+      expect(criada.versaoTabela).toBe(1);
+      expect(criada.tabelaAtualizadaEm).toBeInstanceOf(Date);
+
+      const mesma = await service.atualizar(criada.id, { tabelaTarifas: tabela, pix: { tipo: "ISENTO" }, observacao: "só a observação" });
+      expect(mesma.versaoTabela).toBe(1);
+
+      const novaTarifa = await service.atualizar(criada.id, { tabelaTarifas: [{ modalidade: "credito", parcelas: 1, percentual: 3.5 }] });
+      expect(novaTarifa.versaoTabela).toBe(2);
+      expect(new Date(novaTarifa.tabelaAtualizadaEm!).getTime()).toBeGreaterThanOrEqual(new Date(criada.tabelaAtualizadaEm!).getTime());
+
+      const novoPix = await service.atualizar(criada.id, { pix: { tipo: "FIXO", valorFixo: 0.5 } });
+      expect(novoPix.versaoTabela).toBe(3);
+      expect(novoPix.tabelaTarifas).toEqual([expect.objectContaining({ percentual: 3.5 })]);
+    });
+
+    it("documento anterior ao Item 4 (sem bandeira, PIX e versão): lido como padrão, ISENTO e versão 1", async () => {
+      const criada = await service.criar(payloadAdquirente("Antiga", { tabelaTarifas: [{ modalidade: "debito", parcelas: 1, percentual: 1.5 }] }));
+      await connection
+        .collection("adquirentes")
+        .updateOne({ _id: new Types.ObjectId(criada.id) }, { $unset: { pix: "", versaoTabela: "", tabelaAtualizadaEm: "", "tabelaTarifas.$[].bandeira": "" } });
+      const lida = await service.obterPorId(criada.id);
+      expect(lida.tabelaTarifas[0]).toMatchObject({ modalidade: "debito", bandeira: null, percentual: 1.5 });
+      expect(lida.pix).toEqual({ tipo: "ISENTO", percentual: null, valorFixo: null });
+      expect(lida.versaoTabela).toBe(1);
+      expect(lida.tabelaAtualizadaEm).toBeNull();
+    });
+  });
+
+  describe("Item 4 — limites definitivos também no schema", () => {
+    it("o documento recusa crédito acima de 12x e percentual acima de 100% (mesmo fora do DTO)", () => {
+      const modelo = moduleRef.get<Model<Adquirente>>(getModelToken(Adquirente.name));
+      const doc = (tarifa: Record<string, unknown>) => new modelo({ nome: "Schema", tabelaTarifas: [tarifa] });
+      const erroEm = (tarifa: Record<string, unknown>, campo: string) => doc(tarifa).validateSync()?.errors?.[`tabelaTarifas.0.${campo}`];
+      expect(erroEm({ modalidade: "credito", parcelas: 12, percentual: 100 }, "parcelas")).toBeUndefined();
+      expect(erroEm({ modalidade: "credito", parcelas: 12, percentual: 100 }, "percentual")).toBeUndefined();
+      expect(erroEm({ modalidade: "credito", parcelas: 13, percentual: 5 }, "parcelas")).toBeDefined();
+      expect(erroEm({ modalidade: "credito", parcelas: 3, percentual: 100.01 }, "percentual")).toBeDefined();
     });
   });
 

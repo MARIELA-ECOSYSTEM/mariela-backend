@@ -1,4 +1,5 @@
 import type { ResultadoBruto, ValoresEstoque } from "./relatorios.calculos.js";
+import type { RelatorioTarifasCalculado } from "./relatorio-tarifas.js";
 
 /** Período dos relatórios (dias civis de Brasília, inclusivos). */
 export interface PeriodoRelatorio {
@@ -114,6 +115,11 @@ export interface LinhaDesempenho {
   rotulo: string;
   pecas: number;
   receita: number;
+}
+
+/** Item 4 — tarifas de adquirente do período, a partir dos snapshots dos pagamentos (vendas não canceladas). */
+export interface RelatorioTarifas extends RelatorioTarifasCalculado {
+  periodo: PeriodoRelatorio;
 }
 
 export interface RelatorioVendas {

@@ -8,6 +8,7 @@ import { VendasService } from "./vendas.service.js";
 import { BaixarParcelaDto } from "./dto/baixar-parcela.dto.js";
 import { CancelamentoDto } from "./dto/cancelamento.dto.js";
 import { ListarVendasQueryDto } from "./dto/listar-vendas-query.dto.js";
+import { PreviaPagamentoDto } from "./dto/previa-pagamento.dto.js";
 import { RegistrarRecebimentoDto } from "./dto/registrar-recebimento.dto.js";
 import { FotosExibicaoService } from "../media/fotos-historicas/fotos-exibicao.service.js";
 import type { VendaDocument } from "./schemas/venda.schema.js";
@@ -83,6 +84,17 @@ export class VendasController {
   @ApiOperation({ summary: "Lista efeitos de cancelamentos/devoluções ainda pendentes (caixa, totais, auditoria)." })
   async efeitosPendentes() {
     return { data: await this.vendasService.listarEfeitosPendentes(LIMITE_VENDAS_PENDENCIAS) };
+  }
+
+  /**
+   * Item 4 — prévia de um recebimento/baixa no Backoffice: mesma validação e mesmo cálculo da confirmação, com o
+   * resultado COMPLETO (o ADMIN vê percentual, tarifa e líquido). Nada é gravado.
+   */
+  @Post("pagamentos/previa")
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: "Prévia de pagamento (tarifa, acréscimo do crédito acima de 3x, total e líquido estimado). Nada é gravado." })
+  async previaPagamento(@Body() dto: PreviaPagamentoDto) {
+    return { data: await this.vendasService.previaPagamento(dto) };
   }
 
   @Get(":id")

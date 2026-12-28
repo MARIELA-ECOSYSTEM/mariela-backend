@@ -1,7 +1,18 @@
 import { Prop, Schema, SchemaFactory } from "@nestjs/mongoose";
 import type { HydratedDocument, Types } from "mongoose";
 import { aplicarSerializacaoPadrao } from "../../../database/mongoose-json.util.js";
-import { MODALIDADES_TARIFA, type ModalidadeTarifa } from "../../adquirentes/adquirentes.constants.js";
+import {
+  BANDEIRAS,
+  MODALIDADES_TARIFA,
+  ORIGENS_TARIFA,
+  RESPONSAVEIS_TARIFA,
+  TIPOS_TARIFA,
+  type Bandeira,
+  type ModalidadeTarifa,
+  type OrigemTarifa,
+  type ResponsavelTarifa,
+  type TipoTarifa,
+} from "../../adquirentes/adquirentes.constants.js";
 import {
   ESTADOS_RESTAURACAO,
   STATUS_VENDA,
@@ -126,29 +137,66 @@ aplicarSerializacaoPadrao(ItemVendaSchema);
  */
 @Schema({ _id: false })
 export class TarifaAplicada {
-  @Prop({ type: String, required: true })
-  adquirenteId!: string;
+  /** Item 4 — `null` só no PIX sem adquirente (`origemConfiguracao: "SEM_ADQUIRENTE"`, isento). */
+  @Prop({ type: String, default: null })
+  adquirenteId!: string | null;
 
-  @Prop({ type: String, required: true })
-  adquirenteNome!: string;
+  @Prop({ type: String, default: null })
+  adquirenteNome!: string | null;
 
-  @Prop({ type: String, required: true, enum: MODALIDADES_TARIFA })
-  modalidade!: ModalidadeTarifa;
+  /** Item 4 — também "pix" (PIX com adquirente identificada). */
+  @Prop({ type: String, required: true, enum: [...MODALIDADES_TARIFA, "pix"] })
+  modalidade!: ModalidadeTarifa | "pix";
 
   @Prop({ type: Number, required: true })
   parcelas!: number;
 
-  @Prop({ type: Number, required: true })
-  percentual!: number;
+  /** Percentual aplicado. Item 4 — `null` em PIX fixo/isento (o tipo está em `tipoTarifa`). */
+  @Prop({ type: Number, default: null })
+  percentual!: number | null;
 
+  /** Valor PROCESSADO pela adquirente (com repasse, inclui o acréscimo). */
   @Prop({ type: Number, required: true })
   valorBruto!: number;
 
   @Prop({ type: Number, required: true })
   valorTarifa!: number;
 
+  /** Líquido ESTIMADO (bruto processado − tarifa) — nunca o valor efetivamente recebido da adquirente. */
   @Prop({ type: Number, required: true })
   valorLiquido!: number;
+
+  // Item 4 — campos ADITIVOS. Snapshots anteriores não os têm (leitura = `null`) e nunca são recalculados.
+  @Prop({ type: String, enum: [...BANDEIRAS, null], default: null })
+  bandeira!: Bandeira | null;
+
+  @Prop({ type: String, enum: [...TIPOS_TARIFA, null], default: null })
+  tipoTarifa!: TipoTarifa | null;
+
+  @Prop({ type: String, enum: [...ORIGENS_TARIFA, null], default: null })
+  origemConfiguracao!: OrigemTarifa | null;
+
+  /** Só PIX fixo: o valor fixo aplicado (uma vez por transação). */
+  @Prop({ type: Number, default: null })
+  valorFixo!: number | null;
+
+  /** Valor da linha de pagamento (compra depois dos descontos comerciais), sem acréscimo. */
+  @Prop({ type: Number, default: null })
+  valorOriginal!: number | null;
+
+  /** Acréscimo repassado ao cliente (crédito acima de 3x); 0 quando a loja absorve. */
+  @Prop({ type: Number, default: null })
+  acrescimo!: number | null;
+
+  /** Total cobrado do cliente nesta linha (= original + acréscimo). */
+  @Prop({ type: Number, default: null })
+  valorCobrado!: number | null;
+
+  @Prop({ type: String, enum: [...RESPONSAVEIS_TARIFA, null], default: null })
+  responsavel!: ResponsavelTarifa | null;
+
+  @Prop({ type: Number, default: null })
+  versaoTabela!: number | null;
 }
 export const TarifaAplicadaSchema = SchemaFactory.createForClass(TarifaAplicada);
 
@@ -180,7 +228,7 @@ export class PagamentoVenda {
   @Prop({ type: String, enum: [...MODALIDADES_PAGAMENTO, null], default: null })
   modalidade!: ModalidadePagamento | null;
 
-  /** Obrigatório quando `modalidade` é "debito"/"credito"; sempre `null` para "dinheiro"/"pix"/legado. */
+  /** Obrigatório quando `modalidade` é "debito"/"credito"; Item 4 — opcional no "pix"; sempre `null` em "dinheiro"/legado. */
   @Prop({ type: String, default: null })
   adquirenteId!: string | null;
 
@@ -392,6 +440,51 @@ export class ItemDevolvido {
 export const ItemDevolvidoSchema = SchemaFactory.createForClass(ItemDevolvido);
 
 /**
+ * Item 4 — estorno de UM pagamento num evento de cancelamento/devolução (`estorno-cancelamento.ts`). Registro ADICIONAL,
+ * gravado junto com o evento e nunca alterado: o pagamento original e o snapshot da tarifa dele não mudam. Separa o
+ * valor original devolvido, o acréscimo devolvido à cliente e a tarifa não recuperada da adquirente.
+ */
+@Schema({ _id: false })
+export class EstornoPagamento {
+  /** `_id` do pagamento original em `Venda.pagamentos`. */
+  @Prop({ type: String, required: true })
+  pagamentoId!: string;
+
+  @Prop({ type: String, required: true })
+  forma!: string;
+
+  @Prop({ type: String, default: null })
+  adquirenteId!: string | null;
+
+  @Prop({ type: String, default: null })
+  adquirenteNome!: string | null;
+
+  @Prop({ type: String, default: null })
+  modalidade!: string | null;
+
+  @Prop({ type: String, default: null })
+  bandeira!: string | null;
+
+  @Prop({ type: Number, required: true, min: 0 })
+  valorOriginalDevolvido!: number;
+
+  @Prop({ type: Number, required: true, min: 0 })
+  acrescimoDevolvido!: number;
+
+  /** Original + acréscimo: o que volta para a cliente neste pagamento. */
+  @Prop({ type: Number, required: true, min: 0 })
+  valorDevolvidoCliente!: number;
+
+  @Prop({ type: Number, required: true, min: 0 })
+  tarifaNaoRecuperada!: number;
+
+  /** Regra aprovada: a adquirente não devolve a tarifa — sempre 0 (sem estado pendente de recuperação). */
+  @Prop({ type: Number, required: true, min: 0, default: 0 })
+  tarifaRecuperada!: number;
+}
+export const EstornoPagamentoSchema = SchemaFactory.createForClass(EstornoPagamento);
+
+/**
  * Etapa 10.22 — CORREÇÃO: um EVENTO de cancelamento/devolução (nunca mais "o"
  * cancelamento da venda — uma venda pode ter vários, um por devolução
  * parcial). Agora vive em `Venda.cancelamentos` (array, append-only) em vez
@@ -453,9 +546,20 @@ export class CancelamentoVenda {
    */
   @Prop({ type: Boolean, required: false })
   efeitosRastreados?: boolean;
+
+  /**
+   * Item 4 — rateio do estorno entre os pagamentos efetivamente recebidos (um item por pagamento com devolução), com o
+   * acréscimo devolvido e a tarifa não recuperada separados. O caixa lança um movimento por item, na forma do pagamento.
+   */
+  @Prop({ type: [EstornoPagamentoSchema], default: [] })
+  estornos!: EstornoPagamento[];
+
+  /** Item 4 — `true` quando `estornos` foi calculado na gravação (eventos anteriores não têm o rateio). Interno. */
+  @Prop({ type: Boolean, required: false })
+  rateioRegistrado?: boolean;
 }
 export const CancelamentoVendaSchema = SchemaFactory.createForClass(CancelamentoVenda);
-aplicarSerializacaoPadrao(CancelamentoVendaSchema, ["assinaturaSolicitacao", "efeitosRastreados"]);
+aplicarSerializacaoPadrao(CancelamentoVendaSchema, ["assinaturaSolicitacao", "efeitosRastreados", "rateioRegistrado"]);
 
 /**
  * Fase 22.6.3 — situação dos efeitos OBRIGATÓRIOS posteriores à gravação de um evento de cancelamento/devolução,

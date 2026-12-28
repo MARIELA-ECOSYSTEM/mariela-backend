@@ -8,6 +8,14 @@ import { ApiException } from "../../common/exceptions/api.exception.js";
 import type { ApiFacets, ApiMeta } from "../../common/types/api-response.interface.js";
 import type { ModalidadeTarifa } from "../adquirentes/adquirentes.constants.js";
 import { AdquirentesService, type AdquirenteRespostaPublica } from "../adquirentes/adquirentes.service.js";
+import { calcularTarifa, tarifaPixSemAdquirente } from "../adquirentes/tarifas/resolver-tarifa.js";
+import {
+  calcularEstornos,
+  RateioInseguroErro,
+  type DevolvidoAnterior,
+  type EstornoPagamentoCalculado,
+  type PagamentoParaEstorno,
+} from "./estorno-cancelamento.js";
 import { CaixasRepository } from "../caixas/caixas.repository.js";
 import { CaixasService } from "../caixas/caixas.service.js";
 import { ClientesRepository } from "../clientes/clientes.repository.js";
@@ -72,7 +80,15 @@ import type { BaixarParcelaDto } from "./dto/baixar-parcela.dto.js";
 import type { CancelamentoDto } from "./dto/cancelamento.dto.js";
 import type { ListarVendasQueryDto } from "./dto/listar-vendas-query.dto.js";
 import type { CancelamentoVenda, EfeitoPosCancelamento, ItemDevolvido, ItemVenda, PagamentoVenda, VendaDocument } from "./schemas/venda.schema.js";
-import type { DadosCriarVenda, DadosPersistirVenda, DadosReceberPagamento, Desconto, PagamentoSolicitado, TarifaAplicada } from "./vendas.types.js";
+import type {
+  DadosCriarVenda,
+  DadosPersistirVenda,
+  DadosReceberPagamento,
+  Desconto,
+  PagamentoSolicitado,
+  PreviaPagamento,
+  TarifaAplicada,
+} from "./vendas.types.js";
 import { registrarMovimentacaoEstoque, snapshotDoLedger, type SnapshotDoLedger } from "../estoque/registrar-movimentacao-estoque.js";
 
 export interface ResultadoListaVendas {
@@ -788,7 +804,15 @@ export class VendasService {
     // que podia ser FIADO ou um texto histórico. A tarifa é calculada sobre o saldo que está sendo pago.
     const adquirentesCache = new Map<string, AdquirenteRespostaPublica>();
     const estruturado = await this.validarPagamentoEstruturado(
-      { forma: dto.formaPagamento, valor: saldoParcela, adquirenteId: dto.adquirenteId, parcelas: dto.parcelas, observacao: dto.observacao },
+      {
+        forma: dto.formaPagamento,
+        valor: saldoParcela,
+        adquirenteId: dto.adquirenteId,
+        parcelas: dto.parcelas,
+        observacao: dto.observacao,
+        bandeira: dto.bandeira,
+        valorCobradoConfirmado: dto.valorCobradoConfirmado,
+      },
       adquirentesCache,
       "formaPagamento",
     );
@@ -1208,6 +1232,10 @@ export class VendasService {
       }
 
       const valorDevolvidoDaTentativa = arredondar(devolvidosDaTentativa.reduce((total, item) => total + item.valor, 0));
+      // Item 4 — rateio do estorno entre os pagamentos recebidos (original, acréscimo e tarifa separados), calculado
+      // contra o documento FRESCO desta tentativa e gravado no próprio evento (imutável a partir daqui).
+      const estornos = this.calcularEstornosDoEvento(documento, dto.tipo, valorDevolvidoDaTentativa);
+      const acrescimoDevolvido = arredondar(estornos.reduce((total, estorno) => total + estorno.acrescimoDevolvido, 0));
       documento.valorDevolvido = arredondar(documento.valorDevolvido + valorDevolvidoDaTentativa);
       // Etapa 10.22 — CORREÇÃO: ADICIONA um novo evento (nunca mais
       // sobrescreve `documento.cancelamento`, que causava a perda de
@@ -1225,6 +1253,8 @@ export class VendasService {
         assinaturaSolicitacao: assinaturaDaSolicitacaoDeCancelamento(dto),
         // Fase 22.6.3 — os efeitos posteriores deste evento são acompanhados desde a gravação (pendências abaixo).
         efeitosRastreados: true,
+        estornos,
+        rateioRegistrado: true,
       } as never);
       const eventoRecemCriado = documento.cancelamentos[documento.cancelamentos.length - 1]!;
       const eventoId = String(eventoRecemCriado._id);
@@ -1232,9 +1262,10 @@ export class VendasService {
         dataHora: agora,
         tipo: dto.tipo === "integral" ? "cancelamento" : "devolucao",
         descricao:
-          dto.tipo === "integral"
+          (dto.tipo === "integral"
             ? `Venda cancelada integralmente · ${motivo}`
-            : `Devolução parcial de ${devolvidosDaTentativa.length} item(ns) · ${motivo}`,
+            : `Devolução parcial de ${devolvidosDaTentativa.length} item(ns) · ${motivo}`) +
+          (acrescimoDevolvido > 0 ? ` · acréscimo do parcelamento devolvido: R$ ${acrescimoDevolvido.toFixed(2).replace(".", ",")}` : ""),
         autor: "Backoffice",
       });
 
@@ -1853,6 +1884,31 @@ export class VendasService {
     if (indice === -1) return; // defensivo: o evento não existe mais no documento persistido.
 
     const eventoAtual = atual.cancelamentos[indice]!;
+    // Item 4 — evento com rateio registrado: UM movimento por pagamento estornado, na forma DELE (nunca mais tudo na
+    // forma principal). O caixa recebeu o valor ORIGINAL de cada pagamento (o acréscimo do parcelamento nunca entrou no
+    // caixa: ele é processado pela adquirente), então o estorno no caixa é o original devolvido; o acréscimo devolvido
+    // fica registrado no evento (`estornos[].acrescimoDevolvido`). Chave derivada por pagamento — replay nunca duplica.
+    if (eventoAtual.rateioRegistrado) {
+      for (const estorno of eventoAtual.estornos ?? []) {
+        if (!(estorno.valorOriginalDevolvido > 0)) continue;
+        await this.caixasService.registrarMovimentoDeVenda({
+          caixaId,
+          tipo: "cancelamento",
+          descricao:
+            eventoAtual.tipo === "integral"
+              ? `Cancelamento da venda ${atual.codigo} · ${atual.clienteNome}`
+              : `Devolução parcial da venda ${atual.codigo} · ${atual.clienteNome}`,
+          referencia: atual.codigo,
+          vendaId: atual.id,
+          vendaCodigo: atual.codigo,
+          formaPagamento: estorno.forma,
+          valor: estorno.valorOriginalDevolvido,
+          observacao: eventoAtual.motivo,
+          idempotencyKey: eventoAtual.idempotencyKey ? `${venda.id}:cancelamento:${eventoAtual.idempotencyKey}:${estorno.pagamentoId}` : null,
+        });
+      }
+      return;
+    }
     const somaEventosAnteriores = arredondar(
       atual.cancelamentos.slice(0, indice).reduce((total, item) => total + item.valorDevolvido, 0),
     );
@@ -1906,6 +1962,47 @@ export class VendasService {
    * tarifa é custo de operação sobre o PAGAMENTO, não sobre o item vendido —
    * o valor devolvido ao cliente é sempre bruto, nunca `valorLiquido`.
    */
+  /**
+   * Item 4 — rateio do estorno de um evento entre os pagamentos recebidos (`estorno-cancelamento.ts`), a partir dos
+   * valores HISTÓRICOS (pagamento + snapshot da tarifa) e do que os eventos anteriores já devolveram de cada pagamento.
+   * Sem dados para um rateio seguro, recusa com erro explícito (400) — nunca inventa valores.
+   */
+  private calcularEstornosDoEvento(documento: VendaDocument, tipo: "integral" | "parcial", valorDosItensDevolvidos: number): EstornoPagamentoCalculado[] {
+    const anteriores = new Map<string, DevolvidoAnterior>();
+    for (const evento of documento.cancelamentos) {
+      if (!evento.rateioRegistrado && evento.valorDevolvido > 0 && documento.valorPago > 0) {
+        throw ApiException.validation(
+          "Não é possível ratear esta devolução entre as formas de pagamento: há uma devolução anterior registrada sem o rateio por pagamento.",
+        );
+      }
+      for (const estorno of evento.estornos ?? []) {
+        const atual = anteriores.get(estorno.pagamentoId) ?? { valorOriginalDevolvido: 0, acrescimoDevolvido: 0, tarifaNaoRecuperada: 0 };
+        anteriores.set(estorno.pagamentoId, {
+          valorOriginalDevolvido: arredondar(atual.valorOriginalDevolvido + estorno.valorOriginalDevolvido),
+          acrescimoDevolvido: arredondar(atual.acrescimoDevolvido + estorno.acrescimoDevolvido),
+          tarifaNaoRecuperada: arredondar(atual.tarifaNaoRecuperada + estorno.tarifaNaoRecuperada),
+        });
+      }
+    }
+    const pagamentos: PagamentoParaEstorno[] = documento.pagamentos.map((pagamento) => ({
+      pagamentoId: String(pagamento._id),
+      forma: pagamento.forma,
+      valor: pagamento.valor,
+      adquirenteId: pagamento.tarifaAplicada?.adquirenteId ?? pagamento.adquirenteId ?? null,
+      adquirenteNome: pagamento.tarifaAplicada?.adquirenteNome ?? null,
+      modalidade: pagamento.tarifaAplicada?.modalidade ?? pagamento.modalidade ?? null,
+      bandeira: pagamento.tarifaAplicada?.bandeira ?? null,
+      acrescimo: pagamento.tarifaAplicada?.acrescimo ?? 0,
+      tarifa: pagamento.tarifaAplicada?.valorTarifa ?? 0,
+    }));
+    try {
+      return calcularEstornos({ tipo, pagamentos, anteriores, valorDosItensDevolvidos, valorPago: documento.valorPago });
+    } catch (erro) {
+      if (erro instanceof RateioInseguroErro) throw ApiException.validation(erro.message);
+      throw erro;
+    }
+  }
+
   private calcularValorDevolucaoItem(documento: VendaDocument, item: ItemVenda, quantidade: number): number {
     const valorUnitarioEfetivo = item.quantidade > 0 ? item.subtotal / item.quantidade : 0;
     const valorBrutoDevolucao = valorUnitarioEfetivo * quantidade;
@@ -2024,20 +2121,44 @@ export class VendasService {
    *
    * Fase 5.1 — a FORMA (código fechado) é a autoridade das regras; a modalidade técnica gravada no pagamento
    * (`PagamentoVenda.modalidade`, mantida para o histórico e para a tarifa) decorre dela, nunca do chamador:
-   *   - DINHEIRO e PIX: sem adquirente, 1 parcela, nunca `tarifaAplicada` (nunca um objeto zerado fingindo tarifa);
-   *   - CARTAO_DE_DEBITO: adquirente ativa com tarifa de débito, exatamente 1 parcela;
-   *   - CARTAO_DE_CREDITO: adquirente ativa com tarifa de crédito para as parcelas informadas (o limite é a tabela da
-   *     adquirente, até `LIMITE_PARCELAS_CREDITO`);
+   *   - DINHEIRO: sem adquirente, 1 parcela, nunca `tarifaAplicada`;
+   *   - PIX (Item 4): 1 parcela; com adquirente → snapshot da tarifa PIX dela (isento/percentual/fixo); sem adquirente →
+   *     snapshot isento "SEM_ADQUIRENTE" (`tarifaPixSemAdquirente`), nunca uma adquirente fictícia;
+   *   - CARTAO_DE_DEBITO: adquirente ativa, bandeira (opcional), tarifa específica ou padrão de débito, exatamente 1x;
+   *   - CARTAO_DE_CREDITO: adquirente ativa, bandeira (opcional), tarifa específica ou padrão para as parcelas (1 a 12);
+   *     acima de 3x o cliente paga o acréscimo (gross-up), que precisa vir confirmado (`valorCobradoConfirmado`);
    *   - FIADO: recusado aqui (a linha FIADO só existe na criação da venda e é tratada por `validarLinhasDaVenda`).
    *
-   * O cálculo (`valorTarifa = valorBruto × percentual / 100`, `valorLiquido = valorBruto - valorTarifa`) NUNCA reduz
-   * `pagamento.valor` — `valorPago`/`valorPendente`/`valorFinal` continuam inteiramente sobre o valor BRUTO; a tarifa é
-   * só informação financeira adicional guardada dentro do próprio pagamento.
+   * O cálculo (`calcularTarifa`, em centavos) NUNCA reduz `pagamento.valor` — `valorPago`/`valorPendente`/`valorFinal`
+   * continuam sobre o valor da linha (a compra, depois dos descontos). O acréscimo do repasse e a tarifa ficam no
+   * snapshot do próprio pagamento (`tarifaAplicada`).
    */
+  /**
+   * Item 4 — PRÉVIA de um pagamento (PDV e Backoffice): EXATAMENTE a mesma validação e o mesmo cálculo da confirmação
+   * (`validarPagamentoEstruturado` → `calcularTarifa`), só sem exigir o total confirmado — é ela que fornece esse total.
+   * Nada é gravado. A confirmação recalcula tudo de novo com a configuração vigente.
+   */
+  async previaPagamento(pagamento: PagamentoSolicitado): Promise<PreviaPagamento> {
+    const estruturado = await this.validarPagamentoEstruturado(pagamento, new Map(), "forma", false);
+    const tarifa = estruturado.tarifaAplicada;
+    const valorOriginal = arredondar(pagamento.valor);
+    return {
+      forma: estruturado.forma,
+      parcelas: estruturado.parcelas,
+      adquirenteId: estruturado.adquirenteId,
+      valorOriginal,
+      acrescimo: tarifa?.acrescimo ?? 0,
+      valorCobrado: tarifa?.valorCobrado ?? valorOriginal,
+      responsavel: tarifa?.responsavel ?? null,
+      tarifa,
+    };
+  }
+
   private async validarPagamentoEstruturado(
     pagamento: PagamentoSolicitado,
     adquirentesCache: Map<string, AdquirenteRespostaPublica>,
     campoForma = "forma",
+    conferirConfirmacao = true,
   ): Promise<{
     forma: FormaPagamentoRecebimento;
     modalidade: ModalidadePagamento;
@@ -2055,15 +2176,30 @@ export class VendasService {
     const forma = pagamento.forma;
     const regra = regraDaForma(forma);
     const modalidade = modalidadeDaForma(forma);
+    const bandeiraInformada = pagamento.bandeira !== undefined && pagamento.bandeira !== null;
 
     if (!regra.exigeAdquirente) {
-      if (pagamento.adquirenteId) {
+      if (bandeiraInformada) {
+        throw ApiException.validation("Dados inválidos.", [{ field: "pagamentos", message: `Bandeira não se aplica a pagamento em ${regra.rotulo}.` }]);
+      }
+      if (pagamento.adquirenteId && !regra.aceitaAdquirente) {
         throw ApiException.validation("Dados inválidos.", [
           { field: "pagamentos", message: `Adquirente não deve ser informado para pagamento em ${regra.rotulo}.` },
         ]);
       }
       if ((pagamento.parcelas ?? 1) !== 1) {
         throw ApiException.validation("Dados inválidos.", [{ field: "pagamentos", message: `Pagamento em ${regra.rotulo} deve ser em 1 parcela.` }]);
+      }
+      if (conferirConfirmacao) this.recusarConfirmacaoSemAcrescimo(pagamento);
+      // Item 4 — PIX com adquirente identificada: tarifa PIX dela (ISENTO quando não configurada — nunca bloqueia).
+      // PIX SEM adquirente (permitido): snapshot isento "SEM_ADQUIRENTE" — sem tarifa nem acréscimo, sem adquirente fictícia.
+      if (modalidade === "pix") {
+        if (pagamento.adquirenteId) {
+          const adquirente = await this.adquirenteAtivaParaPagamento(pagamento.adquirenteId, adquirentesCache);
+          const tarifaAplicada = calcularTarifa({ modalidade: "pix", adquirente, parcelas: 1, valorOriginal: arredondar(pagamento.valor) });
+          return { forma, modalidade, adquirenteId: pagamento.adquirenteId, parcelas: 1, tarifaAplicada };
+        }
+        return { forma, modalidade, adquirenteId: null, parcelas: 1, tarifaAplicada: tarifaPixSemAdquirente(arredondar(pagamento.valor)) };
       }
       return { forma, modalidade, adquirenteId: null, parcelas: 1, tarifaAplicada: null };
     }
@@ -2076,16 +2212,7 @@ export class VendasService {
       ]);
     }
 
-    let adquirente = adquirentesCache.get(pagamento.adquirenteId);
-    if (!adquirente) {
-      // `AdquirentesService.obterPorId` já lança NOT_FOUND se não existir —
-      // mesmo padrão de erro já usado em todo o projeto, sem código novo.
-      adquirente = await this.adquirentesService.obterPorId(pagamento.adquirenteId);
-      adquirentesCache.set(pagamento.adquirenteId, adquirente);
-    }
-    if (!adquirente.ativo) {
-      throw ApiException.validation("Dados inválidos.", [{ field: "pagamentos", message: "A adquirente informada está inativa." }]);
-    }
+    const adquirente = await this.adquirenteAtivaParaPagamento(pagamento.adquirenteId, adquirentesCache);
 
     let parcelas: number;
     if (modalidade === "debito") {
@@ -2105,34 +2232,74 @@ export class VendasService {
       parcelas = pagamento.parcelas;
     }
 
-    // A CONFIGURAÇÃO é a autoridade — 6x só é válido se a adquirente tiver, de fato, uma tarifa cadastrada para
-    // (modalidade, parcelas), mesmo que 6 esteja dentro do intervalo genérico. Usa `find` (não `some`) porque a
-    // Etapa 10.5 precisa do `percentual` da entrada encontrada para calcular a tarifa logo abaixo.
-    const entradaTarifa = adquirente.tabelaTarifas.find((tarifa) => tarifa.modalidade === modalidadeTarifa && tarifa.parcelas === parcelas);
-    if (!entradaTarifa) {
-      const rotulo = modalidade === "credito" ? `Crédito em ${parcelas}x` : "Pagamento no débito";
-      throw ApiException.validation("Dados inválidos.", [
-        { field: "pagamentos", message: `${rotulo} não está configurado para esta adquirente.` },
-      ]);
-    }
-
-    // Etapa 10.5: a tarifa é calculada sobre o valor bruto DESTE pagamento, nunca sobre o total da venda.
-    const valorBruto = arredondar(pagamento.valor);
-    const valorTarifa = arredondar((valorBruto * entradaTarifa.percentual) / 100);
-    const valorLiquido = arredondar(valorBruto - valorTarifa);
-
-    const tarifaAplicada: TarifaAplicada = {
-      adquirenteId: adquirente.id,
-      adquirenteNome: adquirente.nome,
+    // A CONFIGURAÇÃO é a autoridade (Item 4: tarifa específica da bandeira → tarifa padrão → recusa explícita), e o
+    // cálculo é o ÚNICO do sistema (`calcularTarifa`, o mesmo das prévias) — sobre o valor DESTA linha (já com os
+    // descontos comerciais), nunca sobre o total da venda. Crédito acima de 3x: gross-up (o cliente paga o acréscimo).
+    const tarifaAplicada: TarifaAplicada = calcularTarifa({
       modalidade: modalidadeTarifa,
+      adquirente,
+      bandeira: pagamento.bandeira ?? null,
       parcelas,
-      percentual: entradaTarifa.percentual,
-      valorBruto,
-      valorTarifa,
-      valorLiquido,
-    };
+      valorOriginal: arredondar(pagamento.valor),
+    });
+    if (conferirConfirmacao) this.conferirAcrescimoConfirmado(pagamento, tarifaAplicada);
 
     return { forma, modalidade, adquirenteId: pagamento.adquirenteId, parcelas, tarifaAplicada };
+  }
+
+  /** Adquirente ativa (consultada uma vez por operação — cache) para um pagamento de cartão ou PIX. */
+  private async adquirenteAtivaParaPagamento(
+    adquirenteId: string,
+    adquirentesCache: Map<string, AdquirenteRespostaPublica>,
+  ): Promise<AdquirenteRespostaPublica> {
+    let adquirente = adquirentesCache.get(adquirenteId);
+    if (!adquirente) {
+      // `AdquirentesService.obterPorId` já lança NOT_FOUND se não existir — mesmo padrão de erro de todo o projeto.
+      adquirente = await this.adquirentesService.obterPorId(adquirenteId);
+      adquirentesCache.set(adquirenteId, adquirente);
+    }
+    if (!adquirente.ativo) {
+      throw ApiException.validation("Dados inválidos.", [{ field: "pagamentos", message: "A adquirente informada está inativa." }]);
+    }
+    return adquirente;
+  }
+
+  /**
+   * Item 4 — com acréscimo (crédito acima de 3x), o operador PRECISA ter mostrado e confirmado o total com o cliente:
+   * `valorCobradoConfirmado` tem de ser exatamente o total calculado AGORA. Ausente, de uma prévia antiga ou de uma
+   * tabela alterada → 409 `ACRESCIMO_NAO_CONFIRMADO` com o total vigente em `detalhes` (nada é gravado). Sem acréscimo, a
+   * confirmação, se vier, tem de ser o próprio valor da linha.
+   */
+  private conferirAcrescimoConfirmado(pagamento: PagamentoSolicitado, tarifa: TarifaAplicada): void {
+    if (tarifa.acrescimo <= 0) {
+      this.recusarConfirmacaoSemAcrescimo(pagamento);
+      return;
+    }
+    const confirmado = pagamento.valorCobradoConfirmado;
+    if (confirmado === undefined || confirmado === null || Math.round(confirmado * 100) !== Math.round(tarifa.valorCobrado * 100)) {
+      throw ApiException.acrescimoNaoConfirmado(
+        `O crédito em ${tarifa.parcelas}x tem acréscimo de parcelamento: o total para o cliente é ${tarifa.valorCobrado.toFixed(2)} (compra de ${tarifa.valorOriginal.toFixed(2)} + acréscimo de ${tarifa.acrescimo.toFixed(2)}). Confirme esse total com o cliente antes de concluir.`,
+        "pagamentos",
+        {
+          valorOriginal: tarifa.valorOriginal,
+          acrescimo: tarifa.acrescimo,
+          valorCobrado: tarifa.valorCobrado,
+          parcelas: tarifa.parcelas,
+          adquirenteId: tarifa.adquirenteId,
+          bandeira: tarifa.bandeira,
+          valorCobradoConfirmado: confirmado ?? null,
+        },
+      );
+    }
+  }
+
+  private recusarConfirmacaoSemAcrescimo(pagamento: PagamentoSolicitado): void {
+    const confirmado = pagamento.valorCobradoConfirmado;
+    if (confirmado !== undefined && confirmado !== null && Math.round(confirmado * 100) !== Math.round(pagamento.valor * 100)) {
+      throw ApiException.validation("Dados inválidos.", [
+        { field: "pagamentos", message: "Este pagamento não tem acréscimo: o total cobrado é o próprio valor da linha." },
+      ]);
+    }
   }
 
   /**

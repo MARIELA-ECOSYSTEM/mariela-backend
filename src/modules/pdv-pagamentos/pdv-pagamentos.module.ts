@@ -1,6 +1,7 @@
 import { Module } from "@nestjs/common";
 import { AdquirentesModule } from "../adquirentes/adquirentes.module.js";
 import { PdvAuthModule } from "../pdv-auth/pdv-auth.module.js";
+import { VendasModule } from "../vendas/vendas.module.js";
 import { VendedoresModule } from "../vendedores/vendedores.module.js";
 import { PdvPagamentosController } from "./pdv-pagamentos.controller.js";
 import { PdvPagamentosService } from "./pdv-pagamentos.service.js";
@@ -17,7 +18,8 @@ import { PdvPagamentosService } from "./pdv-pagamentos.service.js";
  * no escopo do módulo que o consome.
  */
 @Module({
-  imports: [PdvAuthModule, VendedoresModule, AdquirentesModule],
+  // Item 4 — `VendasModule` para a prévia de pagamento (`VendasService.previaPagamento`, o MESMO cálculo da venda).
+  imports: [PdvAuthModule, VendedoresModule, AdquirentesModule, VendasModule],
   controllers: [PdvPagamentosController],
   providers: [PdvPagamentosService],
 })

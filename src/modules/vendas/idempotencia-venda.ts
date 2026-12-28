@@ -74,6 +74,12 @@ export function operacaoCanonica(dados: DadosCriarVenda): unknown {
       adquirenteId: pagamento.adquirenteId ? String(pagamento.adquirenteId) : null,
       parcelas: parcelasCanonicas(String(pagamento.forma), pagamento.parcelas),
       observacao: texto(pagamento.observacao),
+      // Item 4 — bandeira e total confirmado mudam a operação. Só entram quando informados: uma linha sem eles (todas
+      // as anteriores ao Item 4) mantém exatamente a forma canônica de antes, e o replay de uma chave antiga continua.
+      ...(pagamento.bandeira ? { bandeira: String(pagamento.bandeira) } : {}),
+      ...(pagamento.valorCobradoConfirmado !== undefined && pagamento.valorCobradoConfirmado !== null
+        ? { valorCobradoConfirmado: centavos(pagamento.valorCobradoConfirmado) }
+        : {}),
     })),
     observacao: texto(dados.observacao),
   };

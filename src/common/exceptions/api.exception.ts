@@ -58,6 +58,17 @@ export class ApiException extends HttpException {
     return new ApiException({ statusCode: HttpStatus.CONFLICT, code: ERROR_CODES.CONFLICT, message });
   }
 
+  /** Item 4 — o acréscimo de parcelamento precisa ser (re)confirmado com o total vigente (`detalhes`). */
+  static acrescimoNaoConfirmado(message: string, campo: string, detalhes: Record<string, unknown>): ApiException {
+    return new ApiException({
+      statusCode: HttpStatus.CONFLICT,
+      code: ERROR_CODES.ACRESCIMO_NAO_CONFIRMADO,
+      message,
+      errors: [{ field: campo, message }],
+      detalhes,
+    });
+  }
+
   /**
    * Correção D1 (Fase 5.4) — a `idempotencyKey` já pertence a uma operação com dados diferentes: nada foi gravado por
    * esta requisição. `detalhes` descreve o que JÁ está gravado sob a chave, quando puder ser mostrado ao chamador.

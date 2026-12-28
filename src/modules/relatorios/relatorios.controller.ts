@@ -47,6 +47,15 @@ export class RelatoriosController {
     return { data: await this.relatoriosService.vendas(de, ate) };
   }
 
+  @Get("tarifas")
+  @ApiOperation({
+    summary:
+      "Item 4 — tarifas de adquirente do período (snapshots): valor processado, tarifas, acréscimos repassados, líquido estimado, tarifas absorvidas × repassadas, por adquirente, modalidade e bandeira.",
+  })
+  async tarifas(@Query("de") de?: string, @Query("ate") ate?: string) {
+    return { data: await this.relatoriosService.tarifas(de, ate) };
+  }
+
   @Get("produtos")
   @ApiOperation({ summary: "Desempenho de produtos no período: maior e menor giro, por categoria." })
   async produtos(@Query("de") de?: string, @Query("ate") ate?: string) {

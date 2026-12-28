@@ -12,6 +12,7 @@ import { calcularFaturamento } from "../vendas/faturamento.util.js";
 import { Venda, type VendaDocument } from "../vendas/schemas/venda.schema.js";
 import { VendasRepository } from "../vendas/vendas.repository.js";
 import { montarContasAReceber, type ContasAReceber } from "./contas-a-receber.js";
+import { estornosPorPagamento, montarRelatorioTarifas, type PagamentoParaRelatorioTarifas } from "./relatorio-tarifas.js";
 import {
   giro,
   percentual,
@@ -34,6 +35,7 @@ import type {
   RelatorioAquisicoes,
   RelatorioEstoque,
   RelatorioProdutos,
+  RelatorioTarifas,
   RelatorioVendas,
   RelatorioVisaoGeral,
   ResumoAquisicoesRelatorio,
@@ -264,6 +266,34 @@ export class RelatoriosService {
       vendedores: [...vendedores.values()].map((v) => ({ vendedorId: v.vendedorId, nome: v.nome, vendas: v.vendas, receitaBruta: v.receitaC / 100 })).sort((a, b) => b.receitaBruta - a.receitaBruta),
       resultado: resultadoBruto(itens),
     };
+  }
+
+  /**
+   * Item 4 — tarifas de adquirente dos pagamentos REGISTRADOS no período (`dataPagamento`, inclusive recebimentos
+   * posteriores e baixas), de vendas não canceladas, a partir dos snapshots. Agrupado por adquirente, modalidade e
+   * bandeira. Sem lucro e sem indicador no dashboard.
+   */
+  async tarifas(de?: string, ate?: string): Promise<RelatorioTarifas> {
+    const periodo = resolverPeriodo(de, ate);
+    // Item 4 — vendas canceladas também entram: a tarifa original não some; o estorno (acréscimo devolvido e tarifa não
+    // recuperada) vem dos eventos de cancelamento/devolução, vinculado a cada pagamento original.
+    const vendas = await this.vendaModel
+      .find({
+        pagamentos: { $elemMatch: { dataPagamento: { $gte: periodo.inicio, $lt: periodo.fim }, tarifaAplicada: { $ne: null } } },
+      })
+      .select("pagamentos._id pagamentos.dataPagamento pagamentos.tarifaAplicada cancelamentos.estornos")
+      .lean<
+        {
+          pagamentos: (Omit<PagamentoParaRelatorioTarifas, "estornos"> & { _id: unknown })[];
+          cancelamentos?: Parameters<typeof estornosPorPagamento>[0];
+        }[]
+      >()
+      .exec();
+    const pagamentos = vendas.flatMap((venda) => {
+      const estornos = estornosPorPagamento(venda.cancelamentos);
+      return venda.pagamentos.map((pagamento) => ({ ...pagamento, estornos: estornos.get(String(pagamento._id)) ?? null }));
+    });
+    return { periodo: publico(periodo), ...montarRelatorioTarifas(pagamentos, periodo.inicio, periodo.fim) };
   }
 
   async produtos(de?: string, ate?: string): Promise<RelatorioProdutos> {

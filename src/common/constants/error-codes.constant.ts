@@ -14,6 +14,9 @@ export const ERROR_CODES = {
   // Fase 8.1 (DT-01) — `DELETE /produtos/:id` recusado: algum tamanho do produto tem saldo diferente de zero. A saída
   // de estoque (com motivo) precisa zerar o saldo antes; a exclusão nunca apaga saldo sem histórico.
   PRODUCT_HAS_STOCK: "PRODUCT_HAS_STOCK",
+  // Item 4 — crédito acima de 3x: o total com acréscimo confirmado pelo operador não é (mais) o calculado pelo Backend
+  // (prévia ausente, antiga ou com tarifa alterada). Nada é gravado; `detalhes` traz o total vigente para nova confirmação.
+  ACRESCIMO_NAO_CONFIRMADO: "ACRESCIMO_NAO_CONFIRMADO",
   HTTP_ERROR: "HTTP_ERROR",
   INTERNAL_ERROR: "INTERNAL_ERROR",
   TOO_MANY_REQUESTS: "TOO_MANY_REQUESTS",

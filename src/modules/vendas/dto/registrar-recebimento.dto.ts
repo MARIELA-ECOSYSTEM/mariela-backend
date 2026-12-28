@@ -7,6 +7,8 @@ import {
   MENSAGEM_FORMA_RECEBIMENTO_INVALIDA,
   type FormaPagamentoRecebimento,
 } from "../formas-pagamento.js";
+import type { Bandeira } from "../../adquirentes/adquirentes.constants.js";
+import { CampoBandeira, CampoValorCobradoConfirmado } from "./campos-tarifa.dto.js";
 
 /**
  * Contrato de `POST /vendas/:id/recebimentos` (Etapa 10.8) — um RECEBIMENTO POSTERIOR contra o saldo pendente de uma
@@ -43,10 +45,16 @@ export class RegistrarRecebimentoDto {
   @MaxLength(200)
   observacao?: string;
 
-  @ApiPropertyOptional({ description: "Obrigatório nos cartões (débito e crédito); proibido nas demais formas." })
+  @ApiPropertyOptional({ description: "Obrigatório nos cartões; opcional no PIX (adquirente que recebeu); proibido em dinheiro." })
   @IsOptional()
   @IsString()
   adquirenteId?: string;
+
+  @CampoBandeira()
+  bandeira?: Bandeira | null;
+
+  @CampoValorCobradoConfirmado()
+  valorCobradoConfirmado?: number | null;
 
   /** Tipo TS permanece opcional de propósito (`?:`) — `VendasService.receberPagamento` também é chamado internamente (testes) fora do `ValidationPipe`. */
   @ApiProperty({ description: "Protege contra retry duplicado — obrigatória desde a Etapa 10.22." })

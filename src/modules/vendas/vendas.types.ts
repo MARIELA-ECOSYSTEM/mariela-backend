@@ -1,24 +1,28 @@
-import type { ModalidadeTarifa } from "../adquirentes/adquirentes.constants.js";
+import type { ResultadoTarifa } from "../adquirentes/tarifas/resolver-tarifa.js";
 import type { TipoDesconto } from "./vendas.constants.js";
 
 /**
- * Snapshot histórico da tarifa efetivamente aplicada a um pagamento
- * débito/crédito no momento da venda (Etapa 10.5) — NUNCA recalculado depois.
- * Se a tabela de tarifas do adquirente mudar amanhã, esta venda continua
- * preservando o percentual/valores vigentes quando ela foi criada (mesmo
- * princípio de snapshot já usado em `ItemVenda`). `modalidade` aqui é
- * `ModalidadeTarifa` (só "debito"/"credito") — nunca "dinheiro"/"pix", que
- * nunca têm `tarifaAplicada` (sempre `null`).
+ * Snapshot histórico da tarifa efetivamente aplicada a um pagamento (Etapa 10.5; Item 4) — NUNCA recalculado depois.
+ * Se a tabela de tarifas do adquirente mudar amanhã, este pagamento continua preservando a configuração, a versão e os
+ * valores vigentes quando foi registrado. É exatamente o `ResultadoTarifa` do cálculo central. Dinheiro, FIADO e PIX sem
+ * adquirente nunca têm snapshot (`null`).
  */
-export interface TarifaAplicada {
-  adquirenteId: string;
-  adquirenteNome: string;
-  modalidade: ModalidadeTarifa;
+export type TarifaAplicada = ResultadoTarifa;
+
+/**
+ * Item 4 — resultado de `VendasService.previaPagamento`. `tarifa` é o cálculo completo (só o Backoffice o vê); o PDV
+ * recebe apenas os valores de apresentação (original, acréscimo, total, responsável).
+ */
+export interface PreviaPagamento {
+  forma: string;
   parcelas: number;
-  percentual: number;
-  valorBruto: number;
-  valorTarifa: number;
-  valorLiquido: number;
+  adquirenteId: string | null;
+  valorOriginal: number;
+  acrescimo: number;
+  valorCobrado: number;
+  /** `null` = sem tarifa de adquirente (dinheiro, PIX sem adquirente). */
+  responsavel: ResultadoTarifa["responsavel"] | null;
+  tarifa: ResultadoTarifa | null;
 }
 
 /**
@@ -58,7 +62,15 @@ export interface PagamentoSolicitado {
   valor: number;
   parcelas?: number;
   observacao?: string;
+  /** Cartões: obrigatória. PIX: a adquirente do PIX (opcional — sem ela, o PIX fica sem tarifa registrada). */
   adquirenteId?: string;
+  /** Item 4 — só cartões; um dos códigos fixos. Ausente = só a tarifa padrão da modalidade/parcelas vale. */
+  bandeira?: string | null;
+  /**
+   * Item 4 — total COM acréscimo que o operador mostrou e confirmou com o cliente (crédito acima de 3x). Só serve de
+   * conferência: o Backend recalcula e recusa (409 `ACRESCIMO_NAO_CONFIRMADO`) se não for o total vigente.
+   */
+  valorCobradoConfirmado?: number | null;
 }
 
 /**

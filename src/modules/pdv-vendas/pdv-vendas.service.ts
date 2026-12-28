@@ -56,6 +56,9 @@ export class PdvVendasService {
         parcelas: pagamento.parcelas,
         observacao: pagamento.observacao,
         adquirenteId: pagamento.adquirenteId,
+        // Item 4 — bandeira (cartões) e o total com acréscimo confirmado (crédito acima de 3x). Nunca a tarifa.
+        ...(pagamento.bandeira !== undefined ? { bandeira: pagamento.bandeira } : {}),
+        ...(pagamento.valorCobradoConfirmado !== undefined ? { valorCobradoConfirmado: pagamento.valorCobradoConfirmado } : {}),
       })),
       observacao: dto.observacao,
       idempotencyKey: dto.idempotencyKey,

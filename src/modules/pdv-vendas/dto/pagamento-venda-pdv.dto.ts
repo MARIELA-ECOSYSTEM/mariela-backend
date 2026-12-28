@@ -2,6 +2,8 @@ import { ApiPropertyOptional, ApiProperty } from "@nestjs/swagger";
 import { Type } from "class-transformer";
 import { IsIn, IsInt, IsNumber, IsOptional, IsPositive, IsString, Max, MaxLength, Min } from "class-validator";
 import { FORMAS_PAGAMENTO, LIMITE_PARCELAS_CREDITO, MENSAGEM_FORMA_VENDA_INVALIDA, type FormaPagamento } from "../../vendas/formas-pagamento.js";
+import type { Bandeira } from "../../adquirentes/adquirentes.constants.js";
+import { CampoBandeira, CampoValorCobradoConfirmado } from "../../vendas/dto/campos-tarifa.dto.js";
 
 /**
  * Uma linha de pagamento de `POST /pdv/vendas` (Fase 5.1). Espelha `PagamentoSolicitado`
@@ -37,8 +39,14 @@ export class PagamentoVendaPdvDto {
   @MaxLength(200)
   observacao?: string;
 
-  @ApiPropertyOptional({ description: "Obrigatório nos cartões (débito e crédito); proibido nas demais formas." })
+  @ApiPropertyOptional({ description: "Obrigatório nos cartões; opcional no PIX (adquirente que recebeu); proibido em dinheiro e FIADO." })
   @IsOptional()
   @IsString()
   adquirenteId?: string;
+
+  @CampoBandeira()
+  bandeira?: Bandeira | null;
+
+  @CampoValorCobradoConfirmado()
+  valorCobradoConfirmado?: number | null;
 }

@@ -7,6 +7,8 @@ import {
   MENSAGEM_FORMA_RECEBIMENTO_INVALIDA,
   type FormaPagamentoRecebimento,
 } from "../formas-pagamento.js";
+import type { Bandeira } from "../../adquirentes/adquirentes.constants.js";
+import { CampoBandeira, CampoValorCobradoConfirmado } from "./campos-tarifa.dto.js";
 
 /**
  * Espelha `BaixaParcelaPayload` (`src/types/venda.ts`).
@@ -31,10 +33,16 @@ export class BaixarParcelaDto {
   @IsPositive({ message: "Valor deve ser maior que zero." })
   valor?: number;
 
-  @ApiPropertyOptional({ description: "Obrigatório nos cartões (débito e crédito); proibido nas demais formas." })
+  @ApiPropertyOptional({ description: "Obrigatório nos cartões; opcional no PIX (adquirente que recebeu); proibido em dinheiro." })
   @IsOptional()
   @IsString()
   adquirenteId?: string;
+
+  @CampoBandeira()
+  bandeira?: Bandeira | null;
+
+  @CampoValorCobradoConfirmado()
+  valorCobradoConfirmado?: number | null;
 
   @ApiPropertyOptional({ example: 1, minimum: 1, maximum: LIMITE_PARCELAS_CREDITO, description: "Crédito: até o limite da adquirente. Demais: 1." })
   @IsOptional()

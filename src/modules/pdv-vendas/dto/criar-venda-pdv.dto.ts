@@ -1,9 +1,12 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { plainToInstance, Transform, Type } from "class-transformer";
-import { ArrayMinSize, IsArray, IsNotEmpty, IsOptional, IsString, ValidateNested } from "class-validator";
+import { ArrayMinSize, IsArray, IsNotEmpty, IsOptional, IsString, MaxLength, ValidateNested } from "class-validator";
 import { DescontoDto } from "./desconto-pdv.dto.js";
 import { ItemVendaPdvDto } from "./item-venda-pdv.dto.js";
 import { PagamentoVendaPdvDto } from "./pagamento-venda-pdv.dto.js";
+
+/** Item 4 — mesmo limite de `Venda.observacao` (`maxlength: 400` no schema). */
+export const LIMITE_OBSERVACAO_VENDA = 400;
 
 /**
  * Contrato de `POST /pdv/vendas` — espelha `DadosCriarVenda`
@@ -76,8 +79,16 @@ export class CriarVendaPdvDto {
   @Type(() => PagamentoVendaPdvDto)
   pagamentos!: PagamentoVendaPdvDto[];
 
-  @ApiPropertyOptional()
+  /**
+   * Item 4 — "Observação da venda": texto livre e opcional da vendedora sobre a operação (ex.: "PIX recebido em conta CNPJ
+   * Nubank"). Gravado em `Venda.observacao` (mesmo campo já exibido no Backoffice; limite de 400 caracteres do schema).
+   * Nunca participa de cálculo, validação de pagamento, tarifa, acréscimo ou desconto, nem de relatórios agregados.
+   * Espaços nas pontas são removidos; só espaços = sem observação.
+   */
+  @ApiPropertyOptional({ maxLength: LIMITE_OBSERVACAO_VENDA, example: "PIX recebido em conta CNPJ Nubank." })
   @IsOptional()
-  @IsString()
+  @Transform(({ value }) => (typeof value === "string" ? value.trim() : value))
+  @IsString({ message: "A observação da venda deve ser um texto." })
+  @MaxLength(LIMITE_OBSERVACAO_VENDA, { message: `A observação da venda pode ter no máximo ${LIMITE_OBSERVACAO_VENDA} caracteres.` })
   observacao?: string;
 }

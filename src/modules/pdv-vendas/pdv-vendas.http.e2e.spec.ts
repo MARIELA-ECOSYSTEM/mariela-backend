@@ -5,7 +5,7 @@ import { getConnectionToken } from "@nestjs/mongoose";
 import type { NestExpressApplication } from "@nestjs/platform-express";
 import { DocumentBuilder, SwaggerModule } from "@nestjs/swagger";
 import type { AddressInfo } from "node:net";
-import type { Connection } from "mongoose";
+import { Types, type Connection } from "mongoose";
 import { randomUUID } from "node:crypto";
 import { AppModule } from "../../app.module.js";
 import { HttpExceptionFilter } from "../../common/filters/http-exception.filter.js";
@@ -874,12 +874,12 @@ describe("HTTP — PDV Vendas (integração — servidor real)", () => {
     await fecharCaixaAbertoSeExistir();
   });
 
-  it("Etapa 10.5: crédito com adquirente/parcelas configuradas → tarifaAplicada correta na resposta HTTP", async () => {
+  it("Etapa 10.5 / Item 4: crédito 3x (loja absorve) com adquirente/parcelas configuradas → tarifaAplicada correta na resposta HTTP", async () => {
     await fecharCaixaAbertoSeExistir();
     const vendedor = await criarELogarVendedor();
     await abrirCaixaViaPdv(vendedor.accessToken);
     const produto = await criarProdutoComEstoque(300, 5);
-    const adquirenteId = await criarAdquirenteViaHttp([{ modalidade: "credito", parcelas: 6, percentual: 5 }]);
+    const adquirenteId = await criarAdquirenteViaHttp([{ modalidade: "credito", parcelas: 3, percentual: 5 }]);
 
     const resposta = await fetch(`${baseUrl}/api/v1/pdv/vendas`, {
       method: "POST",
@@ -887,47 +887,43 @@ describe("HTTP — PDV Vendas (integração — servidor real)", () => {
       body: JSON.stringify({
         idempotencyKey: randomUUID(),
         itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-        pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId, parcelas: 6, valor: 300 }],
+        pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId, parcelas: 3, valor: 300 }],
       }),
     });
     expect(resposta.status).toBe(201);
     const corpo = (await resposta.json()) as {
       data: {
+        id: string;
         valorPago: number;
-        pagamentos: {
-          modalidade: string;
-          adquirenteId: string;
-          parcelas: number;
-          valor: number;
-          tarifaAplicada: {
-            adquirenteId: string;
-            adquirenteNome: string;
-            modalidade: string;
-            parcelas: number;
-            percentual: number;
-            valorBruto: number;
-            valorTarifa: number;
-            valorLiquido: number;
-          } | null;
-        }[];
+        pagamentos: { valor: number; tarifaAplicada: Record<string, unknown> | null }[];
       };
     };
     const pagamento = corpo.data.pagamentos[0];
     expect(pagamento?.valor).toBe(300); // bruto — a tarifa nunca reduz o pagamento
     expect(corpo.data.valorPago).toBe(300);
-    expect(pagamento?.tarifaAplicada).not.toBeNull();
-    expect(pagamento?.tarifaAplicada?.adquirenteId).toBe(adquirenteId);
-    expect(pagamento?.tarifaAplicada?.modalidade).toBe("credito");
-    expect(pagamento?.tarifaAplicada?.parcelas).toBe(6);
-    expect(pagamento?.tarifaAplicada?.percentual).toBe(5);
-    expect(pagamento?.tarifaAplicada?.valorBruto).toBe(300);
-    expect(pagamento?.tarifaAplicada?.valorTarifa).toBe(15);
-    expect(pagamento?.tarifaAplicada?.valorLiquido).toBe(285);
+    // Item 4 — a resposta do PDV traz só o que a venda mostra à cliente; nunca a configuração interna da tarifa.
+    expect(pagamento?.tarifaAplicada).toEqual({
+      modalidade: "credito",
+      adquirenteId,
+      adquirenteNome: expect.any(String),
+      bandeira: null,
+      parcelas: 3,
+      valorOriginal: 300,
+      acrescimo: 0,
+      valorCobrado: 300,
+      responsavel: "LOJA",
+    });
+    for (const campo of ["percentual", "valorFixo", "valorBruto", "valorTarifa", "valorLiquido", "tipoTarifa", "origemConfiguracao", "versaoTabela"]) {
+      expect(pagamento?.tarifaAplicada).not.toHaveProperty(campo);
+    }
+    // O snapshot COMPLETO continua gravado (lido pelo Backoffice).
+    const gravada = await connection.collection("vendas").findOne({ _id: new Types.ObjectId(corpo.data.id) });
+    expect(gravada?.pagamentos?.[0]?.tarifaAplicada).toMatchObject({ percentual: 5, valorBruto: 300, valorTarifa: 15, valorLiquido: 285, responsavel: "LOJA" });
 
     await fecharCaixaAbertoSeExistir();
   });
 
-  it("Etapa 10.5: PIX/dinheiro continuam com tarifaAplicada null na resposta HTTP", async () => {
+  it("Item 4: PIX sem adquirente → snapshot isento, sem adquirente, sem tarifa nem acréscimo (resposta HTTP do PDV)", async () => {
     await fecharCaixaAbertoSeExistir();
     const vendedor = await criarELogarVendedor();
     await abrirCaixaViaPdv(vendedor.accessToken);
@@ -944,7 +940,18 @@ describe("HTTP — PDV Vendas (integração — servidor real)", () => {
     });
     expect(resposta.status).toBe(201);
     const corpo = (await resposta.json()) as { data: { pagamentos: { tarifaAplicada: unknown }[] } };
-    expect(corpo.data.pagamentos[0]?.tarifaAplicada).toBeNull();
+    // Projeção do PDV (`CAMPOS_DA_TARIFA_PARA_PDV`): sem adquirente fictícia, sem acréscimo, total = valor.
+    expect(corpo.data.pagamentos[0]?.tarifaAplicada).toEqual({
+      modalidade: "pix",
+      adquirenteId: null,
+      adquirenteNome: null,
+      bandeira: null,
+      parcelas: 1,
+      valorOriginal: 100,
+      acrescimo: 0,
+      valorCobrado: 100,
+      responsavel: "LOJA",
+    });
 
     await fecharCaixaAbertoSeExistir();
   });

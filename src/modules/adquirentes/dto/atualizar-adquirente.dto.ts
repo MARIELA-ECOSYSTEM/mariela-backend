@@ -1,7 +1,7 @@
 import { ApiPropertyOptional } from "@nestjs/swagger";
 import { Type } from "class-transformer";
-import { IsArray, IsBoolean, IsNotEmpty, IsOptional, IsString, MaxLength, ValidateNested } from "class-validator";
-import { TarifaConfigDto } from "./tarifa-config.dto.js";
+import { IsArray, IsBoolean, IsNotEmpty, IsObject, IsOptional, IsString, MaxLength, ValidateNested } from "class-validator";
+import { TarifaConfigDto, TarifaPixDto } from "./tarifa-config.dto.js";
 
 /**
  * Diferente da maioria dos módulos administrativos (que usam `PUT` com
@@ -37,4 +37,12 @@ export class AtualizarAdquirenteDto {
   @ValidateNested({ each: true })
   @Type(() => TarifaConfigDto)
   tabelaTarifas?: TarifaConfigDto[];
+
+  /** Item 4 — tarifa PIX. Quando enviada, substitui a configuração PIX inteira; ausente = mantém. */
+  @ApiPropertyOptional({ type: TarifaPixDto })
+  @IsOptional()
+  @IsObject({ message: "A tarifa PIX deve ser um objeto." })
+  @ValidateNested()
+  @Type(() => TarifaPixDto)
+  pix?: TarifaPixDto;
 }

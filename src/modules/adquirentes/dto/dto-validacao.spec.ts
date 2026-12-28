@@ -5,7 +5,7 @@ import { validate } from "class-validator";
 import { AtualizarAdquirenteDto } from "./atualizar-adquirente.dto.js";
 import { CriarAdquirenteDto } from "./criar-adquirente.dto.js";
 import { ListarAdquirentesQueryDto } from "./listar-adquirentes-query.dto.js";
-import { TarifaConfigDto } from "./tarifa-config.dto.js";
+import { TarifaConfigDto, TarifaPixDto } from "./tarifa-config.dto.js";
 
 describe("CriarAdquirenteDto", () => {
   it("aceita um payload válido mínimo (só nome)", async () => {
@@ -60,15 +60,32 @@ describe("TarifaConfigDto", () => {
     expect(await validate(dto)).toHaveLength(0);
   });
 
-  it("aceita crédito de 24x", async () => {
-    const dto = plainToInstance(TarifaConfigDto, { modalidade: "credito", parcelas: 24, percentual: 9.99 });
+  it("Item 4 — aceita crédito de 12x (teto)", async () => {
+    const dto = plainToInstance(TarifaConfigDto, { modalidade: "credito", parcelas: 12, percentual: 9.99 });
     expect(await validate(dto)).toHaveLength(0);
   });
 
-  it("rejeita crédito com 25x", async () => {
-    const dto = plainToInstance(TarifaConfigDto, { modalidade: "credito", parcelas: 25, percentual: 9.99 });
-    const erros = await validate(dto);
-    expect(erros.some((erro) => erro.property === "parcelas")).toBe(true);
+  it("Item 4 — rejeita crédito com 13x (e 24x)", async () => {
+    for (const parcelas of [13, 24]) {
+      const erros = await validate(plainToInstance(TarifaConfigDto, { modalidade: "credito", parcelas, percentual: 9.99 }));
+      expect(erros.some((erro) => erro.property === "parcelas")).toBe(true);
+    }
+  });
+
+  it("Item 4 — percentual de 0 a 100: 100 aceito, 100,01 recusado", async () => {
+    expect(await validate(plainToInstance(TarifaConfigDto, { modalidade: "credito", parcelas: 1, percentual: 100 }))).toHaveLength(0);
+    const erros = await validate(plainToInstance(TarifaConfigDto, { modalidade: "credito", parcelas: 1, percentual: 100.01 }));
+    expect(erros.map((erro) => erro.property)).toEqual(["percentual"]);
+  });
+
+  it("Item 4 — bandeira: as cinco da lista fixa ou ausente/null (padrão); qualquer outra é recusada", async () => {
+    for (const bandeira of ["VISA", "MASTERCARD", "ELO", "HIPERCARD", "AMERICAN_EXPRESS", null, undefined]) {
+      expect(await validate(plainToInstance(TarifaConfigDto, { modalidade: "credito", parcelas: 2, percentual: 3, bandeira }))).toHaveLength(0);
+    }
+    for (const bandeira of ["visa", "DINERS", "", 1]) {
+      const erros = await validate(plainToInstance(TarifaConfigDto, { modalidade: "credito", parcelas: 2, percentual: 3, bandeira }));
+      expect(erros.map((erro) => erro.property)).toEqual(["bandeira"]);
+    }
   });
 
   it("rejeita 0 parcelas", async () => {
@@ -86,6 +103,24 @@ describe("TarifaConfigDto", () => {
   it("aceita percentual zero", async () => {
     const dto = plainToInstance(TarifaConfigDto, { modalidade: "debito", parcelas: 1, percentual: 0 });
     expect(await validate(dto)).toHaveLength(0);
+  });
+});
+
+describe("TarifaPixDto (Item 4)", () => {
+  it("formato: tipo da lista; percentual 0–100 e valor fixo ≥ 0, ambos com até 2 casas", async () => {
+    for (const pix of [{ tipo: "ISENTO" }, { tipo: "PERCENTUAL", percentual: 0.99 }, { tipo: "FIXO", valorFixo: 0.5 }, { tipo: "PERCENTUAL", percentual: 100 }]) {
+      expect(await validate(plainToInstance(TarifaPixDto, pix))).toHaveLength(0);
+    }
+    for (const [pix, campo] of [
+      [{ tipo: "OUTRO" }, "tipo"],
+      [{ tipo: "PERCENTUAL", percentual: 100.01 }, "percentual"],
+      [{ tipo: "PERCENTUAL", percentual: -1 }, "percentual"],
+      [{ tipo: "FIXO", valorFixo: -0.01 }, "valorFixo"],
+      [{ tipo: "FIXO", valorFixo: 0.505 }, "valorFixo"],
+    ] as const) {
+      const erros = await validate(plainToInstance(TarifaPixDto, pix));
+      expect(erros.map((erro) => erro.property)).toContain(campo);
+    }
   });
 });
 

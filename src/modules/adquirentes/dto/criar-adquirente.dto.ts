@@ -1,7 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import { Type } from "class-transformer";
-import { IsArray, IsBoolean, IsNotEmpty, IsOptional, IsString, MaxLength, ValidateNested } from "class-validator";
-import { TarifaConfigDto } from "./tarifa-config.dto.js";
+import { IsArray, IsBoolean, IsNotEmpty, IsObject, IsOptional, IsString, MaxLength, ValidateNested } from "class-validator";
+import { TarifaConfigDto, TarifaPixDto } from "./tarifa-config.dto.js";
 
 /**
  * `tabelaTarifas` é opcional na criação — é permitido cadastrar a adquirente
@@ -34,4 +34,12 @@ export class CriarAdquirenteDto {
   @ValidateNested({ each: true })
   @Type(() => TarifaConfigDto)
   tabelaTarifas?: TarifaConfigDto[];
+
+  /** Item 4 — tarifa PIX. Ausente = ISENTO. */
+  @ApiPropertyOptional({ type: TarifaPixDto })
+  @IsOptional()
+  @IsObject({ message: "A tarifa PIX deve ser um objeto." })
+  @ValidateNested()
+  @Type(() => TarifaPixDto)
+  pix?: TarifaPixDto;
 }

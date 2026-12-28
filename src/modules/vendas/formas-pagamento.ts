@@ -1,3 +1,4 @@
+import { PARCELAS_MAXIMO_CREDITO } from "../adquirentes/adquirentes.constants.js";
 import type { ModalidadePagamento } from "./vendas.constants.js";
 
 /**
@@ -24,8 +25,8 @@ export const MENSAGEM_FORMA_RECEBIMENTO_INVALIDA = `Forma de pagamento inválida
 /** Limite de parcelas do FIADO (saldo a receber da cliente). */
 export const LIMITE_PARCELAS_FIADO = 12;
 
-/** Teto absoluto do crédito; o limite real é o da tabela de tarifas da adquirente escolhida. */
-export const LIMITE_PARCELAS_CREDITO = 24;
+/** Teto absoluto do crédito (Item 4: 1x a 12x); o limite real é o da tabela de tarifas da adquirente escolhida. */
+export const LIMITE_PARCELAS_CREDITO = PARCELAS_MAXIMO_CREDITO;
 
 /**
  * Valor gravado em `Venda.formaPagamento` quando a venda não tem nenhuma linha de pagamento — só acontece numa venda de
@@ -39,6 +40,16 @@ export interface RegraFormaPagamento {
   rotulo: string;
   /** Exige uma adquirente ativa com tarifa configurada para a modalidade. */
   exigeAdquirente: boolean;
+  /**
+   * Item 4 — aceita a identificação da adquirente (cartões: obrigatória; PIX: a adquirente que recebeu o PIX, com a
+   * tarifa PIX dela). Dinheiro e FIADO: nunca.
+   */
+  aceitaAdquirente: boolean;
+  /**
+   * Item 4 — a forma usa a bandeira do cartão (débito e crédito): os clientes do Backend devem pedi-la. Sem bandeira, só
+   * a tarifa PADRÃO da modalidade/parcelas pode ser aplicada (compatibilidade com clientes anteriores ao Item 4).
+   */
+  usaBandeira: boolean;
   /** Máximo de parcelas aceito; `null` = definido pela tabela de tarifas da adquirente (teto `LIMITE_PARCELAS_CREDITO`). */
   parcelasMax: number | null;
   /** Aceita troco (valor recebido acima do valor da linha, calculado e devolvido no PDV). */
@@ -54,12 +65,34 @@ interface RegraInterna extends RegraFormaPagamento {
 }
 
 const REGRAS: Readonly<Record<FormaPagamento, RegraInterna>> = {
-  DINHEIRO: { codigo: "DINHEIRO", rotulo: "Dinheiro", exigeAdquirente: false, parcelasMax: 1, troco: true, gaveta: true, modalidade: "dinheiro" },
-  PIX: { codigo: "PIX", rotulo: "PIX", exigeAdquirente: false, parcelasMax: 1, troco: false, gaveta: false, modalidade: "pix" },
+  DINHEIRO: {
+    codigo: "DINHEIRO",
+    rotulo: "Dinheiro",
+    exigeAdquirente: false,
+    aceitaAdquirente: false,
+    usaBandeira: false,
+    parcelasMax: 1,
+    troco: true,
+    gaveta: true,
+    modalidade: "dinheiro",
+  },
+  PIX: {
+    codigo: "PIX",
+    rotulo: "PIX",
+    exigeAdquirente: false,
+    aceitaAdquirente: true,
+    usaBandeira: false,
+    parcelasMax: 1,
+    troco: false,
+    gaveta: false,
+    modalidade: "pix",
+  },
   CARTAO_DE_DEBITO: {
     codigo: "CARTAO_DE_DEBITO",
     rotulo: "Cartão de débito",
     exigeAdquirente: true,
+    aceitaAdquirente: true,
+    usaBandeira: true,
     parcelasMax: 1,
     troco: false,
     gaveta: false,
@@ -69,6 +102,8 @@ const REGRAS: Readonly<Record<FormaPagamento, RegraInterna>> = {
     codigo: "CARTAO_DE_CREDITO",
     rotulo: "Cartão de crédito",
     exigeAdquirente: true,
+    aceitaAdquirente: true,
+    usaBandeira: true,
     parcelasMax: null,
     troco: false,
     gaveta: false,
@@ -78,6 +113,8 @@ const REGRAS: Readonly<Record<FormaPagamento, RegraInterna>> = {
     codigo: "FIADO",
     rotulo: "Fiado",
     exigeAdquirente: false,
+    aceitaAdquirente: false,
+    usaBandeira: false,
     parcelasMax: LIMITE_PARCELAS_FIADO,
     troco: false,
     gaveta: false,
@@ -92,8 +129,8 @@ export function listarFormasPagamento(): RegraFormaPagamento[] {
 
 /** Regra pública de uma forma (cópia — nunca o objeto interno). */
 export function regraDaForma(codigo: FormaPagamento): RegraFormaPagamento {
-  const { rotulo, exigeAdquirente, parcelasMax, troco, gaveta } = REGRAS[codigo];
-  return { codigo, rotulo, exigeAdquirente, parcelasMax, troco, gaveta };
+  const { rotulo, exigeAdquirente, aceitaAdquirente, usaBandeira, parcelasMax, troco, gaveta } = REGRAS[codigo];
+  return { codigo, rotulo, exigeAdquirente, aceitaAdquirente, usaBandeira, parcelasMax, troco, gaveta };
 }
 
 /** Modalidade técnica gravada em `PagamentoVenda.modalidade` para uma forma recebida (nunca FIADO). */

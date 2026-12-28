@@ -20,6 +20,7 @@ import { PdvAuthService } from "../pdv-auth/pdv-auth.service.js";
 import { ProdutosService } from "../produtos/produtos.service.js";
 import { VendedoresService } from "../vendedores/vendedores.service.js";
 import type { AdquirentePdv } from "./pdv-pagamentos.types.js";
+import { BANDEIRAS } from "../adquirentes/adquirentes.constants.js";
 
 /**
  * Fase 59 — `GET /pdv/pagamentos/formas` e `GET /pdv/pagamentos/adquirentes`,
@@ -171,12 +172,31 @@ describe("HTTP — PDV Pagamentos (integração — servidor real)", () => {
       const { status, corpo } = await get("/pdv/pagamentos/formas", vendedor);
       expect(status).toBe(200);
       expect(Object.keys(corpo)).toEqual(["data"]);
+      // Item 4 — `aceitaAdquirente` (PIX também identifica a adquirente) e `usaBandeira` (cartões).
       expect(corpo["data"]).toEqual([
-        { codigo: "DINHEIRO", rotulo: "Dinheiro", exigeAdquirente: false, parcelasMax: 1, troco: true, gaveta: true },
-        { codigo: "PIX", rotulo: "PIX", exigeAdquirente: false, parcelasMax: 1, troco: false, gaveta: false },
-        { codigo: "CARTAO_DE_DEBITO", rotulo: "Cartão de débito", exigeAdquirente: true, parcelasMax: 1, troco: false, gaveta: false },
-        { codigo: "CARTAO_DE_CREDITO", rotulo: "Cartão de crédito", exigeAdquirente: true, parcelasMax: null, troco: false, gaveta: false },
-        { codigo: "FIADO", rotulo: "Fiado", exigeAdquirente: false, parcelasMax: 12, troco: false, gaveta: false },
+        { codigo: "DINHEIRO", rotulo: "Dinheiro", exigeAdquirente: false, aceitaAdquirente: false, usaBandeira: false, parcelasMax: 1, troco: true, gaveta: true },
+        { codigo: "PIX", rotulo: "PIX", exigeAdquirente: false, aceitaAdquirente: true, usaBandeira: false, parcelasMax: 1, troco: false, gaveta: false },
+        {
+          codigo: "CARTAO_DE_DEBITO",
+          rotulo: "Cartão de débito",
+          exigeAdquirente: true,
+          aceitaAdquirente: true,
+          usaBandeira: true,
+          parcelasMax: 1,
+          troco: false,
+          gaveta: false,
+        },
+        {
+          codigo: "CARTAO_DE_CREDITO",
+          rotulo: "Cartão de crédito",
+          exigeAdquirente: true,
+          aceitaAdquirente: true,
+          usaBandeira: true,
+          parcelasMax: null,
+          troco: false,
+          gaveta: false,
+        },
+        { codigo: "FIADO", rotulo: "Fiado", exigeAdquirente: false, aceitaAdquirente: false, usaBandeira: false, parcelasMax: 12, troco: false, gaveta: false },
       ]);
       // A antiga lista editável das Configurações não influencia mais a resposta.
       const colecao = connection.collection<Configuracao & { formasPagamento?: string[] }>("configuracoes");
@@ -191,7 +211,8 @@ describe("HTTP — PDV Pagamentos (integração — servidor real)", () => {
   });
 
   describe("GET /pdv/pagamentos/adquirentes", () => {
-    it("só adquirentes ativas, não excluídas e com tarifa; formato do PDV; ordem por nome; sem campos administrativos", async () => {
+    it("Item 4 — todas as ativas não excluídas (PIX em todas); bandeiras por combinação; NENHUM percentual; ordem por nome; sem campos administrativos", async () => {
+      const todas = [...BANDEIRAS];
       const base = `Adq PDV ${sufixo()}`;
       const completa = await criarAdquirente(
         `${base} B Completa`,
@@ -202,7 +223,11 @@ describe("HTTP — PDV Pagamentos (integração — servidor real)", () => {
         ],
         { observacao: "Anotação interna do Backoffice — não deve aparecer no PDV" },
       );
-      const soCredito = await criarAdquirente(`${base} A SoCredito`, [{ modalidade: "credito", parcelas: 3, percentual: 3.3 }]);
+      // Só tarifas ESPECÍFICAS: só essas bandeiras aparecem.
+      const soCredito = await criarAdquirente(`${base} A SoCredito`, [
+        { modalidade: "credito", parcelas: 3, percentual: 3.3, bandeira: "ELO" } as never,
+        { modalidade: "credito", parcelas: 3, percentual: 3.1, bandeira: "VISA" } as never,
+      ]);
       const inativa = await criarAdquirente(`${base} C Inativa`, [{ modalidade: "debito", parcelas: 1, percentual: 1 }], { ativo: false });
       const semTarifa = await criarAdquirente(`${base} D SemTarifa`, []);
       const excluida = await criarAdquirente(`${base} E Excluida`, [{ modalidade: "debito", parcelas: 1, percentual: 1 }]);
@@ -213,24 +238,45 @@ describe("HTTP — PDV Pagamentos (integração — servidor real)", () => {
       expect(Object.keys(corpo)).toEqual(["data"]);
       const doTeste = (corpo["data"] as AdquirentePdv[]).filter((adquirente) => adquirente.nome.startsWith(base));
 
-      expect(doTeste.map((adquirente) => adquirente.id)).toEqual([soCredito, completa]); // ordem por nome; inativa, sem tarifa e excluída fora
+      // ordem por nome; inativa e excluída fora; sem tarifa de cartão continua (recebe PIX)
+      expect(doTeste.map((adquirente) => adquirente.id)).toEqual([soCredito, completa, semTarifa]);
       expect(doTeste).toEqual([
-        { id: soCredito, nome: `${base} A SoCredito`, modalidades: { debito: null, credito: { opcoes: [{ parcelas: 3, tarifaPercentual: 3.3 }] } } },
+        {
+          id: soCredito,
+          nome: `${base} A SoCredito`,
+          modalidades: { debito: null, credito: { opcoes: [{ parcelas: 3, bandeiras: ["VISA", "ELO"] }] }, pix: { disponivel: true } },
+        },
         {
           id: completa,
           nome: `${base} B Completa`,
           modalidades: {
-            debito: { tarifaPercentual: 1.2 },
+            debito: { bandeiras: todas },
             credito: {
               opcoes: [
-                { parcelas: 1, tarifaPercentual: 2.9 },
-                { parcelas: 6, tarifaPercentual: 4.5 },
+                { parcelas: 1, bandeiras: todas },
+                { parcelas: 6, bandeiras: todas },
               ],
             },
+            pix: { disponivel: true },
           },
         },
+        { id: semTarifa, nome: `${base} D SemTarifa`, modalidades: { debito: null, credito: null, pix: { disponivel: true } } },
       ]);
-      for (const ausente of ["observacao", "Anotação interna", "nomeNormalizado", "excluidoEm", "criadoEm", "atualizadoEm", "tabelaTarifas", "\"ativo\"", inativa, semTarifa, excluida]) {
+      for (const ausente of [
+        "observacao",
+        "Anotação interna",
+        "nomeNormalizado",
+        "excluidoEm",
+        "criadoEm",
+        "atualizadoEm",
+        "tabelaTarifas",
+        "\"ativo\"",
+        "percentual",
+        "tarifaPercentual",
+        "versaoTabela",
+        inativa,
+        excluida,
+      ]) {
         expect(texto).not.toContain(ausente);
       }
     });
@@ -258,7 +304,7 @@ describe("HTTP — PDV Pagamentos (integração — servidor real)", () => {
     }
   });
 
-  it("integridade: uma venda montada SÓ com o que as consultas devolvem (forma + adquirente + parcelas) é aceita, com a tarifa listada", async () => {
+  it("integridade: uma venda montada SÓ com o que as consultas devolvem (forma + adquirente + bandeira + parcelas) é aceita, com a tarifa configurada", async () => {
     const caixasService = app.get(CaixasService);
     const atual = await caixasService.obterAtual();
     // Fase 22.8.9.12 — o fechamento confere o dinheiro físico (`dinheiroEsperado`), não o saldo de todas as formas.
@@ -270,7 +316,7 @@ describe("HTTP — PDV Pagamentos (integração — servidor real)", () => {
     const formas = (await get("/pdv/pagamentos/formas", vendedor)).corpo["data"] as { codigo: string; exigeAdquirente: boolean }[];
     const adquirente = (await adquirentesDoPdv(vendedor)).find((item) => item.nome === nome);
     const opcao = adquirente?.modalidades.credito?.opcoes[0];
-    expect(opcao).toEqual({ parcelas: 3, tarifaPercentual: 3.7 });
+    expect(opcao).toEqual({ parcelas: 3, bandeiras: ["VISA", "MASTERCARD", "ELO", "HIPERCARD", "AMERICAN_EXPRESS"] });
     const forma = formas.find((item) => item.codigo === "CARTAO_DE_CREDITO")?.codigo;
     expect(forma).toBe("CARTAO_DE_CREDITO");
 
@@ -289,16 +335,196 @@ describe("HTTP — PDV Pagamentos (integração — servidor real)", () => {
       body: JSON.stringify({
         idempotencyKey: randomUUID(),
         itens: [{ produtoId: produto.id, varianteId: String(variante._id), tamanhoId, quantidade: 1 }],
-        pagamentos: [{ forma, adquirenteId: adquirente?.id, parcelas: opcao?.parcelas, valor: 300 }],
+        pagamentos: [{ forma, adquirenteId: adquirente?.id, bandeira: opcao?.bandeiras[2], parcelas: opcao?.parcelas, valor: 300 }],
       }),
     });
     expect(venda.status).toBe(201);
-    const corpo = (await venda.json()) as { data: { id: string; pagamentos: { forma: string; tarifaAplicada: { percentual: number } | null }[] } };
+    const corpo = (await venda.json()) as {
+      data: { id: string; pagamentos: { forma: string; tarifaAplicada: Record<string, unknown> | null }[] };
+    };
     vendasCriadas.push(corpo.data.id);
     expect(corpo.data.pagamentos[0]?.forma).toBe("CARTAO_DE_CREDITO");
-    expect(corpo.data.pagamentos[0]?.tarifaAplicada?.percentual).toBe(opcao?.tarifaPercentual ?? -1);
+    // Item 4 — a resposta do PDV traz a bandeira e a cobrança, nunca o percentual nem a origem da configuração…
+    expect(corpo.data.pagamentos[0]?.tarifaAplicada).toMatchObject({ bandeira: "ELO", acrescimo: 0, valorCobrado: 300, responsavel: "LOJA" });
+    expect(corpo.data.pagamentos[0]?.tarifaAplicada).not.toHaveProperty("percentual");
+    expect(corpo.data.pagamentos[0]?.tarifaAplicada).not.toHaveProperty("origemConfiguracao");
+    // …que ficam no snapshot gravado.
+    const gravada = await connection.collection("vendas").findOne({ _id: new Types.ObjectId(corpo.data.id) });
+    expect(gravada?.pagamentos?.[0]?.tarifaAplicada).toMatchObject({ percentual: 3.7, bandeira: "ELO", origemConfiguracao: "PADRAO" });
 
     // Fase 22.8.9.12 — venda no crédito não põe dinheiro na gaveta: abertura 0 → dinheiro esperado 0.
     await caixasService.fechar(caixaId, { valorInformado: 0 });
+  });
+
+  describe("Item 4 — POST /pdv/pagamentos/previa e confirmação do acréscimo na venda", () => {
+    async function previa(token: string, corpo: Record<string, unknown>) {
+      const resposta = await fetch(`${baseUrl}/api/v1/pdv/pagamentos/previa`, { method: "POST", headers: jsonHeaders(token), body: JSON.stringify(corpo) });
+      const texto = await resposta.text();
+      return { status: resposta.status, texto, corpo: JSON.parse(texto) as { data?: Record<string, unknown>; errors?: { field: string; message: string }[] } };
+    }
+
+    it("crédito 6x (gross-up) × 3x (loja absorve) × PIX fixo × sem configuração/bandeira inválida — sem expor percentual nem tarifa", async () => {
+      const id = await criarAdquirente(`Adq Previa ${sufixo()}`, [
+        { modalidade: "credito", parcelas: 3, percentual: 3 },
+        { modalidade: "credito", parcelas: 6, percentual: 5 },
+      ]);
+      await fetch(`${baseUrl}/api/v1/adquirentes/${id}`, { method: "PATCH", headers: jsonHeaders(adminAccessToken), body: JSON.stringify({ pix: { tipo: "FIXO", valorFixo: 0.5 } }) });
+      const vendedor = await criarELogarVendedor();
+
+      const seis = await previa(vendedor, { forma: "CARTAO_DE_CREDITO", valor: 100, adquirenteId: id, parcelas: 6, bandeira: "VISA" });
+      expect(seis.status).toBe(200);
+      expect(seis.corpo.data).toEqual({
+        forma: "CARTAO_DE_CREDITO",
+        adquirenteId: id,
+        bandeira: "VISA",
+        parcelas: 6,
+        valorOriginal: 100,
+        acrescimo: 5.26,
+        valorCobrado: 105.26,
+        repasseAoCliente: true,
+        responsavel: "CLIENTE",
+        origemConfiguracao: "PADRAO",
+      });
+      const tres = await previa(vendedor, { forma: "CARTAO_DE_CREDITO", valor: 100, adquirenteId: id, parcelas: 3, bandeira: "ELO" });
+      expect(tres.corpo.data).toMatchObject({ acrescimo: 0, valorCobrado: 100, repasseAoCliente: false, responsavel: "LOJA" });
+      const pix = await previa(vendedor, { forma: "PIX", valor: 80, adquirenteId: id });
+      expect(pix.corpo.data).toMatchObject({ forma: "PIX", acrescimo: 0, valorCobrado: 80, responsavel: "LOJA", origemConfiguracao: "PIX" });
+      for (const { texto } of [seis, tres, pix]) {
+        for (const proibido of ["percentual", "valorTarifa", "valorLiquido", "valorFixo", "0.5", "versaoTabela"]) expect(texto).not.toContain(proibido);
+      }
+
+      expect((await previa(vendedor, { forma: "CARTAO_DE_CREDITO", valor: 100, adquirenteId: id, parcelas: 5 })).corpo.errors?.[0]?.message).toContain(
+        "Crédito em 5x não está configurado",
+      );
+      expect((await previa(vendedor, { forma: "CARTAO_DE_CREDITO", valor: 100, adquirenteId: id, parcelas: 6, bandeira: "DINERS" })).status).toBe(400);
+      expect((await previa(vendedor, { forma: "CARTAO_DE_CREDITO", valor: 100, adquirenteId: id, parcelas: 13 })).status).toBe(400);
+      expect((await previa(adminAccessToken, { forma: "PIX", valor: 10 })).status).toBe(401);
+    });
+
+    it("venda 6x: sem confirmação ou com total antigo → 409 ACRESCIMO_NAO_CONFIRMADO (nada gravado); com o total da prévia → 201 com o snapshot completo", async () => {
+      const caixasService = app.get(CaixasService);
+      const atual = await caixasService.obterAtual();
+      if (atual) await caixasService.fechar(atual.id, { valorInformado: atual.resumo.dinheiroEsperado });
+      const id = await criarAdquirente(`Adq Repasse ${sufixo()}`, [{ modalidade: "credito", parcelas: 6, percentual: 5 }]);
+      const vendedor = await criarELogarVendedor();
+      const abertura = await fetch(`${baseUrl}/api/v1/pdv/caixa/abertura`, { method: "POST", headers: jsonHeaders(vendedor), body: JSON.stringify({ valorInicial: 0 }) });
+      const caixaId = ((await abertura.json()) as { data: { id: string } }).data.id;
+      caixasCriados.push(caixaId);
+      const produtosService = app.get(ProdutosService);
+      const produto = await produtosService.criar({ nome: `Produto Repasse ${sufixo()}`, categoria: "Vestidos", precoVenda: 100, ehNovidade: false });
+      produtosCriados.push(produto.id);
+      const variante = await produtosService.adicionarVariante(produto.id, { cor: "Azul" });
+      const { tamanhoId } = await produtosService.ajustarQuantidadeTamanho(produto.id, String(variante._id), { tamanho: "M", delta: 3, exigirExistente: false });
+      const itens = [{ produtoId: produto.id, varianteId: String(variante._id), tamanhoId, quantidade: 1 }];
+      const vender = async (pagamento: Record<string, unknown>) => {
+        const resposta = await fetch(`${baseUrl}/api/v1/pdv/vendas`, {
+          method: "POST",
+          headers: jsonHeaders(vendedor),
+          body: JSON.stringify({ idempotencyKey: randomUUID(), itens, pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: id, parcelas: 6, valor: 100, ...pagamento }] }),
+        });
+        return { status: resposta.status, corpo: (await resposta.json()) as { code?: string; detalhes?: Record<string, unknown>; data?: { id: string; pagamentos: Record<string, unknown>[] } } };
+      };
+      const vendasAntes = await connection.collection("vendas").countDocuments();
+
+      const semConfirmar = await vender({});
+      expect(semConfirmar.status).toBe(409);
+      expect(semConfirmar.corpo.code).toBe("ACRESCIMO_NAO_CONFIRMADO");
+      expect(semConfirmar.corpo.detalhes).toMatchObject({ valorOriginal: 100, acrescimo: 5.26, valorCobrado: 105.26, valorCobradoConfirmado: null });
+      expect((await vender({ valorCobradoConfirmado: 105 })).status).toBe(409);
+
+      // A tabela muda entre a prévia e a confirmação: o total antigo deixa de valer; o novo vem nos `detalhes`.
+      const total = ((await previa(vendedor, { forma: "CARTAO_DE_CREDITO", valor: 100, adquirenteId: id, parcelas: 6 })).corpo.data as { valorCobrado: number }).valorCobrado;
+      await fetch(`${baseUrl}/api/v1/adquirentes/${id}`, {
+        method: "PATCH",
+        headers: jsonHeaders(adminAccessToken),
+        body: JSON.stringify({ tabelaTarifas: [{ modalidade: "credito", parcelas: 6, percentual: 6 }] }),
+      });
+      const desatualizada = await vender({ valorCobradoConfirmado: total });
+      expect(desatualizada.status).toBe(409);
+      expect(desatualizada.corpo.detalhes).toMatchObject({ valorCobrado: 106.38 });
+      expect(await connection.collection("vendas").countDocuments()).toBe(vendasAntes);
+
+      const ok = await vender({ valorCobradoConfirmado: 106.38 });
+      expect(ok.status).toBe(201);
+      vendasCriadas.push(ok.corpo.data!.id);
+      expect(ok.corpo.data!.pagamentos[0]).toMatchObject({ valor: 100, parcelas: 6 });
+      // Item 4 — a resposta do PDV traz só o que a venda mostra à cliente (sem percentual, tarifa, líquido nem versão)…
+      expect(ok.corpo.data!.pagamentos[0]!["tarifaAplicada"]).toEqual({
+        modalidade: "credito",
+        adquirenteId: id,
+        adquirenteNome: expect.any(String),
+        bandeira: null,
+        parcelas: 6,
+        valorOriginal: 100,
+        acrescimo: 6.38,
+        valorCobrado: 106.38,
+        responsavel: "CLIENTE",
+      });
+      // …e o snapshot COMPLETO e imutável fica gravado.
+      const gravada = await connection.collection("vendas").findOne({ _id: new Types.ObjectId(ok.corpo.data!.id) });
+      expect(gravada?.pagamentos?.[0]?.tarifaAplicada).toMatchObject({
+        modalidade: "credito",
+        bandeira: null,
+        origemConfiguracao: "PADRAO",
+        tipoTarifa: "PERCENTUAL",
+        percentual: 6,
+        valorOriginal: 100,
+        acrescimo: 6.38,
+        valorCobrado: 106.38,
+        valorBruto: 106.38,
+        valorTarifa: 6.38,
+        valorLiquido: 100,
+        responsavel: "CLIENTE",
+        versaoTabela: 2,
+      });
+
+      // Backoffice: a prévia do ADMIN traz o cálculo COMPLETO (percentual, tarifa, líquido); o PDV não tem acesso a ela.
+      const previaAdmin = await fetch(`${baseUrl}/api/v1/vendas/pagamentos/previa`, {
+        method: "POST",
+        headers: jsonHeaders(adminAccessToken),
+        body: JSON.stringify({ forma: "CARTAO_DE_CREDITO", valor: 100, adquirenteId: id, parcelas: 6 }),
+      });
+      expect(previaAdmin.status).toBe(200);
+      expect(((await previaAdmin.json()) as { data: Record<string, unknown> }).data).toMatchObject({
+        valorOriginal: 100,
+        acrescimo: 6.38,
+        valorCobrado: 106.38,
+        responsavel: "CLIENTE",
+        tarifa: { percentual: 6, valorTarifa: 6.38, valorLiquido: 100, versaoTabela: 2 },
+      });
+      const previaPeloPdv = await fetch(`${baseUrl}/api/v1/vendas/pagamentos/previa`, {
+        method: "POST",
+        headers: jsonHeaders(vendedor),
+        body: JSON.stringify({ forma: "PIX", valor: 10 }),
+      });
+      expect(previaPeloPdv.status).toBe(401);
+
+      // Relatório de tarifas (ADMIN): o pagamento aparece com acréscimo e tarifa repassada ao cliente.
+      const hoje = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
+      const relatorio = await fetch(`${baseUrl}/api/v1/relatorios/tarifas?de=${hoje}&ate=${hoje}`, { headers: jsonHeaders(adminAccessToken) });
+      expect(relatorio.status).toBe(200);
+      const dados = ((await relatorio.json()) as { data: { resumo: Record<string, number>; porAdquirente: { chave: string; tarifasRepassadas: number; acrescimos: number }[] } }).data;
+      const daAdquirente = dados.porAdquirente.find((linha) => linha.chave === id);
+      expect(daAdquirente).toMatchObject({ acrescimos: 6.38, tarifasRepassadas: 6.38 });
+      expect(dados.resumo["tarifasRepassadas"]).toBeGreaterThanOrEqual(6.38);
+      expect((await fetch(`${baseUrl}/api/v1/relatorios/tarifas`, { headers: jsonHeaders(vendedor) })).status).toBe(401);
+
+      // Item 4 — cancelamento integral pelo Backoffice: acréscimo devolvido e tarifa não recuperada; a venda cancelada
+      // CONTINUA no relatório (a tarifa original não some).
+      const cancelamento = await fetch(`${baseUrl}/api/v1/vendas/${ok.corpo.data!.id}/cancelamento`, {
+        method: "POST",
+        headers: jsonHeaders(adminAccessToken),
+        body: JSON.stringify({ tipo: "integral", motivo: "Desistência", idempotencyKey: randomUUID() }),
+      });
+      expect(cancelamento.status).toBe(201);
+      const cancelada = ((await cancelamento.json()) as { data: { status: string; cancelamentos: { estornos: Record<string, unknown>[] }[] } }).data;
+      expect(cancelada.status).toBe("cancelada");
+      expect(cancelada.cancelamentos[0]?.estornos[0]).toMatchObject({ forma: "CARTAO_DE_CREDITO", valorOriginalDevolvido: 100, acrescimoDevolvido: 6.38, tarifaNaoRecuperada: 6.38, tarifaRecuperada: 0 });
+      const depois = await fetch(`${baseUrl}/api/v1/relatorios/tarifas?de=${hoje}&ate=${hoje}`, { headers: jsonHeaders(adminAccessToken) });
+      const linhaDepois = ((await depois.json()) as { data: { porAdquirente: Record<string, unknown>[] } }).data.porAdquirente.find((linha) => linha["chave"] === id);
+      expect(linhaDepois).toMatchObject({ tarifas: 6.38, acrescimos: 6.38, valorOriginalDevolvido: 100, acrescimosDevolvidos: 6.38, acrescimosRetidos: 0, tarifasNaoRecuperadas: 6.38 });
+
+      await caixasService.fechar(caixaId, { valorInformado: 0 });
+    });
   });
 });

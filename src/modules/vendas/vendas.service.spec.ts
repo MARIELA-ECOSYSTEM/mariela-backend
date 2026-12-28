@@ -1,7 +1,9 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, setSystemTime, spyOn } from "bun:test";
+import { saldoDaParcela } from "./parcelas-fiado.js";
 import { JwtModule } from "@nestjs/jwt";
 import { getConnectionToken } from "@nestjs/mongoose";
 import { Test, type TestingModule } from "@nestjs/testing";
+import { randomUUID } from "node:crypto";
 import { Error as MongooseErrors, Types, type Connection } from "mongoose";
 import { mongooseModuloDeTeste } from "../../test-utils/mongo-teste.util.js";
 import { erroDe, executarComConflitosDeVersao } from "../../test-utils/conflito-versao.util.js";
@@ -1226,24 +1228,24 @@ describe("VendasService (integração — MongoDB real)", () => {
         await fecharConferindoSaldo(caixa.id, 1000);
       });
 
-      it("pix com adquirenteId é rejeitado", async () => {
+      it("Item 4 — pix com adquirenteId é ACEITO e registra a tarifa PIX dela (isenta por padrão); bandeira no PIX é recusada", async () => {
         const adquirente = await criarAdquirente();
         const produto = await criarProdutoComEstoque(100, 5);
         const vendedor = await criarVendedor();
         const caixa = await abrirCaixa();
+        const base = {
+          vendedorId: vendedor.id,
+          caixaId: caixa.id,
+          itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
+        };
 
-        await expect(
-          service.criar(
-            {
-              vendedorId: vendedor.id,
-              caixaId: caixa.id,
-              itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-              pagamentos: [{ forma: "PIX", adquirenteId: adquirente.id, valor: 100 }],
-            },
-            null,
-          ),
-        ).rejects.toThrow(ApiException);
-        await fecharConferindoSaldo(caixa.id, 1000);
+        await expect(service.criar({ ...base, pagamentos: [{ forma: "PIX", adquirenteId: adquirente.id, bandeira: "VISA", valor: 100 }] }, null)).rejects.toThrow(
+          ApiException,
+        );
+        const venda = await service.criar({ ...base, pagamentos: [{ forma: "PIX", adquirenteId: adquirente.id, valor: 100 }] }, null);
+        expect(venda.pagamentos[0]?.adquirenteId).toBe(adquirente.id);
+        expect(venda.pagamentos[0]?.tarifaAplicada).toMatchObject({ modalidade: "pix", tipoTarifa: "ISENTO", valorTarifa: 0, valorLiquido: 100, responsavel: "LOJA" });
+        await fecharConferindoSaldo(caixa.id, 1100);
       });
     });
 
@@ -1404,15 +1406,18 @@ describe("VendasService (integração — MongoDB real)", () => {
             vendedorId: vendedor.id,
             caixaId: caixa.id,
             itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-            pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 6, valor: 300 }],
+            // Item 4 — acima de 3x o cliente paga o acréscimo (gross-up de 6,99% sobre 300 = 322,55), confirmado.
+            pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 6, valor: 300, valorCobradoConfirmado: 322.55 }],
           },
           null,
         );
         expect(venda.pagamentos[0]?.parcelas).toBe(6);
+        expect(venda.pagamentos[0]?.valor).toBe(300);
+        expect(venda.pagamentos[0]?.tarifaAplicada).toMatchObject({ valorOriginal: 300, acrescimo: 22.55, valorCobrado: 322.55, responsavel: "CLIENTE" });
         await fecharConferindoSaldo(caixa.id, 1300);
       });
 
-      it("crédito 5x é rejeitado se NÃO configurado (mesmo dentro do intervalo 1–24 — a configuração é a autoridade)", async () => {
+      it("crédito 5x é rejeitado se NÃO configurado (mesmo dentro do intervalo 1–12 — a configuração é a autoridade)", async () => {
         const adquirente = await criarAdquirente({
           tabelaTarifas: [
             { modalidade: "credito", parcelas: 1, percentual: 3.49 },
@@ -1439,22 +1444,26 @@ describe("VendasService (integração — MongoDB real)", () => {
         await fecharConferindoSaldo(caixa.id, 1000);
       });
 
-      it("crédito 24x válido se configurado", async () => {
-        const adquirente = await criarAdquirente({ tabelaTarifas: [{ modalidade: "credito", parcelas: 24, percentual: 15.99 }] });
+      it("Item 4 — crédito 12x (teto) válido se configurado, com gross-up; 13x é recusado", async () => {
+        const adquirente = await criarAdquirente({ tabelaTarifas: [{ modalidade: "credito", parcelas: 12, percentual: 15.99 }] });
         const produto = await criarProdutoComEstoque(2400, 5);
         const vendedor = await criarVendedor();
         const caixa = await abrirCaixa();
+        const base = {
+          vendedorId: vendedor.id,
+          caixaId: caixa.id,
+          itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
+        };
 
+        await expect(
+          service.criar({ ...base, pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 13, valor: 2400 }] }, null),
+        ).rejects.toThrow(ApiException);
         const venda = await service.criar(
-          {
-            vendedorId: vendedor.id,
-            caixaId: caixa.id,
-            itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-            pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 24, valor: 2400 }],
-          },
+          { ...base, pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 12, valor: 2400, valorCobradoConfirmado: 2856.8 }] },
           null,
         );
-        expect(venda.pagamentos[0]?.parcelas).toBe(24);
+        expect(venda.pagamentos[0]?.parcelas).toBe(12);
+        expect(venda.pagamentos[0]?.tarifaAplicada).toMatchObject({ valorCobrado: 2856.8, valorTarifa: 456.8, valorLiquido: 2400 });
         await fecharConferindoSaldo(caixa.id, 3400);
       });
     });
@@ -1671,7 +1680,7 @@ describe("VendasService (integração — MongoDB real)", () => {
 
     describe("persistência", () => {
       it("modalidade, adquirenteId e parcelas são persistidos e recuperáveis via obterPorId", async () => {
-        const adquirente = await criarAdquirente({ tabelaTarifas: [{ modalidade: "credito", parcelas: 4, percentual: 5.49 }] });
+        const adquirente = await criarAdquirente({ tabelaTarifas: [{ modalidade: "credito", parcelas: 3, percentual: 5.49 }] });
         const produto = await criarProdutoComEstoque(400, 5);
         const vendedor = await criarVendedor();
         const caixa = await abrirCaixa();
@@ -1681,7 +1690,7 @@ describe("VendasService (integração — MongoDB real)", () => {
             vendedorId: vendedor.id,
             caixaId: caixa.id,
             itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-            pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 4, valor: 400 }],
+            pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 3, valor: 400 }],
           },
           null,
         );
@@ -1689,7 +1698,7 @@ describe("VendasService (integração — MongoDB real)", () => {
         const recarregada = await service.obterPorId(venda.id);
         expect(recarregada.pagamentos[0]?.modalidade).toBe("credito");
         expect(recarregada.pagamentos[0]?.adquirenteId).toBe(adquirente.id);
-        expect(recarregada.pagamentos[0]?.parcelas).toBe(4);
+        expect(recarregada.pagamentos[0]?.parcelas).toBe(3);
         await fecharConferindoSaldo(caixa.id, 1400);
       });
 
@@ -1768,8 +1777,8 @@ describe("VendasService (integração — MongoDB real)", () => {
       await fecharConferindoSaldo(caixa.id, 1100);
     });
 
-    it("B. crédito 6x: configurado a 5%, R$300 → tarifa R$15, líquido R$285", async () => {
-      const adquirente = await criarAdquirente({ tabelaTarifas: [{ modalidade: "credito", parcelas: 6, percentual: 5 }] });
+    it("B. crédito 3x (loja absorve): configurado a 5%, R$300 → tarifa R$15, líquido R$285", async () => {
+      const adquirente = await criarAdquirente({ tabelaTarifas: [{ modalidade: "credito", parcelas: 3, percentual: 5 }] });
       const produto = await criarProdutoComEstoque(300, 5);
       const vendedor = await criarVendedor();
       const caixa = await abrirCaixa();
@@ -1779,7 +1788,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 6, valor: 300 }],
+          pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 3, valor: 300 }],
         },
         null,
       );
@@ -1806,14 +1815,16 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 12, valor: 1200 }],
+          // Item 4 — 12x: gross-up de 7,99% sobre 1200 = 1304,21 (confirmado pelo operador).
+          pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 12, valor: 1200, valorCobradoConfirmado: 1304.21 }],
         },
         null,
       );
       const tarifa = venda.pagamentos[0]?.tarifaAplicada;
       expect(tarifa?.percentual).toBe(7.99);
       expect(tarifa?.percentual).not.toBe(3.49);
-      expect(tarifa?.valorTarifa).toBe(95.88); // 1200 × 7,99% = 95,88
+      expect(tarifa?.valorTarifa).toBe(104.21); // 1304,21 × 7,99% = 104,21 — sobre o total cobrado, nunca sobre os 1200
+      expect(tarifa?.valorLiquido).toBe(1200);
       await fecharConferindoSaldo(caixa.id, 2200);
     });
 
@@ -1838,7 +1849,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       await fecharConferindoSaldo(caixa.id, 1500);
     });
 
-    it("E. PIX: tarifaAplicada é null", async () => {
+    it("E. PIX sem adquirente: snapshot isento SEM_ADQUIRENTE (sem tarifa, sem adquirente fictícia)", async () => {
       const produto = await criarProdutoComEstoque(100, 5);
       const vendedor = await criarVendedor();
       const caixa = await abrirCaixa();
@@ -1852,7 +1863,8 @@ describe("VendasService (integração — MongoDB real)", () => {
         },
         null,
       );
-      expect(venda.pagamentos[0]?.tarifaAplicada).toBeNull();
+      expect(venda.pagamentos[0]?.tarifaAplicada).toMatchObject({ adquirenteId: null, adquirenteNome: null, modalidade: "pix", origemConfiguracao: "SEM_ADQUIRENTE", tipoTarifa: "ISENTO", valorTarifa: 0, acrescimo: 0 });
+      expect(venda.pagamentos[0]?.tarifaAplicada).toMatchObject({ valorBruto: 100, valorLiquido: 100, valorCobrado: 100 });
       await fecharConferindoSaldo(caixa.id, 1100);
     });
 
@@ -1894,7 +1906,7 @@ describe("VendasService (integração — MongoDB real)", () => {
         },
         null,
       );
-      expect(venda.pagamentos[0]?.tarifaAplicada).toBeNull(); // PIX
+      expect(venda.pagamentos[0]?.tarifaAplicada).toMatchObject({ adquirenteId: null, origemConfiguracao: "SEM_ADQUIRENTE", tipoTarifa: "ISENTO", valorTarifa: 0, acrescimo: 0 }); // PIX
       expect(venda.pagamentos[1]?.tarifaAplicada?.valorBruto).toBe(100); // Débito — base é o PRÓPRIO pagamento (100), não os 300 da venda
       expect(venda.pagamentos[1]?.tarifaAplicada?.valorTarifa).toBe(2);
       expect(venda.pagamentos[2]?.tarifaAplicada?.valorBruto).toBe(100); // Crédito — idem
@@ -1903,7 +1915,7 @@ describe("VendasService (integração — MongoDB real)", () => {
     });
 
     it("H. snapshot histórico: alterar a tabela de tarifas do adquirente NÃO afeta uma venda já criada", async () => {
-      const adquirente = await criarAdquirente({ tabelaTarifas: [{ modalidade: "credito", parcelas: 6, percentual: 5 }] });
+      const adquirente = await criarAdquirente({ tabelaTarifas: [{ modalidade: "credito", parcelas: 3, percentual: 5 }] });
       const produto = await criarProdutoComEstoque(300, 5);
       const vendedor = await criarVendedor();
       const caixa = await abrirCaixa();
@@ -1913,14 +1925,14 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 6, valor: 300 }],
+          pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 3, valor: 300 }],
         },
         null,
       );
       expect(venda.pagamentos[0]?.tarifaAplicada?.percentual).toBe(5);
 
       // Muda a tabela do adquirente DEPOIS da venda já criada.
-      await adquirentesService.atualizar(adquirente.id, { tabelaTarifas: [{ modalidade: "credito", parcelas: 6, percentual: 7 }] });
+      await adquirentesService.atualizar(adquirente.id, { tabelaTarifas: [{ modalidade: "credito", parcelas: 3, percentual: 7 }] });
 
       const vendaRecarregada = await service.obterPorId(venda.id);
       expect(vendaRecarregada.pagamentos[0]?.tarifaAplicada?.percentual).toBe(5); // continua 5%, nunca 7%
@@ -1929,7 +1941,7 @@ describe("VendasService (integração — MongoDB real)", () => {
     });
 
     it("I. valorPago é sempre a soma dos valores BRUTOS — a tarifa nunca reduz o que o cliente pagou", async () => {
-      const adquirente = await criarAdquirente({ tabelaTarifas: [{ modalidade: "credito", parcelas: 6, percentual: 5 }] });
+      const adquirente = await criarAdquirente({ tabelaTarifas: [{ modalidade: "credito", parcelas: 3, percentual: 5 }] });
       const produto = await criarProdutoComEstoque(300, 5);
       const vendedor = await criarVendedor();
       const caixa = await abrirCaixa();
@@ -1939,7 +1951,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 6, valor: 300 }],
+          pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 3, valor: 300 }],
         },
         null,
       );
@@ -1975,7 +1987,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       await fecharConferindoSaldo(caixa.id, 1300);
     });
 
-    it("K. forma sem adquirente (PIX) → tarifaAplicada null", async () => {
+    it("K. PIX sem adquirente → snapshot isento SEM_ADQUIRENTE", async () => {
       const produto = await criarProdutoComEstoque(100, 5);
       const vendedor = await criarVendedor();
       const caixa = await abrirCaixa();
@@ -1989,7 +2001,7 @@ describe("VendasService (integração — MongoDB real)", () => {
         },
         null,
       );
-      expect(venda.pagamentos[0]?.tarifaAplicada).toBeNull();
+      expect(venda.pagamentos[0]?.tarifaAplicada).toMatchObject({ adquirenteId: null, origemConfiguracao: "SEM_ADQUIRENTE", tipoTarifa: "ISENTO", valorTarifa: 0, acrescimo: 0 });
       expect(venda.pagamentos[0]?.modalidade).toBe("pix");
       expect(venda.valorFinal).toBe(100);
       await fecharConferindoSaldo(caixa.id, 1100);
@@ -2183,7 +2195,7 @@ describe("VendasService (integração — MongoDB real)", () => {
     });
 
     it("E. crédito parcelado: 1 movimento com o valor BRUTO — parcelas continuam disponíveis via a Venda, não duplicadas no movimento", async () => {
-      const adquirente = await criarAdquirente({ tabelaTarifas: [{ modalidade: "credito", parcelas: 6, percentual: 5 }] });
+      const adquirente = await criarAdquirente({ tabelaTarifas: [{ modalidade: "credito", parcelas: 3, percentual: 5 }] });
       const produto = await criarProdutoComEstoque(300, 5);
       const vendedor = await criarVendedor();
       const caixa = await abrirCaixa();
@@ -2193,7 +2205,7 @@ describe("VendasService (integração — MongoDB real)", () => {
           vendedorId: vendedor.id,
           caixaId: caixa.id,
           itens: [{ produtoId: produto.produtoId, varianteId: produto.varianteId, tamanhoId: produto.tamanhoId, quantidade: 1 }],
-          pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 6, valor: 300 }],
+          pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 3, valor: 300 }],
         },
         null,
       );
@@ -2201,7 +2213,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       expect(movimentos).toHaveLength(1);
       expect(movimentos[0]?.["valor"]).toBe(300); // bruto, nunca 285 (líquido)
       // parcelas continuam recuperáveis via a Venda (snapshot completo) — o movimento não duplica esse dado.
-      expect(venda.pagamentos[0]?.parcelas).toBe(6);
+      expect(venda.pagamentos[0]?.parcelas).toBe(3);
       expect(movimentos[0]?.["parcelas"]).toBeUndefined();
       await fecharConferindoSaldo(caixa.id, 1300);
     });
@@ -3513,7 +3525,7 @@ describe("VendasService (integração — MongoDB real)", () => {
       const { venda, caixa } = await venderFiado(1000, 500);
       const atualizada = await service.receberPagamento(venda.id, { forma: "PIX", valor: 200 });
       const recebido = atualizada.pagamentos[atualizada.pagamentos.length - 1]!;
-      expect(recebido.tarifaAplicada).toBeNull();
+      expect(recebido.tarifaAplicada).toMatchObject({ adquirenteId: null, origemConfiguracao: "SEM_ADQUIRENTE", tipoTarifa: "ISENTO", valorTarifa: 0, acrescimo: 0 });
       await fecharConferindoSaldo(caixa.id, 1700);
     });
 
@@ -4694,7 +4706,7 @@ describe("VendasService (integração — MongoDB real)", () => {
         const { venda, parcelaId, caixa } = await venderComUmaParcela(300, 100);
         const atualizada = await service.baixarParcela(venda.id, parcelaId, { formaPagamento: "PIX" });
         expect(atualizada.status).toBe("concluida");
-        expect(atualizada.pagamentos[atualizada.pagamentos.length - 1]?.tarifaAplicada).toBeNull();
+        expect(atualizada.pagamentos[atualizada.pagamentos.length - 1]?.tarifaAplicada).toMatchObject({ adquirenteId: null, origemConfiguracao: "SEM_ADQUIRENTE", tipoTarifa: "ISENTO", valorTarifa: 0, acrescimo: 0 });
         await fecharConferindoSaldo(caixa.id, 1300);
       });
 
@@ -4708,18 +4720,18 @@ describe("VendasService (integração — MongoDB real)", () => {
         await fecharConferindoSaldo(caixa.id, 1500);
       });
 
-      it("K. crédito 6x + adquirente: usa a tarifa da configuração 6x", async () => {
+      it("K. crédito 3x + adquirente: usa a tarifa da configuração 3x", async () => {
         const adquirente = await criarAdquirente({
           tabelaTarifas: [
             { modalidade: "credito", parcelas: 1, percentual: 3.49 },
-            { modalidade: "credito", parcelas: 6, percentual: 5 },
+            { modalidade: "credito", parcelas: 3, percentual: 5 },
           ],
         });
         const { venda, parcelaId, caixa } = await venderComUmaParcela(1200, 600); // parcela = 600
         const atualizada = await service.baixarParcela(
           venda.id,
           parcelaId,
-          { formaPagamento: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 6 },
+          { formaPagamento: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 3 },
         );
         const pagamento = atualizada.pagamentos[atualizada.pagamentos.length - 1]!;
         expect(pagamento.tarifaAplicada?.percentual).toBe(5);
@@ -5097,7 +5109,8 @@ describe("VendasService (integração — MongoDB real)", () => {
         expect(retry.status).toBe("cancelada");
 
         const movimentos = await movimentosDaVenda(venda.id);
-        const doCancelamento = movimentos.filter((m) => m["idempotencyKey"] === `${venda.id}:cancelamento:${chave}`);
+        // Item 4 — um movimento por pagamento estornado, com chave derivada por pagamento (`…:cancelamento:<chave>:<pagamentoId>`).
+        const doCancelamento = movimentos.filter((m) => String(m["idempotencyKey"] ?? "").startsWith(`${venda.id}:cancelamento:${chave}:`));
         expect(doCancelamento).toHaveLength(1);
         expect(String(doCancelamento[0]?.["caixaId"])).toBe(caixaA.id);
         expect(movimentos.some((m) => String(m["caixaId"]) === caixaB.id)).toBe(false);
@@ -6509,22 +6522,22 @@ describe("VendasService (integração — MongoDB real)", () => {
       await fecharConferindoSaldo(caixa.id, 1000);
     });
 
-    it("DINHEIRO e PIX: sem adquirente e sempre em 1 parcela", async () => {
+    it("DINHEIRO e PIX: sempre em 1 parcela; dinheiro nunca tem adquirente (Item 4: o PIX pode tê-la)", async () => {
       const adquirente = await criarAdquirente({ tabelaTarifas: [{ modalidade: "debito", parcelas: 1, percentual: 1 }] });
       const produto = await criarProdutoComEstoque(100, 10);
       const vendedor = await criarVendedor();
       const caixa = await abrirCaixa();
       const base = { vendedorId: vendedor.id, caixaId: caixa.id, itens: [item(produto)] };
 
+      expect(await motivoDaRecusa(service.criar({ ...base, pagamentos: [{ forma: "DINHEIRO", adquirenteId: adquirente.id, valor: 100 }] }, null))).toContain(
+        "Adquirente não deve ser informado",
+      );
       for (const forma of ["DINHEIRO", "PIX"]) {
-        expect(await motivoDaRecusa(service.criar({ ...base, pagamentos: [{ forma, adquirenteId: adquirente.id, valor: 100 }] }, null))).toContain(
-          "Adquirente não deve ser informado",
-        );
         expect(await motivoDaRecusa(service.criar({ ...base, pagamentos: [{ forma, parcelas: 2, valor: 100 }] }, null))).toContain("deve ser em 1 parcela");
       }
       const venda = await service.criar({ ...base, pagamentos: [{ forma: "PIX", valor: 100 }] }, null);
       expect(venda.pagamentos[0]?.adquirenteId).toBeNull();
-      expect(venda.pagamentos[0]?.tarifaAplicada).toBeNull();
+      expect(venda.pagamentos[0]?.tarifaAplicada).toMatchObject({ adquirenteId: null, adquirenteNome: null, modalidade: "pix", origemConfiguracao: "SEM_ADQUIRENTE", tipoTarifa: "ISENTO", valorTarifa: 0, acrescimo: 0 });
       await fecharConferindoSaldo(caixa.id, 1100);
     });
 
@@ -8209,5 +8222,412 @@ describe("VendasService (integração — MongoDB real)", () => {
       if (!e) return "(sem erro)";
       return [e.message, ...((e as ApiException).errors ?? []).map((x) => x.message)].join(" | ");
     }
+  });
+
+  describe("Item 4 — tarifas por bandeira, PIX e repasse ao cliente (crédito acima de 3x)", () => {
+    const linha = (produto: { produtoId: string; varianteId: string; tamanhoId: string }, quantidade = 1) => ({
+      produtoId: produto.produtoId,
+      varianteId: produto.varianteId,
+      tamanhoId: produto.tamanhoId,
+      quantidade,
+    });
+    async function erroDaPromessa(p: Promise<unknown>): Promise<ApiException> {
+      const e = await p.then(() => null, (erro: unknown) => erro);
+      expect(e).toBeInstanceOf(ApiException);
+      return e as ApiException;
+    }
+
+    it("bandeira: tarifa específica tem prioridade sobre a padrão; bandeira sem específica usa a padrão; sem padrão nem específica → recusa", async () => {
+      const adquirente = await criarAdquirente({
+        tabelaTarifas: [
+          { modalidade: "credito", parcelas: 2, percentual: 4 },
+          { modalidade: "credito", bandeira: "ELO", parcelas: 2, percentual: 4.5 },
+          { modalidade: "debito", bandeira: "AMERICAN_EXPRESS", parcelas: 1, percentual: 3 },
+        ],
+      });
+      const produto = await criarProdutoComEstoque(200, 10);
+      const vendedor = await criarVendedor();
+      const caixa = await abrirCaixa();
+      const vender = (pagamento: Record<string, unknown>) =>
+        service.criar({ vendedorId: vendedor.id, caixaId: caixa.id, itens: [linha(produto)], pagamentos: [{ forma: "CARTAO_DE_CREDITO", valor: 200, ...pagamento } as never] }, null);
+
+      const elo = await vender({ adquirenteId: adquirente.id, parcelas: 2, bandeira: "ELO" });
+      expect(elo.pagamentos[0]?.tarifaAplicada).toMatchObject({ bandeira: "ELO", origemConfiguracao: "ESPECIFICA", percentual: 4.5, valorTarifa: 9, responsavel: "LOJA" });
+      const visa = await vender({ adquirenteId: adquirente.id, parcelas: 2, bandeira: "VISA" });
+      expect(visa.pagamentos[0]?.tarifaAplicada).toMatchObject({ bandeira: "VISA", origemConfiguracao: "PADRAO", percentual: 4, valorTarifa: 8 });
+      const semBandeira = await vender({ adquirenteId: adquirente.id, parcelas: 2 });
+      expect(semBandeira.pagamentos[0]?.tarifaAplicada).toMatchObject({ bandeira: null, origemConfiguracao: "PADRAO" });
+
+      const debitoVisa = await erroDaPromessa(
+        service.criar(
+          { vendedorId: vendedor.id, caixaId: caixa.id, itens: [linha(produto)], pagamentos: [{ forma: "CARTAO_DE_DEBITO", adquirenteId: adquirente.id, bandeira: "VISA", valor: 200 }] },
+          null,
+        ),
+      );
+      expect(debitoVisa.errors[0]?.message).toBe("Pagamento no débito não está configurado para esta adquirente.");
+      const amex = await service.criar(
+        { vendedorId: vendedor.id, caixaId: caixa.id, itens: [linha(produto)], pagamentos: [{ forma: "CARTAO_DE_DEBITO", adquirenteId: adquirente.id, bandeira: "AMERICAN_EXPRESS", valor: 200 }] },
+        null,
+      );
+      expect(amex.pagamentos[0]?.tarifaAplicada).toMatchObject({ modalidade: "debito", bandeira: "AMERICAN_EXPRESS", valorTarifa: 6 });
+      await fecharConferindoSaldo(caixa.id, 1800);
+    });
+
+    it("PIX com adquirente: isento, percentual e fixo (uma vez, sem multiplicar), tudo registrado no snapshot; PIX sem adquirente continua sem tarifa", async () => {
+      const isenta = await criarAdquirente();
+      const percentual = await criarAdquirente({ pix: { tipo: "PERCENTUAL", percentual: 0.99 } });
+      const fixa = await criarAdquirente({ pix: { tipo: "FIXO", valorFixo: 0.5 } });
+      const produto = await criarProdutoComEstoque(150, 10);
+      const vendedor = await criarVendedor();
+      const caixa = await abrirCaixa();
+      const venderPix = (adquirenteId?: string) =>
+        service.criar(
+          { vendedorId: vendedor.id, caixaId: caixa.id, itens: [linha(produto)], pagamentos: [{ forma: "PIX", valor: 150, ...(adquirenteId ? { adquirenteId } : {}) }] },
+          null,
+        );
+
+      expect((await venderPix(isenta.id)).pagamentos[0]?.tarifaAplicada).toMatchObject({ tipoTarifa: "ISENTO", valorTarifa: 0, valorLiquido: 150 });
+      expect((await venderPix(percentual.id)).pagamentos[0]?.tarifaAplicada).toMatchObject({ tipoTarifa: "PERCENTUAL", percentual: 0.99, valorTarifa: 1.49, valorLiquido: 148.51 });
+      expect((await venderPix(fixa.id)).pagamentos[0]?.tarifaAplicada).toMatchObject({ tipoTarifa: "FIXO", valorFixo: 0.5, percentual: null, valorTarifa: 0.5, valorLiquido: 149.5 });
+      const semAdquirente = await venderPix();
+      expect(semAdquirente.pagamentos[0]?.adquirenteId).toBeNull();
+      expect(semAdquirente.pagamentos[0]?.tarifaAplicada).toMatchObject({ adquirenteId: null, adquirenteNome: null, modalidade: "pix", origemConfiguracao: "SEM_ADQUIRENTE", tipoTarifa: "ISENTO", valorTarifa: 0, acrescimo: 0 });
+      expect(semAdquirente.pagamentos[0]?.tarifaAplicada).toMatchObject({ valorBruto: 150, valorLiquido: 150 });
+      await fecharConferindoSaldo(caixa.id, 1600);
+    });
+
+    it("descontos comerciais + crédito 6x: o repasse incide sobre o valor DEPOIS dos descontos (item % e venda %); descontos intactos; nada duplicado", async () => {
+      const adquirente = await criarAdquirente({ tabelaTarifas: [{ modalidade: "credito", parcelas: 6, percentual: 5 }] });
+      const produto = await criarProdutoComEstoque(250, 10);
+      const vendedor = await criarVendedor();
+      const caixa = await abrirCaixa();
+      // 250 × 1 com 20% no item = 200; 10% no total = 180 → valor da linha de crédito = 180.
+      const dados = {
+        vendedorId: vendedor.id,
+        caixaId: caixa.id,
+        itens: [{ ...linha(produto), desconto: { tipo: "percentual" as const, valor: 20 } }],
+        descontoVenda: { tipo: "percentual" as const, valor: 10 },
+      };
+      const semConfirmar = await erroDaPromessa(service.criar({ ...dados, pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 6, valor: 180 }] }, null));
+      expect(semConfirmar.code).toBe("ACRESCIMO_NAO_CONFIRMADO");
+      // gross-up de 5% sobre 180,00 = 189,47 (189,47 − round(9,4735) = 180,00; 189,46 − round(9,473) = 179,99).
+      expect(semConfirmar.detalhes).toMatchObject({ valorOriginal: 180, acrescimo: 9.47, valorCobrado: 189.47 });
+
+      const venda = await service.criar(
+        { ...dados, pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 6, valor: 180, valorCobradoConfirmado: 189.47 }] },
+        null,
+      );
+      expect(venda.itens[0]).toMatchObject({ descontoItem: 50, subtotal: 200 });
+      expect(venda.descontoVenda).toBe(20);
+      expect(venda.valorFinal).toBe(180);
+      expect(venda.valorPago).toBe(180); // a venda continua valendo 180: o acréscimo não vira receita da venda nem é somado duas vezes
+      expect(venda.pagamentos[0]).toMatchObject({ valor: 180 });
+      expect(venda.pagamentos[0]?.tarifaAplicada).toMatchObject({ valorOriginal: 180, acrescimo: 9.47, valorCobrado: 189.47, valorTarifa: 9.47, valorLiquido: 180, responsavel: "CLIENTE" });
+      await fecharConferindoSaldo(caixa.id, 1180);
+    });
+
+    it("pagamento combinado (dinheiro + crédito 3x + crédito 6x): cada linha com a sua regra; só a linha acima de 3x tem acréscimo", async () => {
+      const adquirente = await criarAdquirente({
+        tabelaTarifas: [
+          { modalidade: "credito", parcelas: 3, percentual: 3 },
+          { modalidade: "credito", parcelas: 6, percentual: 5 },
+        ],
+      });
+      const produto = await criarProdutoComEstoque(300, 10);
+      const vendedor = await criarVendedor();
+      const caixa = await abrirCaixa();
+      const venda = await service.criar(
+        {
+          vendedorId: vendedor.id,
+          caixaId: caixa.id,
+          itens: [linha(produto)],
+          pagamentos: [
+            { forma: "DINHEIRO", valor: 100 },
+            { forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 3, valor: 100, bandeira: "VISA" },
+            { forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 6, valor: 100, bandeira: "VISA", valorCobradoConfirmado: 105.26 },
+          ],
+        },
+        null,
+      );
+      expect(venda.valorPago).toBe(300);
+      expect(venda.pagamentos.map((p) => p.tarifaAplicada?.acrescimo ?? null)).toEqual([null, 0, 5.26]);
+      expect(venda.pagamentos.map((p) => p.tarifaAplicada?.responsavel ?? null)).toEqual([null, "LOJA", "CLIENTE"]);
+      await fecharConferindoSaldo(caixa.id, 1300);
+    });
+
+    it("recebimento posterior e baixa de parcela no crédito 6x também exigem a confirmação do acréscimo e gravam o snapshot", async () => {
+      const adquirente = await criarAdquirente({ tabelaTarifas: [{ modalidade: "credito", parcelas: 6, percentual: 5 }] });
+      const produto = await criarProdutoComEstoque(300, 5);
+      const vendedor = await criarVendedor();
+      const cliente = await criarCliente();
+      const caixa = await abrirCaixa();
+      const venda = await service.criar(
+        {
+          clienteId: cliente.id,
+          vendedorId: vendedor.id,
+          caixaId: caixa.id,
+          itens: [linha(produto)],
+          pagamentos: [{ forma: "DINHEIRO", valor: 100 }, { forma: "FIADO", valor: 200, parcelas: 2 }],
+        },
+        null,
+      );
+
+      const recebimento = { forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 6, valor: 50, idempotencyKey: `rec-${sufixo()}` };
+      expect((await erroDaPromessa(service.receberPagamento(venda.id, recebimento))).code).toBe("ACRESCIMO_NAO_CONFIRMADO");
+      const recebida = await service.receberPagamento(venda.id, { ...recebimento, valorCobradoConfirmado: 52.63 });
+      const ultimo = recebida.pagamentos[recebida.pagamentos.length - 1]!;
+      expect(ultimo).toMatchObject({ valor: 50 });
+      expect(ultimo.tarifaAplicada).toMatchObject({ valorOriginal: 50, acrescimo: 2.63, valorCobrado: 52.63, valorLiquido: 50, responsavel: "CLIENTE" });
+      expect(recebida.valorPendente).toBe(150);
+
+      const parcela = recebida.parcelas.find((p) => saldoDaParcela(p) > 0)!;
+      const baixaBase = { formaPagamento: "CARTAO_DE_CREDITO" as const, adquirenteId: adquirente.id, parcelas: 6, idempotencyKey: `bx-${sufixo()}` };
+      const saldo = saldoDaParcela(parcela);
+      expect((await erroDaPromessa(service.baixarParcela(venda.id, String(parcela._id), baixaBase))).code).toBe("ACRESCIMO_NAO_CONFIRMADO");
+      const previa = await service.previaPagamento({ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 6, valor: saldo });
+      const baixada = await service.baixarParcela(venda.id, String(parcela._id), { ...baixaBase, valorCobradoConfirmado: previa.valorCobrado });
+      const baixa = baixada.pagamentos[baixada.pagamentos.length - 1]!;
+      expect(baixa.valor).toBe(saldo);
+      expect(baixa.tarifaAplicada).toMatchObject({ valorOriginal: saldo, valorCobrado: previa.valorCobrado, responsavel: "CLIENTE" });
+      expect(previa.tarifa?.valorLiquido).toBe(saldo);
+      await caixasService.fechar(caixa.id, { valorInformado: 1100 });
+    });
+
+    it("prévia = confirmação: mesmos valores; a tabela muda depois → snapshot antigo intacto (com a versão), nova venda usa a versão nova", async () => {
+      const adquirente = await criarAdquirente({ tabelaTarifas: [{ modalidade: "credito", parcelas: 6, percentual: 5 }] });
+      const produto = await criarProdutoComEstoque(100, 10);
+      const vendedor = await criarVendedor();
+      const caixa = await abrirCaixa();
+      const base = { vendedorId: vendedor.id, caixaId: caixa.id, itens: [linha(produto)] };
+
+      const previa = await service.previaPagamento({ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 6, valor: 100 });
+      expect(previa).toMatchObject({ valorOriginal: 100, acrescimo: 5.26, valorCobrado: 105.26, responsavel: "CLIENTE" });
+      const primeira = await service.criar(
+        { ...base, pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 6, valor: 100, valorCobradoConfirmado: previa.valorCobrado }] },
+        null,
+      );
+      expect(JSON.parse(JSON.stringify(primeira.pagamentos[0]?.tarifaAplicada))).toEqual(previa.tarifa);
+      expect(primeira.pagamentos[0]?.tarifaAplicada?.versaoTabela).toBe(1);
+
+      await adquirentesService.atualizar(adquirente.id, { tabelaTarifas: [{ modalidade: "credito", parcelas: 6, percentual: 6 }] });
+      const recarregada = await service.obterPorId(primeira.id);
+      expect(recarregada.pagamentos[0]?.tarifaAplicada).toMatchObject({ percentual: 5, valorCobrado: 105.26, versaoTabela: 1 });
+
+      const obsoleta = await erroDaPromessa(
+        service.criar({ ...base, pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 6, valor: 100, valorCobradoConfirmado: 105.26 }] }, null),
+      );
+      expect(obsoleta.detalhes).toMatchObject({ valorCobrado: 106.38 });
+      const segunda = await service.criar(
+        { ...base, pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 6, valor: 100, valorCobradoConfirmado: 106.38 }] },
+        null,
+      );
+      expect(segunda.pagamentos[0]?.tarifaAplicada).toMatchObject({ percentual: 6, versaoTabela: 2 });
+      await fecharConferindoSaldo(caixa.id, 1200);
+    });
+
+    it("confirmação sem acréscimo diferente do valor da linha é recusada (crédito até 3x e PIX)", async () => {
+      const adquirente = await criarAdquirente({ tabelaTarifas: [{ modalidade: "credito", parcelas: 3, percentual: 3 }] });
+      const produto = await criarProdutoComEstoque(100, 10);
+      const vendedor = await criarVendedor();
+      const caixa = await abrirCaixa();
+      const base = { vendedorId: vendedor.id, caixaId: caixa.id, itens: [linha(produto)] };
+      for (const pagamento of [
+        { forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 3, valor: 100, valorCobradoConfirmado: 103 },
+        { forma: "PIX", valor: 100, valorCobradoConfirmado: 101 },
+      ]) {
+        expect((await erroDaPromessa(service.criar({ ...base, pagamentos: [pagamento] }, null))).errors[0]?.message).toContain("não tem acréscimo");
+      }
+      const ok = await service.criar({ ...base, pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 3, valor: 100, valorCobradoConfirmado: 100 }] }, null);
+      expect(ok.pagamentos[0]?.tarifaAplicada?.acrescimo).toBe(0);
+      await fecharConferindoSaldo(caixa.id, 1100);
+    });
+
+    it("idempotência: replay com bandeira e total confirmado devolve a MESMA venda (sem recálculo); mesma chave com outra bandeira → 409", async () => {
+      const adquirente = await criarAdquirente({ tabelaTarifas: [{ modalidade: "credito", parcelas: 6, percentual: 5 }] });
+      const produto = await criarProdutoComEstoque(100, 10);
+      const vendedor = await criarVendedor();
+      const caixa = await abrirCaixa();
+      const idempotencyKey = `item4-${sufixo()}`;
+      const dados = {
+        vendedorId: vendedor.id,
+        caixaId: caixa.id,
+        itens: [linha(produto)],
+        pagamentos: [{ forma: "CARTAO_DE_CREDITO", adquirenteId: adquirente.id, parcelas: 6, valor: 100, bandeira: "VISA", valorCobradoConfirmado: 105.26 }],
+        idempotencyKey,
+      };
+      const primeira = await service.criar(dados, null);
+      // A tabela muda depois: o replay da MESMA operação devolve a venda gravada, sem recalcular nem recusar.
+      await adquirentesService.atualizar(adquirente.id, { tabelaTarifas: [{ modalidade: "credito", parcelas: 6, percentual: 9 }] });
+      const replay = await service.criar(dados, null);
+      expect(replay.id).toBe(primeira.id);
+      expect(replay.pagamentos[0]?.tarifaAplicada).toMatchObject({ percentual: 5, valorCobrado: 105.26 });
+
+      const outraBandeira = await erroDaPromessa(service.criar({ ...dados, pagamentos: [{ ...dados.pagamentos[0]!, bandeira: "ELO" }] }, null));
+      expect(outraBandeira.code).toBe("IDEMPOTENCY_KEY_CONFLICT");
+      expect(await connection.collection("vendas").countDocuments({ idempotencyKey })).toBe(1);
+      await fecharConferindoSaldo(caixa.id, 1100);
+    });
+  });
+
+  describe("Item 4 — cancelamento e devolução: acréscimo devolvido, tarifa não recuperada e rateio por forma", () => {
+    const linha = (produto: { produtoId: string; varianteId: string; tamanhoId: string }, quantidade = 1) => ({
+      produtoId: produto.produtoId,
+      varianteId: produto.varianteId,
+      tamanhoId: produto.tamanhoId,
+      quantidade,
+    });
+    const movimentosDeCancelamento = async (vendaId: string) =>
+      (await connection.collection("movimentos_caixa").find({ vendaId, tipo: "cancelamento" }).toArray()).map((m) => ({
+        forma: m["formaPagamento"] as string,
+        valor: m["valor"] as number,
+        chave: m["idempotencyKey"] as string | null,
+      }));
+    /** Total com acréscimo da prévia OFICIAL (o mesmo cálculo da confirmação). */
+    const totalDaPrevia = async (adquirenteId: string, valor: number, parcelas: number) =>
+      (await service.previaPagamento({ forma: "CARTAO_DE_CREDITO", valor, adquirenteId, parcelas, bandeira: "VISA" })).valorCobrado;
+
+    it("cancelamento integral (6x): devolve o original e TODO o acréscimo; tarifa vira não recuperada; snapshot intacto; caixa na forma do pagamento; repetição não duplica", async () => {
+      const adquirente = await criarAdquirente({ tabelaTarifas: [{ modalidade: "credito", parcelas: 6, percentual: 5 }] });
+      const produto = await criarProdutoComEstoque(100, 5);
+      const vendedor = await criarVendedor();
+      const caixa = await abrirCaixa();
+      const total = await totalDaPrevia(adquirente.id, 100, 6);
+      expect(total).toBe(105.26);
+      const venda = await service.criar(
+        {
+          vendedorId: vendedor.id,
+          caixaId: caixa.id,
+          itens: [linha(produto)],
+          pagamentos: [{ forma: "CARTAO_DE_CREDITO", valor: 100, adquirenteId: adquirente.id, parcelas: 6, bandeira: "VISA", valorCobradoConfirmado: total }],
+        },
+        null,
+      );
+      const snapshotAntes = JSON.parse(JSON.stringify(venda.pagamentos[0]!.tarifaAplicada));
+      const pagamentoId = String(venda.pagamentos[0]!._id);
+
+      const chave = randomUUID();
+      const cancelada = await service.cancelar(venda.id, { tipo: "integral", motivo: "Desistência", idempotencyKey: chave }, null);
+      expect(cancelada.status).toBe("cancelada");
+      const evento = cancelada.cancelamentos[0]!;
+      expect(JSON.parse(JSON.stringify(evento.estornos))).toEqual([
+        {
+          pagamentoId,
+          forma: "CARTAO_DE_CREDITO",
+          adquirenteId: adquirente.id,
+          adquirenteNome: adquirente.nome,
+          modalidade: "credito",
+          bandeira: "VISA",
+          valorOriginalDevolvido: 100,
+          acrescimoDevolvido: 5.26,
+          valorDevolvidoCliente: 105.26,
+          tarifaNaoRecuperada: 5.26,
+          tarifaRecuperada: 0,
+        },
+      ]);
+      expect(cancelada.historico.at(-1)?.descricao).toContain("acréscimo do parcelamento devolvido: R$ 5,26");
+      // O pagamento original e o snapshot da tarifa NÃO mudam.
+      expect(JSON.parse(JSON.stringify(cancelada.pagamentos[0]!.tarifaAplicada))).toEqual(snapshotAntes);
+      expect(cancelada.pagamentos[0]!.valor).toBe(100);
+      expect(await movimentosDeCancelamento(venda.id)).toEqual([
+        { forma: "CARTAO_DE_CREDITO", valor: 100, chave: `${venda.id}:cancelamento:${chave}:${pagamentoId}` },
+      ]);
+
+      // Repetição com a mesma chave: replay — nenhum estorno nem movimento a mais.
+      const replay = await service.cancelar(venda.id, { tipo: "integral", motivo: "Desistência", idempotencyKey: chave }, null);
+      expect(replay.cancelamentos).toHaveLength(1);
+      expect(replay.cancelamentos[0]!.estornos).toHaveLength(1);
+      expect(await movimentosDeCancelamento(venda.id)).toHaveLength(1);
+      await fecharConferindoSaldo(caixa.id, 1000);
+    });
+
+    it("duas formas (dinheiro + crédito 6x): devolução parcial rateada por saldo, acréscimo proporcional; o integral depois fecha exatamente o restante", async () => {
+      const adquirente = await criarAdquirente({ tabelaTarifas: [{ modalidade: "credito", parcelas: 6, percentual: 5 }] });
+      const produto = await criarProdutoComEstoque(50, 5);
+      const vendedor = await criarVendedor();
+      const caixa = await abrirCaixa();
+      const total = await totalDaPrevia(adquirente.id, 60, 6);
+      expect(total).toBe(63.16);
+      const venda = await service.criar(
+        {
+          vendedorId: vendedor.id,
+          caixaId: caixa.id,
+          itens: [linha(produto, 2)],
+          pagamentos: [
+            { forma: "DINHEIRO", valor: 40 },
+            { forma: "CARTAO_DE_CREDITO", valor: 60, adquirenteId: adquirente.id, parcelas: 6, bandeira: "VISA", valorCobradoConfirmado: total },
+          ],
+        },
+        null,
+      );
+      const itemId = String(venda.itens[0]!._id);
+
+      // Devolve 1 de 2 peças (R$ 50): 40/100 no dinheiro (20) e 60/100 no cartão (30); acréscimo 3,16 × 30/60 = 1,58.
+      const parcial = await service.cancelar(venda.id, { tipo: "parcial", motivo: "Troca", itens: [{ itemId, quantidade: 1 }], idempotencyKey: randomUUID() }, null);
+      expect(parcial.status).not.toBe("cancelada");
+      const primeira = parcial.cancelamentos[0]!.estornos.map((e) => [e.forma, e.valorOriginalDevolvido, e.acrescimoDevolvido, e.valorDevolvidoCliente, e.tarifaNaoRecuperada]);
+      expect(primeira).toEqual([
+        ["DINHEIRO", 20, 0, 20, 0],
+        ["CARTAO_DE_CREDITO", 30, 1.58, 31.58, 1.58],
+      ]);
+
+      const integral = await service.cancelar(venda.id, { tipo: "integral", motivo: "Desistiu do resto", idempotencyKey: randomUUID() }, null);
+      expect(integral.status).toBe("cancelada");
+      const segunda = integral.cancelamentos[1]!.estornos.map((e) => [e.forma, e.valorOriginalDevolvido, e.acrescimoDevolvido, e.tarifaNaoRecuperada]);
+      expect(segunda).toEqual([
+        ["DINHEIRO", 20, 0, 0],
+        ["CARTAO_DE_CREDITO", 30, 1.58, 1.58],
+      ]);
+      // Acumulado: nunca mais do que foi recebido nem do que foi cobrado de acréscimo.
+      const todos = integral.cancelamentos.flatMap((e) => e.estornos);
+      const soma = (f: (e: (typeof todos)[number]) => number) => Math.round(todos.reduce((s, e) => s + f(e) * 100, 0)) / 100;
+      expect(soma((e) => e.valorOriginalDevolvido)).toBe(100);
+      expect(soma((e) => e.acrescimoDevolvido)).toBe(3.16);
+      expect(soma((e) => e.tarifaNaoRecuperada)).toBe(integral.pagamentos[1]!.tarifaAplicada!.valorTarifa);
+      // Caixa: um movimento por pagamento estornado, na forma dele (nunca tudo na forma principal).
+      const movimentos = await movimentosDeCancelamento(venda.id);
+      expect(movimentos.map((m) => [m.forma, m.valor]).sort()).toEqual([
+        ["CARTAO_DE_CREDITO", 30],
+        ["CARTAO_DE_CREDITO", 30],
+        ["DINHEIRO", 20],
+        ["DINHEIRO", 20],
+      ]);
+      await fecharConferindoSaldo(caixa.id, 1000);
+    });
+
+    it("rateio inseguro (pagamentos não conferem com o valor pago): recusa explícita, nada é gravado", async () => {
+      const produto = await criarProdutoComEstoque(100, 5);
+      const vendedor = await criarVendedor();
+      const caixa = await abrirCaixa();
+      const venda = await service.criar({ vendedorId: vendedor.id, caixaId: caixa.id, itens: [linha(produto)], pagamentos: [{ forma: "DINHEIRO", valor: 100 }] }, null);
+      await connection.collection("vendas").updateOne({ _id: new Types.ObjectId(venda.id) }, { $set: { valorPago: 90 } });
+      const erro = await service.cancelar(venda.id, { tipo: "integral", motivo: "Teste" }, null).then(
+        () => null,
+        (e: unknown) => e,
+      );
+      expect(erro).toBeInstanceOf(ApiException);
+      expect((erro as ApiException).message).toContain("Não é possível ratear a devolução entre as formas de pagamento");
+      const relida = await service.obterPorId(venda.id);
+      expect(relida.cancelamentos).toHaveLength(0);
+      expect(relida.status).not.toBe("cancelada");
+      expect(await movimentosDeCancelamento(venda.id)).toEqual([]);
+      await connection.collection("vendas").updateOne({ _id: new Types.ObjectId(venda.id) }, { $set: { valorPago: 100 } });
+      await fecharConferindoSaldo(caixa.id, 1100);
+    });
+
+    it("observação da venda: gravada sem espaços nas pontas, devolvida no detalhe, sem afetar pagamento nem tarifa", async () => {
+      const produto = await criarProdutoComEstoque(100, 5);
+      const vendedor = await criarVendedor();
+      const caixa = await abrirCaixa();
+      const venda = await service.criar(
+        { vendedorId: vendedor.id, caixaId: caixa.id, itens: [linha(produto)], pagamentos: [{ forma: "PIX", valor: 100 }], observacao: "  PIX recebido em conta CNPJ Nubank.  " },
+        null,
+      );
+      expect(venda.observacao).toBe("PIX recebido em conta CNPJ Nubank.");
+      const relida = await service.obterPorId(venda.id);
+      expect(relida.observacao).toBe("PIX recebido em conta CNPJ Nubank.");
+      expect(relida.pagamentos[0]!.tarifaAplicada).toMatchObject({ origemConfiguracao: "SEM_ADQUIRENTE", valorTarifa: 0 });
+      expect(relida.valorFinal).toBe(100);
+      await fecharConferindoSaldo(caixa.id, 1100);
+    });
   });
 });
